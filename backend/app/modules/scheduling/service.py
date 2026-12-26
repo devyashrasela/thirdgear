@@ -1,14 +1,27 @@
 """Transactional scheduling services for availability, locking, and trial holds (B03)."""
 
+import hashlib
+import json
 from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import select
+from fastapi.encoders import jsonable_encoder
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.models import Booking, Course, Entry, Instructor, Notice, Vehicle, now
+from app.models import (
+    Action,
+    Booking,
+    Course,
+    Enrollment,
+    Entry,
+    Instructor,
+    Notice,
+    Vehicle,
+    now,
+)
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
     IST,
@@ -19,6 +32,8 @@ from app.modules.scheduling.rules import (
     ShiftWindow,
     TimeInterval,
     VehicleCandidate,
+    can_learner_reschedule,
+    cancellation_credit_cost,
     generate_slots,
     has_resource_conflict,
     intervals_overlap,
@@ -326,3 +341,307 @@ def reserve_trial(
     )
     db.flush()
     return booking
+
+
+def credit_summary(db: Session, enrollment: Enrollment) -> dict[str, int]:
+    """Return reserved, consumed, and remaining lesson credits for an enrollment.
+
+    Public cross-module helper for D04 (/me/enrollments).
+    """
+    rows = [
+        b
+        for b in db.scalars(select(Booking).where(Booking.enrollment_id == enrollment.id))
+        if b.kind == "lesson"
+    ]
+    reserved = sum(1 for b in rows if b.status in ACTIVE_BOOKING_STATUSES)
+    consumed = sum(1 for b in rows if b.status in ("complete", "late_cancelled"))
+    return {
+        "total": enrollment.credits,
+        "reserved": reserved,
+        "consumed": consumed,
+        "remaining_unreserved": enrollment.credits - reserved - consumed,
+    }
+
+
+def _describe_booking(db: Session, row: Booking, *, clock_now: datetime | None = None) -> dict[str, object]:
+    from app.models import Learner, public
+
+    current = clock_now if clock_now is not None else now()
+    return {
+        **public(row),
+        "vehicle_label": get(db, Vehicle, row.vehicle_id).label,
+        "learner_name": get(db, Learner, row.learner_id).name,
+        "instructor_name": get(db, Instructor, row.instructor_id).name,
+        "credit_cost": cancellation_credit_cost(
+            row.starts_at,
+            at=current,
+            kind=row.kind,
+            status=row.status,
+        ),
+    }
+
+
+def _queue_notice(db: Session, row: Booking, message: str) -> None:
+    db.add(
+        Notice(
+            learner_id=row.learner_id,
+            dedupe=f"{row.id}:{row.version}:{row.status}",
+            message=message,
+        )
+    )
+
+
+def run_idempotent(
+    db: Session,
+    *,
+    actor_id: str,
+    key: str,
+    payload: object,
+    work,
+) -> dict[str, object]:
+    """Execute a write once per (actor_id, key) inside a single transaction."""
+    require(key and len(key) <= 150, 422, "ACTION_KEY_REQUIRED", "Supply an Idempotency-Key.")
+    scope = f"{actor_id}:{key}"
+    digest = hashlib.sha256(
+        json.dumps(jsonable_encoder(payload), sort_keys=True).encode()
+    ).hexdigest()
+
+    bind = getattr(db, "bind", None)
+    if bind is not None and getattr(bind.dialect, "name", None) == "postgresql":
+        db.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:scope,0))"),
+            {"scope": scope},
+        )
+
+    previous = db.scalar(select(Action).where(Action.scope == scope))
+    if previous is not None:
+        require(
+            previous.digest == digest,
+            409,
+            "KEY_REUSED",
+            "Action key already used for a different request.",
+        )
+        return previous.result
+
+    try:
+        result = jsonable_encoder(work())
+        db.add(Action(scope=scope, digest=digest, result=result))
+        db.commit()
+        return result
+    except IntegrityError as exc:
+        if hasattr(db, "rollback"):
+            db.rollback()
+        handle_exclusion_error(exc)
+    except Exception:
+        if hasattr(db, "rollback"):
+            db.rollback()
+        raise
+
+
+def create_booking_tx(
+    db: Session,
+    *,
+    user,
+    enrollment_id: str,
+    slot_id: str,
+    pickup_requested: bool = False,
+    clock_now: datetime | None = None,
+) -> dict[str, object]:
+    """Create a lesson booking after locking enrollment and resources."""
+    enrollment = get(db, Enrollment, enrollment_id, lock=True)
+    require(
+        user.role in ("owner", "receptionist")
+        or (user.role == "learner" and user.learner_id == enrollment.learner_id)
+    )
+    summary = credit_summary(db, enrollment)
+    require(
+        summary["remaining_unreserved"] > 0,
+        409,
+        "NO_CREDITS",
+        "Course credits are exhausted.",
+    )
+    course = get(db, Course, enrollment.course_id)
+    start, end, instructor, vehicle = _validate_and_assign_slot(
+        db,
+        learner_id=enrollment.learner_id,
+        course=course,
+        slot_id=slot_id,
+        clock_now=clock_now,
+    )
+    row = Booking(
+        enrollment_id=enrollment.id,
+        learner_id=enrollment.learner_id,
+        instructor_id=instructor.id,
+        vehicle_id=vehicle.id,
+        starts_at=start,
+        ends_at=end,
+        kind="lesson",
+        status="scheduled",
+        version=1,
+        pickup_requested=pickup_requested,
+    )
+    db.add(row)
+    db.flush()
+    _queue_notice(
+        db,
+        row,
+        "Your driving lesson is booked for "
+        + start.astimezone(IST).strftime("%d %b at %H:%M IST"),
+    )
+    updated_summary = credit_summary(db, enrollment)
+    return {
+        **_describe_booking(db, row, clock_now=clock_now),
+        "remaining_unreserved": updated_summary["remaining_unreserved"],
+    }
+
+
+def cancel_booking_tx(
+    db: Session,
+    *,
+    user,
+    booking_id: str,
+    expected_version: int,
+    accepted_credit_cost: int,
+    clock_now: datetime | None = None,
+) -> dict[str, object]:
+    """Cancel a booking using exact 180-minute credit rules and version check."""
+    row = get(db, Booking, booking_id, lock=True)
+    require(
+        row.status in ACTIVE_BOOKING_STATUSES,
+        409,
+        "STALE_VERSION",
+        "This booking has already changed.",
+    )
+    require(
+        user.role in ("owner", "receptionist")
+        or (user.role == "learner" and user.learner_id == row.learner_id)
+    )
+    require(row.version == expected_version, 409, "STALE_VERSION", "Refresh the booking.")
+
+    current = clock_now if clock_now is not None else now()
+    cost = cancellation_credit_cost(
+        row.starts_at,
+        at=current,
+        kind=row.kind,
+        status=row.status,
+    )
+    require(
+        accepted_credit_cost == cost,
+        409,
+        "CONFIRMATION_CHANGED",
+        "Confirm the current cancellation cost.",
+    )
+    row.status = "late_cancelled" if cost else "cancelled"
+    row.version += 1
+    db.flush()
+    _queue_notice(
+        db,
+        row,
+        f"Lesson update: cancel for {row.starts_at.astimezone(IST):%d %b %H:%M}.",
+    )
+    return _describe_booking(db, row, clock_now=current)
+
+
+def move_booking_tx(
+    db: Session,
+    *,
+    user,
+    booking_id: str,
+    expected_version: int,
+    slot_id: str,
+    action: str,
+    clock_now: datetime | None = None,
+) -> dict[str, object]:
+    """Reschedule or reassign atomically; preserves the original row on any failure."""
+    row = get(db, Booking, booking_id, lock=True)
+    require(
+        row.status in ACTIVE_BOOKING_STATUSES,
+        409,
+        "STALE_VERSION",
+        "This booking has already changed.",
+    )
+    if action == "reassign":
+        require(user.role in ("owner", "receptionist"))
+    else:
+        require(
+            user.role in ("owner", "receptionist")
+            or (user.role == "learner" and user.learner_id == row.learner_id)
+        )
+    require(row.version == expected_version, 409, "STALE_VERSION", "Refresh the booking.")
+
+    current = clock_now if clock_now is not None else now()
+    if user.role == "learner" and not can_learner_reschedule(
+        row.starts_at, at=current, status=row.status
+    ):
+        raise AppError(409, "LATE_MOVE", "Contact reception for a late change.")
+
+    if row.enrollment_id:
+        course = get(db, Course, get(db, Enrollment, row.enrollment_id).course_id)
+    else:
+        current_vehicle = get(db, Vehicle, row.vehicle_id)
+        course = db.scalar(
+            select(Course)
+            .where(Course.vehicle_class == current_vehicle.vehicle_class)
+            .order_by(Course.lesson_minutes)
+        )
+        require(course is not None, 409, "SLOT_UNAVAILABLE", "Course unavailable for vehicle class.")
+
+    # Validate replacement BEFORE mutating row so failed moves keep original intact.
+    new_start, new_end, new_inst, new_veh = _validate_and_assign_slot(
+        db,
+        learner_id=row.learner_id,
+        course=course,
+        slot_id=slot_id,
+        ignore_booking_id=row.id,
+        clock_now=current,
+    )
+    row.starts_at = new_start
+    row.ends_at = new_end
+    row.instructor_id = new_inst.id
+    row.vehicle_id = new_veh.id
+    row.status = "scheduled"
+    row.version += 1
+    db.flush()
+    _queue_notice(
+        db,
+        row,
+        f"Lesson update: {action} for {row.starts_at.astimezone(IST):%d %b %H:%M}.",
+    )
+    return _describe_booking(db, row, clock_now=current)
+
+
+def complete_booking_tx(
+    db: Session,
+    *,
+    user,
+    booking_id: str,
+    feedback: dict[str, object],
+    clock_now: datetime | None = None,
+) -> dict[str, object]:
+    """Mark a started scheduled lesson complete once with feedback."""
+    row = get(db, Booking, booking_id, lock=True)
+    require(
+        row.status in ACTIVE_BOOKING_STATUSES,
+        409,
+        "STALE_VERSION",
+        "This booking has already changed.",
+    )
+    teacher = get(db, Instructor, row.instructor_id)
+    require(user.role in ("owner", "receptionist") or teacher.user_id == user.id)
+    current = clock_now if clock_now is not None else now()
+    require(
+        row.starts_at <= current and row.status == "scheduled",
+        409,
+        "NOT_STARTED",
+        "Only a started lesson can be completed.",
+    )
+    row.feedback = feedback
+    row.status = "complete"
+    row.version += 1
+    db.flush()
+    _queue_notice(
+        db,
+        row,
+        f"Lesson update: complete for {row.starts_at.astimezone(IST):%d %b %H:%M}.",
+    )
+    return _describe_booking(db, row, clock_now=current)
