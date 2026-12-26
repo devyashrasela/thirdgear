@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from secrets import randbelow, token_urlsafe
 
@@ -59,6 +59,21 @@ router = APIRouter(tags=["School"])
 GOVERNMENT_FEE_PAISE = {"Car + Licence": 100_000}
 SESSION_COOKIE = "thirdgear_session"
 SESSION_COOKIE_PATH = "/api/v1/auth"
+TELEGRAM_CODE_LIFETIME = timedelta(minutes=5)
+VOICE_CODE_LIFETIMES = {
+    "1h": timedelta(hours=1),
+    "1d": timedelta(days=1),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+    "90d": timedelta(days=90),
+    "1y": timedelta(days=365),
+}
+# Stands in for "never expires", so the column needs no migration. Kept a year
+# short of datetime.max so a database time zone conversion cannot overflow it.
+NEVER_EXPIRES = datetime(9999, 1, 1, tzinfo=timezone.utc)
+# Phone codes are long-lived and caller identity can vary, so failures are also
+# capped across all callers.
+VOICE_FAILURES_PER_HOUR = 30
 
 
 def link_instructor(db, user_id: str, instructor_id: str | None) -> None:
@@ -720,24 +735,65 @@ def documents(db: DbSession, user: Current):
     return profile(db, user)["documents"]
 
 
+def shown_expiry(expires: datetime) -> datetime | None:
+    return None if expires >= NEVER_EXPIRES else expires
+
+
+def new_voice_code(db) -> str:
+    """Pick a 6-digit code that no unexpired code is using."""
+    for _ in range(20):
+        code = str(100000 + randbelow(900000))
+        digest = sha256(code.encode()).hexdigest()
+        clash = db.scalar(select(Code).where(Code.digest == digest))
+        if not clash:
+            return code
+        if not db.scalar(
+            select(Code).where(Code.digest == digest, Code.expires > now())
+        ):
+            db.delete(clash)
+            db.flush()
+            return code
+    require(False, 503, "CODE_UNAVAILABLE", "Could not create a code. Try again.")
+
+
+def drop_voice_access(db, user_id: str) -> None:
+    """Delete a learner's phone codes and end the calls verified with them."""
+    for table in (Code, Link):
+        for row in db.scalars(
+            select(table).where(table.channel == "voice", table.user_id == user_id)
+        ):
+            db.delete(row)
+    db.flush()
+
+
 @router.post("/me/link-codes")
 def link_code(body: LinkRequest, db: DbSession, user: Current):
     require(user.role == "learner")
-    code = (
-        str(100000 + randbelow(900000))
-        if body.channel == "voice"
-        else token_urlsafe(24)
-    )
+    issued = now()
+    if body.channel == "voice":
+        # One active phone code per learner, even with parallel requests.
+        get(db, User, user.id, True)
+        drop_voice_access(db, user.id)
+        code = new_voice_code(db)
+        lifetime = VOICE_CODE_LIFETIMES.get(body.validity)
+    else:
+        code = token_urlsafe(24)
+        lifetime = TELEGRAM_CODE_LIFETIME
+    expires = issued + lifetime if lifetime else NEVER_EXPIRES
     db.add(
         Code(
             channel=body.channel,
             user_id=user.id,
             digest=sha256(code.encode()).hexdigest(),
-            expires=now() + timedelta(minutes=5),
+            expires=expires,
         )
     )
     db.commit()
-    return {"code": code, "expires_in": 300}
+    return {
+        "code": code,
+        "expires_at": shown_expiry(expires),
+        "expires_in": int(lifetime.total_seconds()) if lifetime else None,
+    }
 
 
 @router.post("/agent/link")
@@ -750,19 +806,35 @@ def exchange(
 ):
     ch = channel(request, x_agent_key)
     if body.code:
-        # Serialize attempts per external identity, including parallel DTMF deliveries.
+        voice = ch == "voice"
+        # Serialize attempts, including parallel DTMF deliveries. Phone attempts
+        # share one lock so the channel-wide cap cannot be raced past.
         db.execute(
             text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),
-            {"s": ch + body.external},
+            {"s": ch if voice else ch + body.external},
         )
+        failure = "voice_auth_attempt" if voice else "auth_attempt"
         attempts = db.scalars(
             select(Entry).where(
-                Entry.kind == "auth_attempt",
+                Entry.kind == failure,
                 Entry.author == ch + body.external,
                 Entry.created_at > now() - timedelta(minutes=5),
             )
         ).all()
         require(len(attempts) < 3, 429, "RATE_LIMITED", "Try again in five minutes.")
+        if voice:
+            recent = db.scalars(
+                select(Entry).where(
+                    Entry.kind == failure,
+                    Entry.created_at > now() - timedelta(hours=1),
+                )
+            ).all()
+            require(
+                len(recent) < VOICE_FAILURES_PER_HOUR,
+                429,
+                "RATE_LIMITED",
+                "Phone verification is paused. Try again in an hour.",
+            )
         code = db.scalar(
             select(Code)
             .where(
@@ -773,11 +845,14 @@ def exchange(
             .with_for_update()
         )
         if not code:
-            db.add(Entry(kind="auth_attempt", author=ch + body.external, data={}))
+            db.add(Entry(kind=failure, author=ch + body.external, data={}))
             db.commit()
             require(False, 401, "INVALID_CODE", "Code expired or incorrect.")
         user = get(db, User, code.user_id)
-        db.delete(code)
+        require(user.active and user.role == "learner")
+        # Phone codes stay usable until they expire or the learner revokes them.
+        if not voice:
+            db.delete(code)
         link = db.scalar(
             select(Link).where(Link.channel == ch, Link.external == body.external)
         )
@@ -802,6 +877,11 @@ def exchange(
 def list_channels(user: Current, db: DbSession):
     require(user.role == "learner")
     links = db.scalars(select(Link).where(Link.user_id == user.id))
+    voice_code = db.scalar(
+        select(Code).where(
+            Code.channel == "voice", Code.user_id == user.id, Code.expires > now()
+        )
+    )
     return {
         "items": [
             {
@@ -811,16 +891,27 @@ def list_channels(user: Current, db: DbSession):
                 "created_at": link.created_at,
             }
             for link in links
-        ]
+        ],
+        # Only the digest is stored, so the code itself can never be shown again.
+        "voice_code": {
+            "created_at": voice_code.created_at,
+            "expires_at": shown_expiry(voice_code.expires),
+        }
+        if voice_code
+        else None,
     }
 
 
 @router.delete("/me/channels/{ch}")
 def unlink(ch: str, user: Current, db: DbSession):
-    for link in db.scalars(
-        select(Link).where(Link.channel == ch, Link.user_id == user.id)
-    ):
-        db.delete(link)
+    if ch == "voice":
+        require(user.role == "learner")
+        drop_voice_access(db, user.id)
+    else:
+        for link in db.scalars(
+            select(Link).where(Link.channel == ch, Link.user_id == user.id)
+        ):
+            db.delete(link)
     db.commit()
     return {"status": "unlinked"}
 

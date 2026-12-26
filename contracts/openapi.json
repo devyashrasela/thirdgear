@@ -6278,6 +6278,20 @@
               "voice"
             ],
             "title": "Channel"
+          },
+          "validity": {
+            "type": "string",
+            "enum": [
+              "1h",
+              "1d",
+              "7d",
+              "30d",
+              "90d",
+              "1y",
+              "never"
+            ],
+            "title": "Validity",
+            "default": "30d"
           }
         },
         "type": "object",

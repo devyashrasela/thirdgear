@@ -178,6 +178,8 @@ class Event(BaseModel):
 
 class LinkRequest(BaseModel):
     channel: Literal["telegram", "voice"]
+    # Phone codes only; Telegram codes are always short-lived and single use.
+    validity: Literal["1h", "1d", "7d", "30d", "90d", "1y", "never"] = "30d"
 
 
 class Exchange(BaseModel):
