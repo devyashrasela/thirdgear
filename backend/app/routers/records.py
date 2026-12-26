@@ -1,4 +1,4 @@
-import calendar,csv,io
+import csv,io
 from datetime import date,datetime,time,timedelta
 from fastapi import APIRouter,Header,Request,Response
 from pydantic import BaseModel,Field
@@ -6,7 +6,9 @@ from sqlalchemy import func,select
 from app.core_deps import DbSession
 from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learner,Notice,Vehicle,now,public
 from app.schemas import Event,Ledger,Licence,Text
-from app.modules.scheduling.service import reserve_test,search_availability
+from app.modules.finance.gst import included_gst,tax_summary
+from app.modules.licences.rules import compute_licence_dates,merge_licence
+from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
 from app.scheduling import ACTIVE,IST,once
 from app.security import Current,get,office,require
 
@@ -45,7 +47,10 @@ def ledger(body:Ledger,request:Request,db:DbSession,user:Current,idempotency_key
         get(db,Learner,body.learner_id,True)
         account=balance(db,body.learner_id)
         data=body.model_dump()
-        require(body.government_paise+body.gst_paise<=body.amount_paise,422,"INVALID_AMOUNT","Components exceed the total.")
+        if kind=="charge":
+            _,cgst,sgst=included_gst(max(body.amount_paise-body.government_paise,0),request.app.state.settings.gst_rate_percent)
+            data["gst_paise"]=cgst+sgst
+        require(body.government_paise+data["gst_paise"]<=body.amount_paise,422,"INVALID_AMOUNT","Components exceed the total.")
         if kind=="payment":
             require(body.amount_paise<=account["due_paise"],409,"OVERPAYMENT","Payment exceeds outstanding fees.")
             # Allocate to the oldest outstanding charge first, in integer paise.
@@ -64,19 +69,31 @@ def ledger(body:Ledger,request:Request,db:DbSession,user:Current,idempotency_key
     return once(db,user.id,idempotency_key,[kind,body.model_dump()],work)
 
 @router.post("/learners/{learner_id}/invoices")
-def invoice(learner_id:str,user:Current,db:DbSession,idempotency_key:str=Header()):
+def invoice(learner_id:str,request:Request,user:Current,db:DbSession,idempotency_key:str=Header()):
     office(user)
     def work():
         learner=get(db,Learner,learner_id,True)
         from fastapi.encoders import jsonable_encoder
-        return public(record(db,user,"invoice",jsonable_encoder({"name":learner.name,**balance(db,learner_id)}),learner_id))
+        account=balance(db,learner_id)
+        return public(record(db,user,"invoice",jsonable_encoder({"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
     return once(db,user.id,idempotency_key,["invoice",learner_id],work)
 
+def invoice_tax(request,charges):
+    settings=request.app.state.settings
+    return tax_summary(charges,rate_percent=settings.gst_rate_percent,gstin=settings.school_gstin)
+
+@router.get("/me/invoices",operation_id="listMyInvoices")
+def my_invoices(db:DbSession,user:Current):
+    require(user.role=="learner" and user.learner_id)
+    return {"items":[{"id":row.id,"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",user.learner_id)]}
+
 @router.get("/invoices/{identifier}")
-def read_invoice(identifier:str,user:Current,db:DbSession):
+def read_invoice(identifier:str,request:Request,user:Current,db:DbSession):
     row=get(db,Entry,identifier)
     require(row.kind=="invoice" and (user.role in ("owner","receptionist") or user.role=="learner" and user.learner_id==row.learner_id))
-    return public(row)
+    # Invoices issued before the tax breakdown was stored get it worked out on read.
+    data=row.data if "tax" in row.data else {**row.data,"tax":invoice_tax(request,row.data.get("charges",[]))}
+    return {**public(row),"data":data}
 
 @router.get("/licences")
 def licences(db:DbSession,user:Current):
@@ -84,7 +101,7 @@ def licences(db:DbSession,user:Current):
     attempts=entries(db,"attempt")
     items=[]
     for case in entries(db,"licence"):
-        learner=db.get(Learner,case.learner_id);car=practice_car(db,case.learner_id)
+        learner=db.get(Learner,case.learner_id);car=practice_vehicle_id(db,case.learner_id)
         mine=[a for a in attempts if a.data.get("licence_id")==case.id]
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
@@ -96,27 +113,25 @@ def licences(db:DbSession,user:Current):
 @router.post("/licences")
 def set_licence(body:Licence,db:DbSession,user:Current):
     office(user);get(db,Learner,body.learner_id,True)
-    day=body.issued_on;m=day.month+6;y=day.year+(m-1)//12;m=(m-1)%12+1
-    expiry=body.expires_on or date(y,m,min(day.day,calendar.monthrange(y,m)[1]))
-    require(expiry>day,422,"INVALID_DATE","Expiry must follow issue date.")
-    data={"issued_on":str(day),"eligible_on":str(day+timedelta(days=30)),"expires_on":str(expiry),"stage":"learner_licence"}
+    require(body.expires_on is None or body.expires_on>body.issued_on,422,"INVALID_DATE","Expiry must follow issue date.")
+    dates=compute_licence_dates(body.issued_on,body.expires_on)
     existing=entries(db,"licence",body.learner_id)
-    row=existing[0] if existing else record(db,user,"licence",data,body.learner_id)
-    row.data=data;db.commit()
+    if existing:
+        row=existing[0];row.data=merge_licence(row.data,dates)
+    else:
+        row=record(db,user,"licence",merge_licence(None,dates),body.learner_id)
+    db.commit()
     return public(row)
 
-def practice_car(db,learner):
-    return db.scalar(select(Booking.vehicle_id).where(Booking.learner_id==learner,Booking.status=="complete").order_by(Booking.starts_at.desc()))
-
 @router.get("/licences/{identifier}/slots")
-def test_slots(identifier:str,enrollment_id:str,date:date,db:DbSession,user:Current):
+def test_slots(identifier:str,enrollment_id:str,date:date,db:DbSession,user:Current,preference:str|None=None):
     office(user);case=get(db,Entry,identifier);en=get(db,Enrollment,enrollment_id)
     require(case.kind=="licence" and en.learner_id==case.learner_id)
-    require(case.data["eligible_on"]<=str(date)<=case.data["expires_on"],409,"TEST_DATE",f"Test dates run from {case.data['eligible_on']} to {case.data['expires_on']}.")
-    car=practice_car(db,en.learner_id)
+    require_test_date(case.data,date)
+    car=practice_vehicle_id(db,en.learner_id)
     label=get(db,Vehicle,car).label if car else None
     # Offer only the car the learner practised on, when there is one.
-    found=search_availability(db,learner_id=en.learner_id,course=get(db,Course,en.course_id),day=date,vehicle_id=car)
+    found=search_availability(db,learner_id=en.learner_id,course=get(db,Course,en.course_id),day=date,vehicle_id=car,gender_preference=preference)
     return {"slots":found,"practice_vehicle":label}
 
 class Attempt(BaseModel):
@@ -129,8 +144,8 @@ def book_test(identifier:str,body:Attempt,db:DbSession,user:Current,key:str=Head
         case=get(db,Entry,identifier,True);en=get(db,Enrollment,body.enrollment_id,True)
         require(case.kind=="licence" and en.learner_id==case.learner_id)
         require(case.data["stage"] not in ("booked","passed"),409,"TEST_STATUS","This learner already has a booked or passed test.")
-        row=reserve_test(db,enrollment=en,course=get(db,Course,en.course_id),slot_id=body.slot_id,practice_vehicle_id=practice_car(db,en.learner_id))
-        require(case.data["eligible_on"]<=str(row.starts_at.astimezone(IST).date())<=case.data["expires_on"],409,"TEST_DATE","Choose a date within the licence eligibility window.")
+        row=reserve_test(db,enrollment=en,course=get(db,Course,en.course_id),slot_id=body.slot_id,practice_vehicle_id=practice_vehicle_id(db,en.learner_id))
+        require_test_date(case.data,row.starts_at)
         case.data={**case.data,"stage":"booked"}
         return public(record(db,user,"attempt",{"licence_id":case.id,"booking_id":row.id,"result":"pending"},en.learner_id))
     return once(db,user.id,key,["test",identifier,body.model_dump()],work)
@@ -186,7 +201,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
     def within(row):return start<=row.created_at.astimezone(IST).date()<=end
     pays=[e for e in entries(db,"payment") if within(e)]
     fees=sum(e.data["amount_paise"] for e in pays);gov=sum(e.data.get("government_paise",0) for e in pays)
-    enquiries=[e for e in db.scalars(select(Enquiry)) if within(e)]
+    enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
     costs={};income={};hours={};first={}
     for e in entries(db,"costs"):
         if within(e):

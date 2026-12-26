@@ -5,7 +5,7 @@ import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 import { Button } from '../../components/Button.jsx'
-import { formatIstDateTime, istDate } from '../../utils/format.js'
+import { formatInr, formatIstDateTime, istDate } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { BookingCard } from './BookingCard.jsx'
 import { SlotPicker } from './SlotPicker.jsx'
@@ -39,6 +39,7 @@ function NewBooking({ run, busy }) {
   const [pickup, setPickup] = useState(false)
   const chosen = enrollments.data?.items.find((e) => e.id === enrollmentId)
   const extra = chosen && chosen.remaining <= 0
+  const price = chosen?.extra_lesson_paise
 
   return (
     <Panel title="Book a lesson" description="Pick the learner, then a free time">
@@ -53,18 +54,18 @@ function NewBooking({ run, busy }) {
           <input type="checkbox" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
           <span>Pick the learner up</span>
         </label>
-        {extra && <p className="form-error">All course lessons are used. This booking adds ₹450 to the bill.</p>}
+        {extra && <p className="form-error">All course lessons are used. This booking adds {formatInr(price)} to the bill.</p>}
       </div>
       {enrollmentId && (
         <SlotPicker
           path={`/availability?enrollment_id=${enrollmentId}`}
           busy={busy}
-          action={extra ? 'Book for ₹450' : 'Book'}
+          action={extra ? `Book for ${formatInr(price)}` : 'Book'}
           onPick={(slot) => {
-            if (extra && !window.confirm('Add ₹450 to the bill for this extra lesson?')) return
+            if (extra && !window.confirm(`Add ${formatInr(price)} to the bill for this extra lesson?`)) return
             run({
               path: '/bookings',
-              body: { enrollment_id: enrollmentId, slot_id: slot.slot_id, pickup_requested: pickup, accept_extra_paise: extra ? 45000 : 0 },
+              body: { enrollment_id: enrollmentId, slot_id: slot.slot_id, pickup_requested: pickup, accept_extra_paise: extra ? price : 0 },
               done: `Booked ${formatIstDateTime(slot.starts_at)}.`,
             })
           }}

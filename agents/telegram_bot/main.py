@@ -13,8 +13,15 @@ from shared.channels.events import IncomingEvent, Reply
 from shared.client.api import ThirdGearClient
 from shared.client.errors import ApiClientError
 from shared.settings import AgentSettings
-from telegram_bot.adapter import TelegramAdapter, handle_telegram_event
+from shared.workflows.graph import ConversationWorkflow
+from shared.workflows.intent import IntentRouter
+from telegram_bot.adapter import (
+    RecipientBlockedError,
+    TelegramAdapter,
+    handle_telegram_event,
+)
 from telegram_bot.notifications import NotificationDeliveryWorker
+from telegram_bot.sessions import BotSessions
 
 logger = logging.getLogger(__name__)
 
@@ -24,12 +31,20 @@ _FAILURE_TEXT = "Sorry, I couldn't get that just now. Please try again in a few 
 
 
 async def process_event(
-    event: IncomingEvent, adapter: TelegramAdapter, api_client: ThirdGearClient
+    event: IncomingEvent,
+    adapter: TelegramAdapter,
+    api_client: ThirdGearClient,
+    *,
+    workflow: ConversationWorkflow | None = None,
+    sessions: BotSessions | None = None,
+    router: IntentRouter | None = None,
 ) -> None:
     """Answer one update. A failure here must never stop the polling loop."""
     try:
         try:
-            reply = await handle_telegram_event(event, api_client)
+            reply = await handle_telegram_event(
+                event, api_client, workflow=workflow, sessions=sessions, router=router
+            )
         except ApiClientError as exc:
             logger.warning(
                 "API error event_id=%s status=%d code=%s", event.event_id, exc.status_code, exc.code
@@ -87,12 +102,21 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
                     ]
                 }
             resp = await tg_http.post(f"{base_url}/sendMessage", json=payload)
+            if resp.status_code == 403:
+                raise RecipientBlockedError
             if not resp.is_success:
                 logger.warning("Telegram sendMessage failed status=%d body=%s", resp.status_code, resp.text)
             return resp.is_success
 
         adapter = TelegramAdapter(send_fn=_send)
-        logger.info("Starting Telegram polling worker (api_mode=%s).", cfg.api_mode)
+        workflow = ConversationWorkflow()
+        sessions = BotSessions()
+        router = IntentRouter(cfg)
+        logger.info(
+            "Starting Telegram polling worker (api_mode=%s, free_text=%s).",
+            cfg.api_mode,
+            "groq" if router.uses_model else "keywords",
+        )
         # Keep a reference so the task is not garbage collected.
         delivery = asyncio.create_task(
             deliver_notifications(NotificationDeliveryWorker(api_client, adapter))
@@ -134,7 +158,14 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
                 if event is None:
                     continue
                 logger.info("Handling Telegram event_id=%s", event.event_id)
-                await process_event(event, adapter, api_client)
+                await process_event(
+                    event,
+                    adapter,
+                    api_client,
+                    workflow=workflow,
+                    sessions=sessions,
+                    router=router,
+                )
 
 
 def main() -> None:

@@ -7,7 +7,14 @@ from shared.tools.catalogue import (
     list_courses,
     school_info,
 )
-from shared.tools.leads import ConsentRequiredError, create_enquiry, request_assistance
+from shared.tools.identity import open_session
+from shared.tools.leads import (
+    ConsentRequiredError,
+    InvalidPhoneError,
+    create_enquiry,
+    normalize_phone,
+    request_assistance,
+)
 from shared.tools.learner import (
     UnverifiedCallerError,
     get_balance,
@@ -20,18 +27,27 @@ from shared.tools.learner import (
 from shared.tools.lessons import (
     BookingAttemptResult,
     available_slots,
+    book_lesson,
     book_selected_slot,
     cancel_lesson,
     lesson_details,
     move_lesson,
     my_lessons,
+    replacement_slots,
+    upcoming_lessons,
 )
 
 __all__ = [
     "BookingAttemptResult",
     "ConsentRequiredError",
     "UnverifiedCallerError",
+    "InvalidPhoneError",
     "available_slots",
+    "book_lesson",
+    "normalize_phone",
+    "open_session",
+    "replacement_slots",
+    "upcoming_lessons",
     "book_selected_slot",
     "cancel_lesson",
     "course_details",

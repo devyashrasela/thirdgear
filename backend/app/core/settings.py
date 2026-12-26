@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import AnyHttpUrl, SecretStr, ValidationInfo, field_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     web_origin: AnyHttpUrl = AnyHttpUrl("http://localhost:5173")
     seed_admin_email: str | None = None
     seed_admin_password: SecretStr | None = None
+    # Course prices include GST; these only control how invoices show it.
+    gst_rate_percent: int = Field(default=18, ge=0, le=100)
+    school_gstin: str = ""
 
     @field_validator("web_origin")
     @classmethod

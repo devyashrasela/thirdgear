@@ -184,6 +184,11 @@ def has_resource_conflict(
 EXTRA_LESSON_PAISE = 45_000
 
 
+def extra_lesson_price(*, course_fee_paise: int, course_lessons: int) -> int:
+    """A course sold one lesson at a time (Refresher) repeats at its own price."""
+    return course_fee_paise if course_lessons == 1 else EXTRA_LESSON_PAISE
+
+
 def cancellation_credit_cost(
     starts_at: datetime,
     *,

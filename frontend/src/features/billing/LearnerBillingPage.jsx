@@ -16,6 +16,12 @@ export default function LearnerBillingPage() {
     enabled: Boolean(token),
   })
 
+  const invoicesQuery = useQuery({
+    queryKey: ['me', 'invoices'],
+    queryFn: () => apiRequest('/me/invoices', { token }),
+    enabled: Boolean(token),
+  })
+
   if (billingQuery.isPending) return <PageLoading />
   if (billingQuery.isError) {
     return <Feedback title="Couldn’t load billing" description={billingQuery.error.message} action="Retry" onAction={() => billingQuery.refetch()} />
@@ -39,6 +45,26 @@ export default function LearnerBillingPage() {
         <div className="stat"><h2>Balance due</h2><strong>{formatInr(billing.due_paise)}</strong><p>{billing.due_paise === 0 ? 'Settled' : 'Due'}</p></div>
         <div className="stat"><h2>Transactions</h2><strong>{billing.charges.length + billing.payments.length}</strong><p>Charges & payments</p></div>
       </section>
+
+      <Panel title="Invoices" description="Bills issued by reception, with GST">
+        {invoicesQuery.isPending ? (
+          <Feedback title="Loading invoices…" busy />
+        ) : invoicesQuery.isError ? (
+          <Feedback title="Couldn’t load invoices" action="Retry" onAction={() => invoicesQuery.refetch()}>{invoicesQuery.error.message}</Feedback>
+        ) : invoicesQuery.data.items.length === 0 ? (
+          <Feedback title="No invoices yet">Ask reception to issue one.</Feedback>
+        ) : (
+          invoicesQuery.data.items.map((invoice) => (
+            <div className="attention-row" key={invoice.id}>
+              <div>
+                <strong>Invoice #{invoice.id.slice(0, 8).toUpperCase()}</strong>
+                <p>{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
+              </div>
+              <Button variant="secondary" to={`/me/invoices/${invoice.id}`}>View</Button>
+            </div>
+          ))
+        )}
+      </Panel>
 
       <Panel title="Ledger history" description="All amounts in INR">
         {billing.charges.length === 0 && billing.payments.length === 0 ? (

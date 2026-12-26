@@ -6,7 +6,7 @@ import { formatIstDateTime } from '../../utils/format.js'
 import { SlotPicker } from './SlotPicker.jsx'
 
 export const isActive = (booking) => ['scheduled', 'needs_reassignment'].includes(booking.status)
-const KIND = { lesson: 'Lesson', extra: 'Extra lesson (₹450)', trial: 'Trial lesson', test: 'Driving test' }
+const KIND = { lesson: 'Lesson', extra: 'Extra lesson', trial: 'Trial lesson', test: 'Driving test' }
 const LABEL = { needs_reassignment: 'Needs reassignment', late_cancelled: 'Cancelled late (counted)' }
 
 function LessonNotes({ booking, run, busy }) {
@@ -68,6 +68,11 @@ export function BookingCard({ booking, role, run, busy, children }) {
             {KIND[booking.kind] ?? booking.kind} · {booking.instructor_name} · {booking.vehicle_label}
             {booking.pickup_requested && ' · Pickup'}
           </p>
+          {booking.pickup_address !== undefined && (
+            <p>
+              Pick up at {booking.pickup_address || 'an address not yet recorded'} · <a href={`tel:${booking.learner_phone}`}>{booking.learner_phone}</a>
+            </p>
+          )}
           {booking.feedback?.notes && <p>{booking.feedback.skill} {booking.feedback.level}/5 — {booking.feedback.notes}</p>}
           {children}
         </div>

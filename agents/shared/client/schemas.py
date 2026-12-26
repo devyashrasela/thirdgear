@@ -1,6 +1,6 @@
 """Pydantic v2 schemas matching the ThirdGear HTTP contract."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -20,6 +20,8 @@ class SchoolInfo(BaseModel):
     timezone: str = "Asia/Kolkata"
     phone: str | None = None
     address: str | None = None
+    city: str | None = None
+    hours: str | None = None
 
 
 class CourseSummary(BaseModel):
@@ -32,6 +34,8 @@ class CourseSummary(BaseModel):
     lesson_minutes: int = Field(gt=0)
     included_road_lessons: int | None = Field(default=None, ge=0)
     lessons: int | None = Field(default=None, ge=0)
+    vehicle_class: str | None = None
+    description: str = ""
 
 
 class CourseListResponse(BaseModel):
@@ -95,6 +99,10 @@ class BookingResponse(BaseModel):
         ge=0,
         validation_alias=AliasChoices("credit_cost", "cancellation_credit_cost"),
     )
+    kind: str = "lesson"
+    pickup_requested: bool = False
+    instructor_name: str | None = None
+    vehicle_label: str | None = None
 
 
 class BookingListResponse(BaseModel):
@@ -109,10 +117,11 @@ class CreateEnquiryRequest(BaseModel):
     name: str = Field(min_length=1)
     phone: str = Field(min_length=6)
     course_id: UUID
-    pickup: str = ""
-    notes: str = ""
+    pickup: str = Field(default="", max_length=250)
+    notes: str = Field(default="", max_length=1000)
     source: Literal["phone", "telegram"] = "phone"
     licence_holder: bool = False
+    learner_licence_issued_on: date | None = None
     consent: Literal[True] = True
 
 
@@ -181,6 +190,7 @@ class EnrollmentSummary(BaseModel):
     id: UUID
     course: str
     credit_summary: CreditSummary
+    extra_lesson_paise: int | None = None
 
 
 class EnrollmentListResponse(BaseModel):
@@ -189,18 +199,54 @@ class EnrollmentListResponse(BaseModel):
     items: list[EnrollmentSummary]
 
 
+class BillData(BaseModel):
+    """Figures on one charge or payment."""
+
+    amount_paise: int
+    government_paise: int = 0
+    gst_paise: int = 0
+    description: str = ""
+    method: str | None = None
+
+
+class BillLine(BaseModel):
+    """One charge or payment in GET /me/billing."""
+
+    data: BillData
+    created_at: datetime | None = None
+
+
 class BillingSummary(BaseModel):
     """Learner balance across all courses, returned by GET /me/billing."""
 
     charged_paise: int
     paid_paise: int
     due_paise: int
+    charges: list[BillLine] = Field(default_factory=list)
+    payments: list[BillLine] = Field(default_factory=list)
+
+
+class InvoiceSummary(BaseModel):
+    """Item in GET /me/invoices."""
+
+    id: UUID
+    created_at: datetime | None = None
+    charged_paise: int | None = None
+    due_paise: int | None = None
+
+
+class InvoiceListResponse(BaseModel):
+    """Response for GET /me/invoices."""
+
+    items: list[InvoiceSummary]
 
 
 class LessonFeedback(BaseModel):
     """Instructor feedback stored on a completed lesson."""
 
     notes: str | None = None
+    skill: str | None = None
+    level: int | None = None
 
 
 class CompletedLesson(BaseModel):
@@ -208,12 +254,30 @@ class CompletedLesson(BaseModel):
 
     starts_at: datetime
     feedback: LessonFeedback = Field(default_factory=LessonFeedback)
+    kind: str = "lesson"
+    instructor_name: str | None = None
+
+
+class PracticeResult(BaseModel):
+    """Score of one practice test."""
+
+    score: int
+    total: int
+    ready: bool = False
+
+
+class PracticeAttempt(BaseModel):
+    """Practice test entry inside GET /me/progress (newest first)."""
+
+    data: PracticeResult
+    created_at: datetime | None = None
 
 
 class ProgressResponse(BaseModel):
     """Response for GET /me/progress (completed lessons, newest first)."""
 
     items: list[CompletedLesson]
+    practice: list[PracticeAttempt] = Field(default_factory=list)
 
 
 class ProgressSummary(BaseModel):
@@ -222,6 +286,13 @@ class ProgressSummary(BaseModel):
     completed_lessons: int = Field(ge=0)
     total_lessons: int = Field(ge=0)
     latest_note: str | None = None
+    remaining_unreserved: int = 0
+    reserved_lessons: int = 0
+    used_lessons: int = 0
+    recent_lessons: list[CompletedLesson] = Field(default_factory=list)
+    practice_attempts: int = 0
+    latest_practice: PracticeResult | None = None
+    test_ready: bool | None = None
 
 
 class LicenceData(BaseModel):

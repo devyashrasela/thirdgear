@@ -3999,6 +3999,22 @@
             }
           },
           {
+            "name": "preference",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Preference"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -4056,6 +4072,22 @@
               "type": "string",
               "format": "date",
               "title": "Date"
+            }
+          },
+          {
+            "name": "preference",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Preference"
             }
           },
           {
@@ -4444,6 +4476,47 @@
         }
       }
     },
+    "/api/v1/me/invoices": {
+      "get": {
+        "tags": [
+          "School records"
+        ],
+        "summary": "My Invoices",
+        "operationId": "listMyInvoices",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/invoices/{identifier}": {
       "get": {
         "tags": [
@@ -4618,6 +4691,22 @@
               "type": "string",
               "format": "date",
               "title": "Date"
+            }
+          },
+          {
+            "name": "preference",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Preference"
             }
           },
           {
@@ -6278,6 +6367,20 @@
               "voice"
             ],
             "title": "Channel"
+          },
+          "validity": {
+            "type": "string",
+            "enum": [
+              "1h",
+              "1d",
+              "7d",
+              "30d",
+              "90d",
+              "1y",
+              "never"
+            ],
+            "title": "Validity",
+            "default": "30d"
           }
         },
         "type": "object",

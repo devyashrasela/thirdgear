@@ -11,6 +11,7 @@ import { operationsRoutes } from './operations.jsx'
 const LearnerAccountPage = lazy(() => import('../features/account/LearnerAccountPage.jsx'))
 const LearnerBillingPage = lazy(() => import('../features/billing/LearnerBillingPage.jsx'))
 const LearnerLessonsPage = lazy(() => import('../features/scheduling/LearnerLessonsPage.jsx'))
+const InvoiceDetailPage = lazy(() => import('../features/billing/InvoiceDetailPage.jsx'))
 const PracticePage = lazy(() => import('../features/quizzes/PracticePage.jsx'))
 const FamilyProgressPage = lazy(() => import('../features/family/FamilyProgressPage.jsx'))
 
@@ -36,6 +37,11 @@ const learnerRoutes = [
     path: 'billing',
     element: <LearnerBillingPage />,
     handle: { title: 'Billing', navigation: { label: 'My billing', icon: Receipt } },
+  },
+  {
+    path: 'invoices/:invoiceId',
+    element: <InvoiceDetailPage />,
+    handle: { title: 'Invoice' },
   },
 ]
 

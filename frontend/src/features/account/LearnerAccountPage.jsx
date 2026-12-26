@@ -5,11 +5,23 @@ import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
-import { formatIstDateTime } from '../../utils/format.js'
+import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
 const TELEGRAM_BOT_URL = `https://t.me/${import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'thirdgear_bot'}`
+
+const VOICE_VALIDITY_OPTIONS = [
+  ['1h', '1 hour'],
+  ['1d', '1 day'],
+  ['7d', '7 days'],
+  ['30d', '30 days'],
+  ['90d', '90 days'],
+  ['1y', '1 year'],
+  ['never', 'Never expires'],
+]
+
+const describeExpiry = (expiresAt) => (expiresAt ? `Valid until ${formatIstDateTime(expiresAt)}` : 'Never expires')
 
 export default function LearnerAccountPage() {
   const { token } = useAuth()
@@ -17,6 +29,7 @@ export default function LearnerAccountPage() {
   const [generatedCode, setGeneratedCode] = useState(null)
   const [errorMessage, setErrorMessage] = useState('')
   const [telegramLink, setTelegramLink] = useState('')
+  const [validity, setValidity] = useState('30d')
   const [signature, setSignature] = useState('')
 
   const profileQuery = useQuery({
@@ -38,11 +51,12 @@ export default function LearnerAccountPage() {
   })
 
   const codeMutation = useMutation({
-    mutationFn: (channel) =>
-      apiRequest('/me/link-codes', { method: 'POST', token, body: { channel } }),
-    onSuccess: (res, channel) => {
+    mutationFn: (chosen) =>
+      apiRequest('/me/link-codes', { method: 'POST', token, body: { channel: 'voice', validity: chosen } }),
+    onSuccess: (res) => {
       setErrorMessage('')
-      setGeneratedCode({ channel, code: res.code, expiresIn: res.expires_in })
+      setGeneratedCode({ code: res.code, expiresAt: res.expires_at })
+      queryClient.invalidateQueries({ queryKey: ['me', 'channels'] })
     },
     onError: (err) => setErrorMessage(err.message || 'Could not generate link code.'),
   })
@@ -72,9 +86,10 @@ export default function LearnerAccountPage() {
   const unlinkMutation = useMutation({
     mutationFn: (channel) =>
       apiRequest(`/me/channels/${channel}`, { method: 'DELETE', token }),
-    onSuccess: () => {
+    onSuccess: (_res, channel) => {
       setErrorMessage('')
-      setTelegramLink('')
+      if (channel === 'voice') setGeneratedCode(null)
+      else setTelegramLink('')
       queryClient.invalidateQueries({ queryKey: ['me', 'channels'] })
     },
     onError: (err) => setErrorMessage(err.message || 'Could not unlink channel.'),
@@ -90,6 +105,16 @@ export default function LearnerAccountPage() {
     onError: (err) => setErrorMessage(err.message || 'Could not acknowledge terms.'),
   })
 
+  function generateVoiceCode() {
+    if (channelsQuery.data?.voice_code && !window.confirm('Replace your phone code? The old code will stop working.')) return
+    setGeneratedCode(null)
+    codeMutation.mutate(validity)
+  }
+
+  function revokeVoiceCode() {
+    if (window.confirm('Revoke phone access? Your code will stop working on calls.')) unlinkMutation.mutate('voice')
+  }
+
   if (profileQuery.isPending) return <PageLoading />
   if (profileQuery.isError) {
     return <Feedback title="Couldn’t load your profile" description={profileQuery.error.message} action="Retry" onAction={() => profileQuery.refetch()} />
@@ -99,6 +124,10 @@ export default function LearnerAccountPage() {
   const enrollments = enrollmentsQuery.data?.items ?? []
   const channels = channelsQuery.data?.items ?? []
   const telegramLinked = channels.some((link) => link.channel === 'telegram')
+  const voiceCode = channelsQuery.data?.voice_code
+  // Phone access has its own row below, covering both the code and any verified call.
+  const messagingLinks = channels.filter((link) => link.channel !== 'voice')
+  const hasVoiceAccess = Boolean(voiceCode) || messagingLinks.length !== channels.length
 
   return (
     <>
@@ -113,7 +142,7 @@ export default function LearnerAccountPage() {
       {errorMessage && <p className="form-error" role="alert">{errorMessage}</p>}
       {generatedCode && (
         <p className="form-success" role="status">
-          One-time {generatedCode.channel} code: <strong>{generatedCode.code}</strong> (expires in {Math.round(generatedCode.expiresIn / 60)} min).
+          Your phone code: <strong>{generatedCode.code}</strong>. {describeExpiry(generatedCode.expiresAt)}. Save it now, it won&apos;t be shown again. Anyone with this code can access your account by phone.
         </p>
       )}
 
@@ -130,8 +159,18 @@ export default function LearnerAccountPage() {
                   Connect Telegram
                 </Button>
               )}
-              <Button variant="secondary" onClick={() => codeMutation.mutate('voice')} disabled={codeMutation.isPending}>
-                Generate Voice DTMF code
+            </div>
+            <label className="field">
+              <span>Phone code valid for</span>
+              <select value={validity} onChange={(e) => setValidity(e.target.value)}>
+                {VOICE_VALIDITY_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <div className="dashboard-actions">
+              <Button variant="secondary" onClick={generateVoiceCode} disabled={codeMutation.isPending || channelsQuery.isPending}>
+                {voiceCode ? 'Replace phone code' : 'Generate phone code'}
               </Button>
             </div>
             {telegramLink && !telegramLinked && (
@@ -140,10 +179,24 @@ export default function LearnerAccountPage() {
                 <a href={telegramLink} target="_blank" rel="noreferrer">Open Telegram</a> (valid for 5 minutes).
               </p>
             )}
-            {channels.length === 0 ? (
+            {channelsQuery.isError && (
+              <p className="form-error" role="alert">Couldn&apos;t load linked channels.</p>
+            )}
+            {hasVoiceAccess && (
+              <div className="attention-row">
+                <div>
+                  <strong>Phone</strong>
+                  <p>{voiceCode ? `Code active. ${describeExpiry(voiceCode.expires_at)}` : 'Verified on a call. No active code.'}</p>
+                </div>
+                <Button variant="secondary" onClick={revokeVoiceCode} disabled={unlinkMutation.isPending}>
+                  Revoke
+                </Button>
+              </div>
+            )}
+            {channelsQuery.isSuccess && messagingLinks.length === 0 && !hasVoiceAccess ? (
               <p className="attention-action">No linked channels yet.</p>
             ) : (
-              channels.map((link) => (
+              messagingLinks.map((link) => (
                 <div className="attention-row" key={link.id}>
                   <div>
                     <strong style={{ textTransform: 'capitalize' }}>{link.channel}</strong>
@@ -180,7 +233,7 @@ export default function LearnerAccountPage() {
         <Panel title="My enrollments" description={`${enrollments.length} enrollments`}>
           {enrollments.some((en) => !en.signed_at) && (
             <div className="stack-form">
-              <p>Enrolment form: I, {profile.name} ({profile.phone}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons cost ₹450 each. My documents are true.</p>
+              <p>Enrolment form: I, {profile.name} ({profile.phone}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons are charged per lesson ({enrollments.filter((en) => !en.signed_at).map((en) => `${en.course} ${formatInr(en.extra_lesson_paise)}`).join(', ')}). My documents are true.</p>
               <label className="field">
                 <span>Type your full name to sign</span>
                 <input value={signature} onChange={(e) => setSignature(e.target.value)} autoComplete="name" />

@@ -1,5 +1,7 @@
 import { lazy } from 'react'
-import { CalendarDays, CarFront, IdCard } from 'lucide-react'
+import { CalendarDays, CarFront, IdCard, UserRound } from 'lucide-react'
+
+const InstructorsPage = lazy(() => import('../features/instructors/InstructorsPage.jsx'))
 
 const SchedulePage = lazy(() => import('../features/scheduling/SchedulePage.jsx'))
 const FleetPage = lazy(() => import('../features/fleet/FleetPage.jsx'))
@@ -10,6 +12,11 @@ export const operationsRoutes = [
     path: 'schedule',
     element: <SchedulePage />,
     handle: { title: 'Schedule', navigation: { label: 'Schedule', icon: CalendarDays } },
+  },
+  {
+    path: 'instructors',
+    element: <InstructorsPage />,
+    handle: { title: 'Instructors', roles: ['owner', 'receptionist'], navigation: { label: 'Instructors', icon: UserRound } },
   },
   {
     path: 'fleet',

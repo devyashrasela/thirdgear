@@ -25,5 +25,23 @@ class AgentSettings(BaseSettings):
     request_timeout_seconds: float = 10.0
 
     groq_api_keys: SecretStr = Field(default=SecretStr(""))
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
     telegram_bot_token: SecretStr = Field(default=SecretStr(""))
+
+    # Voice worker only. voice_service_key wins over agent_service_key, so one local
+    # .env can serve both the voice worker and the Telegram bot.
+    voice_service_key: SecretStr = Field(default=SecretStr(""))
+    deepgram_api_key: SecretStr = Field(default=SecretStr(""))
+    deepgram_model: str = "flux-general-multi-v1.5"
+    cartesia_api_key: SecretStr = Field(default=SecretStr(""))
+    cartesia_model: str = "sonic-3.6"
+    cartesia_voice_id: str = "f91ab3e6-5071-4e15-b016-cde6f2bcd222"
+    voice_default_language: Literal["hi", "mr", "en"] = "hi"
+    voice_max_call_seconds: int = Field(default=360, ge=60, le=1800)
+    voice_idle_seconds: float = Field(default=12.0, ge=5, le=60)
+
+    def for_voice(self) -> "AgentSettings":
+        """Copy whose API credential is the voice channel's service key."""
+        if not self.voice_service_key.get_secret_value():
+            return self
+        return self.model_copy(update={"agent_service_key": self.voice_service_key})

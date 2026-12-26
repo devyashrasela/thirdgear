@@ -2,24 +2,50 @@
 
 import time
 from collections.abc import Callable
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel
 
 from shared.channels.context import RequestContext
 from shared.client.api import ThirdGearClient
+from shared.client.schemas import AvailabilitySlot
 from shared.providers.groq_pool import GroqAllCoolingDownError
 from shared.tools.catalogue import format_courses_menu, list_courses
+from shared.tools.learner import my_courses
 from shared.tools.lessons import (
     BookingAttemptResult,
     available_slots,
     book_selected_slot,
     cancel_lesson,
+    format_ist,
+    lesson_details,
     move_lesson,
+    replacement_slots,
 )
 from shared.workflows.confirmation import ConfirmationError, PendingConfirmation
 from shared.workflows.state import ConversationState
+
+
+class LessonProposal(BaseModel):
+    """Facts to read back before asking the learner to confirm."""
+
+    action: Literal["book_lesson", "move_lesson", "cancel_lesson"]
+    starts_at: datetime
+    previous_starts_at: datetime | None = None
+    instructor_name: str | None = None
+    vehicle_label: str | None = None
+    pickup_requested: bool = False
+    credit_cost: int = 0
+
+
+class WorkflowError(Exception):
+    """A proposal that cannot be made; the message is safe to show the learner."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
 
 
 class WorkflowReply(BaseModel):
@@ -29,6 +55,8 @@ class WorkflowReply(BaseModel):
     awaiting_confirmation: bool = False
     confirmation_token: str | None = None
     booking_result: BookingAttemptResult | None = None
+    slots: list[AvailabilitySlot] = []
+    proposal: LessonProposal | None = None
 
 
 class ConversationWorkflow:
@@ -57,6 +85,7 @@ class ConversationWorkflow:
         date: str,
         from_time: str,
         to_time: str,
+        preference: str | None = None,
     ) -> WorkflowReply:
         """Fetch current availability and record offered slot IDs in state."""
         state = self.get_state(context.conversation_id)
@@ -68,15 +97,165 @@ class ConversationWorkflow:
             date=date,
             from_time=from_time,
             to_time=to_time,
+            preference=preference,
         )
-        state.offered_slot_ids = [slot.slot_id for slot in resp.slots]
+        self._remember(state, resp.slots)
         if not resp.slots:
             return WorkflowReply(text="No slots are available for that window.")
         lines = [
             f"- {s.slot_id}: {s.starts_at.isoformat()} ({s.instructor_name}, {s.vehicle_label})"
             for s in resp.slots
         ]
-        return WorkflowReply(text="Available slots:\n" + "\n".join(lines))
+        return WorkflowReply(text="Available slots:\n" + "\n".join(lines), slots=resp.slots)
+
+    async def offer_replacement_slots(
+        self,
+        client: ThirdGearClient,
+        context: RequestContext,
+        *,
+        booking_id: UUID,
+        date: str,
+        preference: str | None = None,
+    ) -> WorkflowReply:
+        """Offer slots an existing lesson can move to."""
+        state = self.get_state(context.conversation_id)
+        state.set_actor(context.actor_id)
+        slots = await replacement_slots(
+            client, context, booking_id=booking_id, date=date, preference=preference
+        )
+        self._remember(state, slots)
+        return WorkflowReply(text=f"{len(slots)} slots available.", slots=slots)
+
+    @staticmethod
+    def _remember(state: ConversationState, slots: list[AvailabilitySlot]) -> None:
+        state.clear_pending()  # A new offer requires a new confirmation.
+        state.offered_slot_ids = [slot.slot_id for slot in slots]
+        state.offered_slots = {slot.slot_id: slot for slot in slots}
+
+    def _offered(self, context: RequestContext, slot_id: str) -> AvailabilitySlot:
+        state = self.get_state(context.conversation_id)
+        state.set_actor(context.actor_id)
+        slot = state.offered_slots.get(slot_id)
+        if slot is None:
+            raise WorkflowError("SLOT_NOT_OFFERED", "Please search for free times again.")
+        return slot
+
+    async def propose_booking(
+        self,
+        client: ThirdGearClient,
+        context: RequestContext,
+        *,
+        enrollment_id: UUID,
+        slot_id: str,
+        pickup_requested: bool = False,
+    ) -> WorkflowReply:
+        """Propose booking an offered slot. context.intent_id becomes the write key."""
+        slot = self._offered(context, slot_id)
+        enrollments = await my_courses(client, context)
+        chosen = next((e for e in enrollments.items if e.id == enrollment_id), None)
+        if chosen is None:
+            raise WorkflowError("NOT_FOUND", "That course is not on your account.")
+        if chosen.credit_summary.remaining_unreserved <= 0:
+            raise WorkflowError(
+                "NO_CREDITS",
+                "All lessons on this course are used. Our office can arrange an extra lesson.",
+            )
+        pickup = "with home pick-up" if pickup_requested else "without pick-up"
+        reply = self.propose_action(
+            context,
+            action="book_lesson",
+            arguments={
+                "enrollment_id": str(enrollment_id),
+                "slot_id": slot_id,
+                "pickup_requested": pickup_requested,
+            },
+            summary=(
+                f"Book {format_ist(slot.starts_at)} with {slot.instructor_name} in "
+                f"{slot.vehicle_label}, {pickup}. It uses 1 lesson of "
+                f"{chosen.credit_summary.remaining_unreserved} left."
+            ),
+        )
+        reply.proposal = LessonProposal(
+            action="book_lesson",
+            starts_at=slot.starts_at,
+            instructor_name=slot.instructor_name,
+            vehicle_label=slot.vehicle_label,
+            pickup_requested=pickup_requested,
+            credit_cost=1,
+        )
+        return reply
+
+    async def propose_move(
+        self,
+        client: ThirdGearClient,
+        context: RequestContext,
+        *,
+        booking_id: UUID,
+        slot_id: str,
+    ) -> WorkflowReply:
+        """Propose moving a lesson to an offered slot."""
+        slot = self._offered(context, slot_id)
+        lesson = await lesson_details(client, context, booking_id=booking_id)
+        reply = self.propose_action(
+            context,
+            action="move_lesson",
+            arguments={
+                "booking_id": str(booking_id),
+                "slot_id": slot_id,
+                "expected_version": lesson.version,
+            },
+            expected_version=lesson.version,
+            summary=(
+                f"Move your lesson from {format_ist(lesson.starts_at)} to "
+                f"{format_ist(slot.starts_at)} with {slot.instructor_name} in "
+                f"{slot.vehicle_label}."
+            ),
+        )
+        reply.proposal = LessonProposal(
+            action="move_lesson",
+            starts_at=slot.starts_at,
+            previous_starts_at=lesson.starts_at,
+            instructor_name=slot.instructor_name,
+            vehicle_label=slot.vehicle_label,
+        )
+        return reply
+
+    async def propose_cancel(
+        self, client: ThirdGearClient, context: RequestContext, *, booking_id: UUID
+    ) -> WorkflowReply:
+        """Propose cancelling a lesson, showing the current credit cost."""
+        lesson = await lesson_details(client, context, booking_id=booking_id)
+        cost = lesson.cancellation_credit_cost
+        reply = self.propose_action(
+            context,
+            action="cancel_lesson",
+            arguments={
+                "booking_id": str(booking_id),
+                "expected_version": lesson.version,
+                "accepted_credit_cost": cost,
+            },
+            expected_version=lesson.version,
+            summary=(
+                f"Cancel your lesson on {format_ist(lesson.starts_at)}. "
+                + (
+                    "It is less than 3 hours away, so it still counts as used."
+                    if cost
+                    else "No lesson is lost."
+                )
+            ),
+        )
+        reply.proposal = LessonProposal(
+            action="cancel_lesson",
+            starts_at=lesson.starts_at,
+            instructor_name=lesson.instructor_name,
+            vehicle_label=lesson.vehicle_label,
+            credit_cost=cost,
+        )
+        return reply
+
+    def discard_pending(self, conversation_id: str) -> None:
+        """Drop an unconfirmed proposal after a refusal or correction."""
+        self.get_state(conversation_id).clear_pending()
 
     def propose_action(
         self,

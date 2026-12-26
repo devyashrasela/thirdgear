@@ -130,6 +130,12 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         if request.method == "GET" and path == "/bookings":
             return self._handle_list_bookings(request)
 
+        if request.method == "GET" and path.startswith("/bookings/") and path.endswith("/slots"):
+            auth = self._require_bearer(request)
+            if isinstance(auth, httpx.Response):
+                return auth
+            return httpx.Response(200, json=self._availability_success)
+
         if request.method == "GET" and path.startswith("/bookings/"):
             return self._handle_get_booking(request, path.removeprefix("/bookings/"))
 

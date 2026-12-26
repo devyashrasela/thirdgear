@@ -28,6 +28,7 @@ from shared.client.schemas import (
     EnquiryResponse,
     EnrollmentListResponse,
     HealthResponse,
+    InvoiceListResponse,
     LearnerProfile,
     LicenceStatus,
     ProgressResponse,
@@ -138,8 +139,9 @@ class ThirdGearClient:
         from_time: str,
         to_time: str,
         bearer_token: str,
+        preference: str | None = None,
     ) -> AvailabilityResponse:
-        """Call GET /availability."""
+        """Call GET /availability. preference filters on instructor gender."""
         response = await self._client.get(
             "/availability",
             params={
@@ -147,7 +149,26 @@ class ThirdGearClient:
                 "date": date,
                 "from": from_time,
                 "to": to_time,
+                **({"preference": preference} if preference else {}),
             },
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return AvailabilityResponse.model_validate(response.json())
+
+    async def get_replacement_slots(
+        self,
+        booking_id: UUID,
+        *,
+        date: str,
+        bearer_token: str,
+        preference: str | None = None,
+    ) -> AvailabilityResponse:
+        """Call GET /bookings/{id}/slots, which ignores the lesson being moved."""
+        response = await self._client.get(
+            f"/bookings/{booking_id}/slots",
+            params={"date": date, **({"preference": preference} if preference else {})},
             headers=self._base_headers(bearer_token=bearer_token),
         )
         if not response.is_success:
@@ -333,6 +354,16 @@ class ThirdGearClient:
         if not response.is_success:
             raise parse_api_error(response)
         return EnrollmentListResponse.model_validate(response.json())
+
+    async def list_invoices(self, *, bearer_token: str) -> InvoiceListResponse:
+        """Call GET /me/invoices."""
+        response = await self._client.get(
+            "/me/invoices",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return InvoiceListResponse.model_validate(response.json())
 
     async def get_progress(self, *, bearer_token: str) -> ProgressResponse:
         """Call GET /me/progress."""

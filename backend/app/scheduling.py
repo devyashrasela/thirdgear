@@ -93,9 +93,14 @@ def assign(db,row,course,slot):
 def notify(db,row,message):
     db.add(Notice(learner_id=row.learner_id,dedupe=f"{row.id}:{row.version}:{row.status}",message=message))
 
-def describe(db,row):
+def describe(db,row,viewer=None):
     from app.models import Learner
-    return {**public(row),"vehicle_label":get(db,Vehicle,row.vehicle_id).label,"learner_name":get(db,Learner,row.learner_id).name,"instructor_name":get(db,Instructor,row.instructor_id).name,"credit_cost":cancellation_credit_cost(row.starts_at,at=now(),kind=row.kind,status=row.status)}
+    learner=get(db,Learner,row.learner_id)
+    pickup={}
+    # roster() already limits instructors to their own lessons.
+    if viewer is not None and viewer.role=="instructor" and row.pickup_requested and row.status in ACTIVE:
+        pickup={"pickup_address":learner.pickup,"learner_phone":learner.phone}
+    return {**pickup,**public(row),"vehicle_label":get(db,Vehicle,row.vehicle_id).label,"learner_name":learner.name,"instructor_name":get(db,Instructor,row.instructor_id).name,"credit_cost":cancellation_credit_cost(row.starts_at,at=now(),kind=row.kind,status=row.status)}
 
 def roster(db,user):
     stmt=select(Booking)

@@ -15,6 +15,8 @@ from app.models import Link, Revoked, User, now
 passwords = PasswordHash.recommended()
 OFFICE = {"owner", "receptionist"}
 ACCESS_TOKEN_LIFETIME = timedelta(minutes=15)
+# How long a browser stays signed in. Its cookie only buys new access tokens.
+SESSION_LIFETIME = timedelta(hours=12)
 
 
 def require(
@@ -38,7 +40,12 @@ def secret(request: Request) -> str:
     return value.get_secret_value()
 
 
-def issue(request: Request, user: User, **claims: object) -> str:
+def issue(
+    request: Request,
+    user: User,
+    lifetime: timedelta = ACCESS_TOKEN_LIFETIME,
+    **claims: object,
+) -> str:
     settings = request.app.state.settings
     return jwt.encode(
         {
@@ -46,7 +53,7 @@ def issue(request: Request, user: User, **claims: object) -> str:
             "iss": settings.jwt_issuer,
             "aud": settings.jwt_audience,
             "jti": str(uuid4()),
-            "exp": now() + ACCESS_TOKEN_LIFETIME,
+            "exp": now() + lifetime,
             **claims,
         },
         secret(request),
@@ -59,11 +66,15 @@ def actor(
     db: DbSession,
     authorization: str = Header(default=""),
 ) -> User:
-    settings = request.app.state.settings
     if not authorization.startswith("Bearer "):
         raise AppError(401, "UNAUTHENTICATED", "Please sign in again.")
+    return authenticate(request, db, authorization.removeprefix("Bearer ").strip())
+
+
+def authenticate(request: Request, db, token: str, *, session: bool = False) -> User:
+    """Resolve a token. `session` selects the cookie token, which is never a bearer token."""
+    settings = request.app.state.settings
     try:
-        token = authorization.removeprefix("Bearer ").strip()
         data = jwt.decode(
             token,
             secret(request),
@@ -74,8 +85,17 @@ def actor(
         )
     except jwt.PyJWTError:
         raise AppError(401, "UNAUTHENTICATED", "Please sign in again.") from None
+    require(
+        (data.get("use") == "session") is session,
+        401,
+        "UNAUTHENTICATED",
+        "Please sign in again.",
+    )
     user = db.get(User, data["sub"])
     revoked = db.scalar(select(Revoked).where(Revoked.token_id == data["jti"]))
+    if not revoked and data.get("sid"):
+        # Signing out revokes the whole browser session, not just one access token.
+        revoked = db.scalar(select(Revoked).where(Revoked.token_id == data["sid"]))
     require(
         user and user.active and not revoked,
         401,

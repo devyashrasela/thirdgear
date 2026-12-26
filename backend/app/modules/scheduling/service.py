@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.modules.finance.gst import included_gst
 from app.models import (
     Action,
     Booking,
@@ -24,7 +25,6 @@ from app.models import (
 )
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
-    EXTRA_LESSON_PAISE,
     IST,
     OPERATING_END,
     OPERATING_START,
@@ -35,6 +35,7 @@ from app.modules.scheduling.rules import (
     VehicleCandidate,
     can_learner_reschedule,
     cancellation_credit_cost,
+    extra_lesson_price,
     generate_slots,
     has_resource_conflict,
     intervals_overlap,
@@ -441,10 +442,16 @@ def run_idempotent(
         raise
 
 
+def extra_lesson_paise(course: Course) -> int:
+    """Price of one lesson beyond the course entitlement."""
+    return extra_lesson_price(course_fee_paise=course.fee_paise, course_lessons=course.lessons)
+
+
 def create_booking_tx(
     db: Session,
     *,
     user,
+    gst_rate_percent: int = 18,
     enrollment_id: str,
     slot_id: str,
     pickup_requested: bool = False,
@@ -459,14 +466,15 @@ def create_booking_tx(
     )
     summary = credit_summary(db, enrollment)
     extra = summary["remaining_unreserved"] <= 0
+    course = get(db, Course, enrollment.course_id)
+    price = extra_lesson_paise(course)
     if extra:
         require(
-            user.role in ("owner", "receptionist") and accept_extra_paise == EXTRA_LESSON_PAISE,
+            user.role in ("owner", "receptionist") and accept_extra_paise == price,
             409,
             "NO_CREDITS",
-            f"All course lessons are used. Reception can book an extra lesson for ₹{EXTRA_LESSON_PAISE // 100}.",
+            f"All course lessons are used. Reception can book an extra lesson for ₹{price // 100}.",
         )
-    course = get(db, Course, enrollment.course_id)
     start, end, instructor, vehicle = _validate_and_assign_slot(
         db,
         learner_id=enrollment.learner_id,
@@ -489,15 +497,16 @@ def create_booking_tx(
     db.add(row)
     db.flush()
     if extra:
+        _, cgst, sgst = included_gst(price, gst_rate_percent)
         db.add(
             Entry(
                 kind="charge",
                 learner_id=enrollment.learner_id,
                 author=user.id,
                 data={
-                    "amount_paise": EXTRA_LESSON_PAISE,
+                    "amount_paise": price,
                     "government_paise": 0,
-                    "gst_paise": 0,
+                    "gst_paise": cgst + sgst,
                     "description": "Extra lesson on " + start.astimezone(IST).strftime("%d %b %H:%M"),
                     "course_id": course.id,
                     "enrollment_id": enrollment.id,
@@ -629,6 +638,15 @@ def move_booking_tx(
         ignore_booking_id=row.id,
         clock_now=current,
     )
+    if row.kind == "test":
+        case, practised = driving_test_rules(db, row)
+        require_test_date(case, new_start)
+        require(
+            practised in (None, new_veh.id),
+            409,
+            "PRACTICE_CAR",
+            "Choose the learner's practice vehicle.",
+        )
     row.starts_at = new_start
     row.ends_at = new_end
     row.instructor_id = new_inst.id
@@ -742,6 +760,52 @@ def _release_test_attempt(db: Session, row: Booking) -> None:
             attempt.data = {**attempt.data, "result": "cancelled"}
             case = get(db, Entry, attempt.data["licence_id"])
             case.data = {**case.data, "stage": "learner_licence"}
+
+
+def practice_vehicle_id(db: Session, learner_id: str) -> str | None:
+    """The car of the learner's latest completed booking."""
+    latest = db.scalar(
+        select(Booking)
+        .where(Booking.learner_id == learner_id, Booking.status == "complete")
+        .order_by(Booking.starts_at.desc())
+        .limit(1)
+    )
+    return latest.vehicle_id if latest else None
+
+
+def driving_test_rules(db: Session, row: Booking) -> tuple[dict | None, str | None]:
+    """Licence dates and required car for moving an already booked driving test.
+
+    The practice car is not required while it is off the road, otherwise a
+    breakdown would leave the test impossible to reassign.
+    """
+    attempt = next(
+        (
+            e
+            for e in db.scalars(
+                select(Entry).where(Entry.kind == "attempt", Entry.learner_id == row.learner_id)
+            )
+            if e.data.get("booking_id") == row.id
+        ),
+        None,
+    )
+    case = get(db, Entry, attempt.data["licence_id"]).data if attempt else None
+    car_id = practice_vehicle_id(db, row.learner_id)
+    if car_id and get(db, Vehicle, car_id).status != "available":
+        car_id = None
+    return case, car_id
+
+
+def require_test_date(case: dict | None, starts_at: datetime | date) -> None:
+    if case is None:
+        return
+    day = starts_at.astimezone(IST).date() if isinstance(starts_at, datetime) else starts_at
+    require(
+        case["eligible_on"] <= str(day) <= case["expires_on"],
+        409,
+        "TEST_DATE",
+        f"Test dates run from {case['eligible_on']} to {case['expires_on']}.",
+    )
 
 
 def reserve_test(
