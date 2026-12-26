@@ -5,6 +5,12 @@ import { Brand } from '../../components/Brand.jsx'
 import { Button } from '../../components/Button.jsx'
 import { useAuth } from './authContext.jsx'
 
+function homeForRole(user) {
+  if (user.role === 'learner') return '/me/account'
+  if (user.role === 'parent') return `/family/${user.learner_id}`
+  return '/app'
+}
+
 export default function LoginPage() {
   const { user, login } = useAuth()
   const navigate = useNavigate()
@@ -14,7 +20,7 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
 
   if (user) {
-    return <Navigate to={user.role === 'learner' ? '/me/account' : '/app'} replace />
+    return <Navigate to={homeForRole(user)} replace />
   }
 
   async function handleSubmit(event) {
@@ -23,7 +29,7 @@ export default function LoginPage() {
     setSubmitting(true)
     try {
       const signedIn = await login(email.trim(), password)
-      navigate(signedIn.role === 'learner' ? '/me/account' : '/app', { replace: true })
+      navigate(homeForRole(signedIn), { replace: true })
     } catch (err) {
       setError(err.message || 'Sign in failed.')
     } finally {
