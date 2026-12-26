@@ -11,6 +11,7 @@ from shared.client.schemas import (
     AvailabilityResponse,
     BookingResponse,
     CourseListResponse,
+    CourseSummary,
     CreateBookingRequest,
     HealthResponse,
 )
@@ -83,6 +84,16 @@ class ThirdGearClient:
         if not response.is_success:
             raise parse_api_error(response)
         return CourseListResponse.model_validate(response.json())
+
+    async def get_course(self, course_id: UUID) -> CourseSummary:
+        """Call GET /courses/{course_id}."""
+        response = await self._client.get(
+            f"/courses/{course_id}",
+            headers=self._base_headers(),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return CourseSummary.model_validate(response.json())
 
     async def get_availability(
         self,

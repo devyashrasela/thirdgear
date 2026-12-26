@@ -23,3 +23,7 @@ class AgentSettings(BaseSettings):
     agent_service_key: SecretStr = Field(default=SecretStr(""))
     contracts_dir: Path = _DEFAULT_CONTRACTS_DIR
     request_timeout_seconds: float = 10.0
+
+    groq_api_keys: SecretStr = Field(default=SecretStr(""))
+    groq_model: str = "llama-3.3-70b-versatile"
+    telegram_bot_token: SecretStr = Field(default=SecretStr(""))
