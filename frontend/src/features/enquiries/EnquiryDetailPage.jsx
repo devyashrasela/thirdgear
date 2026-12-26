@@ -7,6 +7,7 @@ import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { useIntentKey } from '../../components/useIntentKey.js'
 import { formatIstDate, formatIstDateTime, istDate } from '../../utils/format.js'
 import { SlotPicker } from '../scheduling/SlotPicker.jsx'
 import { useAuth } from '../auth/authContext.jsx'
@@ -20,6 +21,12 @@ export default function EnquiryDetailPage() {
   const [pickupRequested, setPickupRequested] = useState(false)
   const [actionError, setActionError] = useState('')
   const [actionSuccess, setActionSuccess] = useState('')
+  const intent = useIntentKey()
+
+  function clearBanners() {
+    setActionError('')
+    setActionSuccess('')
+  }
 
   const enquiryQuery = useQuery({
     queryKey: ['enquiries', enquiryId],
@@ -28,6 +35,7 @@ export default function EnquiryDetailPage() {
   })
 
   const followMutation = useMutation({
+    onMutate: clearBanners,
     mutationFn: () =>
       apiRequest(`/enquiries/${enquiryId}/follow-ups`, {
         method: 'POST',
@@ -44,14 +52,17 @@ export default function EnquiryDetailPage() {
   })
 
   const trialMutation = useMutation({
+    onMutate: clearBanners,
     mutationFn: (slotId) =>
       apiRequest(`/enquiries/${enquiryId}/trial`, {
         method: 'POST',
         token,
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': intent.keyFor([enquiryId, slotId, pickupRequested]) },
         body: { slot_id: slotId, pickup_requested: pickupRequested },
       }),
     onSuccess: (res) => {
+      intent.done()
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
       setActionError('')
       setActionSuccess(`Trial booked for ${formatIstDateTime(res.starts_at)}.`)
       queryClient.invalidateQueries({ queryKey: ['enquiries'] })
@@ -61,6 +72,7 @@ export default function EnquiryDetailPage() {
   })
 
   const convertMutation = useMutation({
+    onMutate: clearBanners,
     mutationFn: () =>
       apiRequest(`/enquiries/${enquiryId}/convert`, {
         method: 'POST',
@@ -71,11 +83,14 @@ export default function EnquiryDetailPage() {
       setActionSuccess('Enquiry converted to enrollment.')
       queryClient.invalidateQueries({ queryKey: ['enquiries'] })
       queryClient.invalidateQueries({ queryKey: ['enrollments'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      queryClient.invalidateQueries({ queryKey: ['learners'] })
     },
     onError: (err) => setActionError(err.message || 'Could not convert enquiry.'),
   })
 
   const stageMutation = useMutation({
+    onMutate: clearBanners,
     mutationFn: (stage) => apiRequest(`/enquiries/${enquiryId}`, { method: 'PATCH', token, body: { stage } }),
     onSuccess: (res) => {
       setActionError('')
@@ -112,6 +127,7 @@ export default function EnquiryDetailPage() {
         <Panel title="Summary" description="Current intake status">
           <dl className="detail-list">
             <div><dt>Stage</dt><dd>{enquiry.stage}</dd></div>
+            <div><dt>Pickup area</dt><dd>{enquiry.pickup || '—'}</dd></div>
             <div><dt>Next follow-up</dt><dd>{formatIstDate(enquiry.follow_up)}</dd></div>
             <div><dt>Notes</dt><dd className="notes-lines">{enquiry.notes || '—'}</dd></div>
           </dl>
@@ -142,7 +158,7 @@ export default function EnquiryDetailPage() {
               followMutation.mutate()
             }}
           >
-            <CalendarField label="Due date" required value={followDue} onChange={setFollowDue} />
+            <CalendarField label="Due date" required value={followDue} onChange={setFollowDue} min={istDate()} />
             <label className="field">
               <span>Notes</span>
               <textarea required rows={3} value={followNotes} onChange={(e) => setFollowNotes(e.target.value)} placeholder="Called learner, prefers 07:00 IST" />

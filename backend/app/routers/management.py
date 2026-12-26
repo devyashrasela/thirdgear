@@ -8,6 +8,7 @@ from sqlalchemy import select, text
 
 from app.core_deps import DbSession
 from app.models import (
+    Booking,
     Code,
     Course,
     Enquiry,
@@ -24,7 +25,9 @@ from app.models import (
 from app.modules.finance.gst import included_gst
 from app.modules.licences.rules import compute_licence_dates, merge_licence
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
+from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import extra_lesson_paise
+from app.scheduling import ACTIVE
 from app.schemas import (
     Account,
     AssistanceRequest,
@@ -307,6 +310,18 @@ def lead(
 
     def work():
         get(db, Course, body.course_id)
+        issued = body.learner_licence_issued_on
+        require(
+            not issued or issued <= now().astimezone(IST).date(),
+            422,
+            "INVALID_DATE",
+            "The licence issue date cannot be in the future.",
+        )
+        # Two intakes for one new caller at the same moment must not create two learners.
+        db.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),
+            {"s": "intake:" + body.phone},
+        )
         # A returning caller keeps one record; family members share phones, so match the name too.
         person = next(
             (
@@ -429,6 +444,7 @@ def enquiry_detail(enquiry_id: str, db: DbSession, user: Current):
         "name": learner.name,
         "phone": learner.phone,
         "course": course_row.name,
+        "pickup": learner.pickup,
     }
 
 
@@ -485,6 +501,16 @@ def trial(
             "INVALID_STAGE",
             "Only active enquiries can book a trial.",
         )
+        taken = db.scalar(
+            select(Booking)
+            .where(
+                Booking.learner_id == row.learner_id,
+                Booking.kind == "trial",
+                Booking.status.in_((*ACTIVE, "complete")),
+            )
+            .limit(1)
+        )
+        require(taken is None, 409, "TRIAL_EXISTS", "This learner already has a trial lesson.")
         course_row = get(db, Course, row.course_id)
         booking = reserve_trial(
             db,

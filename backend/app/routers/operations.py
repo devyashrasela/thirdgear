@@ -768,6 +768,12 @@ def trial_slots(
 ):
     office(user)
     enquiry = get(db, Enquiry, enquiry_id)
+    require(
+        enquiry.stage not in ("converted", "lost"),
+        409,
+        "INVALID_STAGE",
+        "Only active enquiries can book a trial.",
+    )
     return {
         "slots": search_availability(
             db,

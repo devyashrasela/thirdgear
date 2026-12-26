@@ -12,7 +12,9 @@ def _clean_phone(value: object) -> object:
     if not isinstance(value, str):
         return value
     compact = re.sub(r"[\s().-]", "", value)
-    return f"+91{compact}" if re.fullmatch(r"[6-9]\d{9}", compact) else compact
+    # 98..., 098... and 9198... are all the same Indian mobile.
+    mobile = re.fullmatch(r"(?:0|91)?([6-9]\d{9})", compact)
+    return f"+91{mobile[1]}" if mobile else compact
 
 
 Phone = Annotated[
@@ -127,7 +129,7 @@ class AssistanceRequest(BaseModel):
     contact: Text
     reason: Text
     source: Literal["phone", "telegram", "walk-in", "whatsapp", "web"] = "phone"
-    consent: Literal[True] = True
+    consent: Literal[True]
 
 
 class Book(BaseModel):
