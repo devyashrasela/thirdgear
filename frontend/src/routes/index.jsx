@@ -1,3 +1,5 @@
+import { lazy } from 'react'
+import { Link2, Receipt } from 'lucide-react'
 import { Navigate, Outlet, useNavigate, useRoutes } from 'react-router-dom'
 import { Feedback } from '../components/Feedback.jsx'
 import { useAuth } from '../features/auth/authContext.jsx'
@@ -6,7 +8,23 @@ import { AppLayout } from '../layout/AppLayout.jsx'
 import { managementRoutes } from './management.jsx'
 import { operationsRoutes } from './operations.jsx'
 
+const LearnerAccountPage = lazy(() => import('../features/account/LearnerAccountPage.jsx'))
+const LearnerBillingPage = lazy(() => import('../features/billing/LearnerBillingPage.jsx'))
+
 const workspaceRoutes = [...managementRoutes, ...operationsRoutes]
+const learnerRoutes = [
+  { index: true, element: <Navigate to="/me/account" replace /> },
+  {
+    path: 'account',
+    element: <LearnerAccountPage />,
+    handle: { title: 'Account', navigation: { label: 'Account & linking', icon: Link2 } },
+  },
+  {
+    path: 'billing',
+    element: <LearnerBillingPage />,
+    handle: { title: 'Billing', navigation: { label: 'My billing', icon: Receipt } },
+  },
+]
 
 export function RequireRole({ user, roles, children }) {
   if (!user) return <Navigate to="/login" replace />
@@ -23,14 +41,16 @@ export function AppRoutes() {
     navigate('/login', { replace: true })
   }
 
+  const home = user ? (user.role === 'learner' ? '/me/account' : '/app') : '/login'
+
   return useRoutes([
-    { path: '/', element: <Navigate to={user ? '/app' : '/login'} replace /> },
+    { path: '/', element: <Navigate to={home} replace /> },
     { path: '/login', element: <LoginPage /> },
     {
       path: '/forbidden',
       element: (
         <main className="entry">
-          <Feedback title="Access denied" description="Your account does not have permission for this screen." action="Back to workspace" to="/app" />
+          <Feedback title="Access denied" description="Your account does not have permission for this screen." action="Back to workspace" to={home} />
         </main>
       ),
     },
@@ -44,6 +64,18 @@ export function AppRoutes() {
       children: [
         ...workspaceRoutes,
         { path: '*', element: <Feedback title="Page not found" action="Back to overview" to="/app" /> },
+      ],
+    },
+    {
+      path: '/me',
+      element: (
+        <RequireRole user={user} roles={['learner']}>
+          <AppLayout routes={learnerRoutes} user={user} basePath="/me" onSignOut={handleSignOut} />
+        </RequireRole>
+      ),
+      children: [
+        ...learnerRoutes,
+        { path: '*', element: <Feedback title="Page not found" action="Back to account" to="/me/account" /> },
       ],
     },
     { path: '*', element: <main className="entry"><Feedback title="Page not found" action="Back to home" to="/" /></main> },
