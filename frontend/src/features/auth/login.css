@@ -22,7 +22,7 @@
 
 .login-content > p {
   margin-top: 12px;
-  color: #d2e0ff;
+  color: #fff;
 }
 
 .login-content .auth-form {
@@ -35,11 +35,11 @@
   min-height: 48px;
   padding: 10px 13px;
   background: #000;
-  border-color: #617ca8;
+  border-color: #2b2b2b;
   color: #fff;
 }
 
-.login-content input::placeholder { color: #9cb7e2; }
+.login-content input::placeholder { color: #fff; opacity: 1; }
 .login-content input:autofill {
   -webkit-box-shadow: inset 0 0 0 1000px #000;
   -webkit-text-fill-color: #fff;
@@ -64,6 +64,7 @@
   min-height: 420px;
   overflow: hidden;
   isolation: isolate;
+  background: radial-gradient(ellipse at 100% 0%, #1c4d86 0%, #102d53 27%, #061325 49%, #000 74%);
 }
 
 .login-sky {
@@ -79,19 +80,20 @@
   width: clamp(60px, 11vw, 158px);
   aspect-ratio: 1;
   border-radius: 50%;
-  background: #ffcb47;
-  box-shadow: inset -8px -8px #ffac36;
+  background: radial-gradient(circle at 32% 23%, #fff199, #ffd05a 55%, #ff9f37 100%);
+  box-shadow: 0 0 38px rgb(255 186 73 / 25%);
 }
 
 .login-cloud {
   position: absolute;
   z-index: 1;
   display: block;
-  width: clamp(55px, 11vw, 148px);
-  height: clamp(14px, 2.6vw, 34px);
+  width: clamp(65px, 15vw, 205px);
+  height: clamp(18px, 3.1vw, 42px);
   border-radius: 999px;
   background: #fff;
-  animation: cloud-drift 14s ease-in-out infinite alternate;
+  filter: drop-shadow(0 6px 0 #c5e4ff);
+  animation: cloud-drift 12s ease-in-out infinite alternate;
 }
 
 .login-cloud::before, .login-cloud::after {
@@ -106,8 +108,8 @@
 .login-cloud::before { left: 16%; width: 38%; }
 .login-cloud::after { right: 16%; width: 29%; }
 .login-cloud-near { right: 4%; top: 54%; }
-.login-cloud-far { left: 11%; top: 43%; transform: scale(.8); }
-.login-cloud-high { right: 39%; top: 15%; transform: scale(.55); }
+.login-cloud-far { left: 11%; top: 43%; transform: scale(.84); animation-duration: 16s; animation-delay: -7s; }
+.login-cloud-high { right: 39%; top: 18%; transform: scale(.65); animation-duration: 20s; animation-delay: -14s; }
 
 .login-landscape {
   position: absolute;
@@ -133,31 +135,56 @@
 
 .login-road-sign {
   position: absolute;
-  display: grid;
-  place-items: center;
-  left: 9%;
-  bottom: 56%;
-  width: 39px;
-  height: 39px;
-  border-radius: 6px;
-  transform: rotate(45deg);
-  color: #2e1804;
-  background: #ffcb47;
-  box-shadow: inset 0 0 0 3px #ffa83c;
+  left: 11%;
+  bottom: 62%;
 }
 
-.login-road-sign svg { transform: rotate(135deg); }
+.login-road-sign-face {
+  display: block;
+  position: relative;
+  z-index: 1;
+  padding: .5em .9em;
+  border-radius: 7px;
+  color: #671a26;
+  background: #ffbf49;
+  transform: rotate(-30deg);
+  font: 750 clamp(14px, 1.6vw, 23px)/1.38 "Noto Sans Devanagari", "Devanagari Sangam MN", Mangal, sans-serif;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.login-road-sign-face::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 2px solid rgb(105 51 23 / 30%);
+  border-radius: 14px 11px 15px 10px / 9px 14px 10px 15px;
+  pointer-events: none;
+}
+
+@supports (clip-path: shape(from 0 0, line to 100% 100%, close)) {
+  .login-road-sign-face::before {
+    border: 0;
+    background: rgb(105 51 23 / 30%);
+    clip-path: shape(evenodd from 20% 2%,
+      hline to 80%, curve to 98% 27% with 97% 11% / 87% -3%,
+      vline to 73%, curve to 80% 98% with 87% 103% / 97% 89%,
+      hline to 20%, curve to 2% 73% with 3% 89% / 13% 103%,
+      vline to 27%, curve to 20% 2% with 13% -3% / 3% 11%, close,
+      move to 20% 5%, hline to 80%, curve to 96% 27% with 94% 13% / 86% 1%,
+      vline to 73%, curve to 80% 95% with 86% 99% / 94% 87%,
+      hline to 20%, curve to 4% 73% with 6% 87% / 14% 99%,
+      vline to 27%, curve to 20% 5% with 14% 1% / 6% 13%, close);
+  }
+}
 
 .login-road-sign::after {
   content: '';
   position: absolute;
-  z-index: -1;
-  top: 81%;
-  left: 100%;
-  width: 4px;
-  height: 76px;
-  transform-origin: top;
-  transform: rotate(-45deg);
+  top: calc(100% + 5px);
+  left: calc(50% - 3px);
+  width: 6px;
+  height: clamp(32px, 10vh, 88px);
   background: #355077;
 }
 
@@ -178,31 +205,48 @@
   background: repeating-linear-gradient(90deg, #ffd981 0 42px, transparent 42px 78px);
 }
 
-.login-car {
+.login-car-placement {
   position: absolute;
-  right: 2%;
-  bottom: calc(var(--road-height) - 13px);
+  right: 0;
+  bottom: calc(var(--road-height) - 58px);
   width: min(96%, 940px);
   max-height: 48%;
-  object-fit: contain;
+  aspect-ratio: 3 / 1;
+}
+
+.login-car-placement::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 -6px 0;
+  height: clamp(10px, 2.4vw, 26px);
+  background:
+    radial-gradient(ellipse at 36% 63%, #000 0%, transparent 16%),
+    radial-gradient(ellipse at 87% 63%, #000 0%, transparent 14%),
+    radial-gradient(ellipse, rgb(0 0 0 / 78%), transparent 70%);
+}
+
+.login-car {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
   object-position: center bottom;
   transform-origin: center bottom;
-  scale: -1 1;
   animation: car-idle 460ms linear infinite;
 }
 
 .login-scene[data-paused="true"] :is(.login-car, .login-cloud) { animation-play-state: paused; }
 
 @keyframes cloud-drift {
-  from { translate: -5px 0; }
-  to { translate: 11px 0; }
+  from { translate: -12px 3px; }
+  to { translate: 17px -4px; }
 }
 
 @keyframes car-idle {
-  0%, 100% { transform: translateY(0); }
-  24% { transform: translateY(-1px); }
-  51% { transform: translateY(.5px); }
-  76% { transform: translateY(-.75px); }
+  0%, 100% { transform: scaleY(1); }
+  24% { transform: scaleY(1.005); }
+  51% { transform: scaleY(.998); }
+  76% { transform: scaleY(1.003); }
 }
 
 .login-motion {
@@ -210,7 +254,7 @@
   z-index: 2;
   right: clamp(18px, 4vw, 58px);
   bottom: 12px;
-  color: #d2e0ff;
+  color: #fff;
 }
 
 @media (max-width: 760px) {
@@ -222,10 +266,12 @@
   .login-sky { inset: 14px 14px auto 12%; height: 86px; }
   .login-sun { width: clamp(46px, 13vw, 76px); }
   .login-landscape { height: 43%; }
-  .login-road-sign { display: none; }
+  .login-road-sign { left: 8%; bottom: 87%; }
+  .login-road-sign-face { font-size: 12px; }
+  .login-road-sign::after { height: 25px; }
   .login-road { mask-image: none; }
   .login-road::after { inset-block-start: 60%; }
-  .login-car { width: min(93%, 570px); bottom: calc(var(--road-height) - 6px); max-height: 49%; }
+  .login-car-placement { width: min(93%, 570px); bottom: calc(var(--road-height) - 20px); max-height: 49%; }
   .login-motion { bottom: 6px; right: 8px; width: 30px; height: 30px; background: #101b2e; }
 }
 

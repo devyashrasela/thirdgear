@@ -18,21 +18,25 @@ function LoginScene() {
         <span className="login-cloud login-cloud-far" />
         <span className="login-cloud login-cloud-high" />
       </div>
-      <div className="login-landscape" aria-hidden="true">
-        <span className="login-ridge login-ridge-far" />
-        <span className="login-ridge login-ridge-near" />
-        <span className="login-road-sign"><ArrowRight size={24} /></span>
+      <div className="login-landscape">
+        <span className="login-ridge login-ridge-far" aria-hidden="true" />
+        <span className="login-ridge login-ridge-near" aria-hidden="true" />
+        <div className="login-road-sign">
+          <span className="login-road-sign-face" lang="hi">सावधान रहें,<br />सतर्क रहें</span>
+        </div>
       </div>
       <div className="login-road" aria-hidden="true" />
-      <img
-        alt=""
-        className="login-car"
-        src={`${import.meta.env.BASE_URL}illustrations/login-sport-car.webp`}
-      />
+      <div className="login-car-placement" aria-hidden="true">
+        <img
+          alt=""
+          className="login-car"
+          src={`${import.meta.env.BASE_URL}illustrations/login-sport-car-3d.webp`}
+        />
+      </div>
       <button
         type="button"
         className="icon-button login-motion"
-        aria-label={paused ? 'Play car animation' : 'Pause car animation'}
+        aria-label={paused ? 'Play scene animation' : 'Pause scene animation'}
         onClick={() => setPaused(!paused)}
       >
         <MotionIcon size={16} aria-hidden="true" />
