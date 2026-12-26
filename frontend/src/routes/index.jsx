@@ -46,7 +46,7 @@ export function RequireRole({ user, roles, children }) {
 }
 
 export function AppRoutes() {
-  const { user, logout } = useAuth()
+  const { user, logout, restoringSession, sessionRestoreFailed, retryRestore } = useAuth()
   const navigate = useNavigate()
 
   async function handleSignOut() {
@@ -62,7 +62,7 @@ export function AppRoutes() {
         : '/app'
     : '/login'
 
-  return useRoutes([
+  const routes = useRoutes([
     { path: '/', element: <Navigate to={home} replace /> },
     { path: '/login', element: <LoginPage /> },
     {
@@ -108,4 +108,14 @@ export function AppRoutes() {
     },
     { path: '*', element: <main className="entry"><Feedback title="Page not found" action="Back to home" to="/" /></main> },
   ])
+
+  if (restoringSession) {
+    return <main className="entry"><Feedback title="Checking your session…" busy /></main>
+  }
+
+  if (sessionRestoreFailed) {
+    return <main className="entry"><Feedback title="Couldn’t check your session" action="Try again" onAction={retryRestore}>Check your connection and try again.</Feedback></main>
+  }
+
+  return routes
 }
