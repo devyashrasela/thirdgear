@@ -50,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 engine.dispose()
 
     app = FastAPI(title="ThirdGear API", version="0.1.0", lifespan=lifespan)
+    app.state.settings = settings
     register_error_handlers(app)
 
     @app.middleware("http")
@@ -87,6 +88,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(management.router, prefix="/api/v1")
     app.include_router(operations.router, prefix="/api/v1")
+    from app.routers import records
+    app.include_router(records.router, prefix="/api/v1")
     return app
 
 
