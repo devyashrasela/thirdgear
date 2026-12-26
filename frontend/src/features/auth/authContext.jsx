@@ -1,16 +1,44 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../../api/client.js'
+import { Feedback } from '../../components/Feedback.jsx'
 
 const AuthContext = createContext(null)
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
+  const [restoring, setRestoring] = useState(true)
+  const [restoreError, setRestoreError] = useState(false)
+  const [restoreAttempt, setRestoreAttempt] = useState(0)
   const queryClient = useQueryClient()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function restoreSession() {
+      try {
+        const data = await apiRequest('/auth/session', {
+          credentials: 'include',
+          signal: controller.signal,
+        })
+        if (!controller.signal.aborted) {
+          setSession({ token: data.access_token, user: data.user })
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && error.status !== 401) {
+          setRestoreError(true)
+        }
+      } finally {
+        if (!controller.signal.aborted) setRestoring(false)
+      }
+    }
+    restoreSession()
+    return () => controller.abort()
+  }, [restoreAttempt])
 
   const login = useCallback(async (email, password) => {
     const data = await apiRequest('/auth/login', {
       method: 'POST',
+      credentials: 'include',
       body: { email, password },
     })
     setSession({ token: data.access_token, user: data.user })
@@ -19,15 +47,15 @@ export function AuthProvider({ children }) {
 
   const logout = useCallback(async () => {
     const token = session?.token
-    setSession(null)
-    queryClient.clear()
     if (token) {
       try {
-        await apiRequest('/auth/logout', { method: 'POST', token })
-      } catch {
-        // Token may already be expired; local session and cache are cleared.
+        await apiRequest('/auth/logout', { method: 'POST', credentials: 'include', token })
+      } catch (error) {
+        if (error.status !== 401) throw error
       }
     }
+    setSession(null)
+    queryClient.clear()
   }, [queryClient, session?.token])
 
   const value = useMemo(
@@ -40,6 +68,26 @@ export function AuthProvider({ children }) {
     }),
     [session, login, logout],
   )
+
+  if (restoring || restoreError) {
+    return (
+      <main className="entry">
+        {restoring ? (
+          <Feedback title="Restoring your session…" busy />
+        ) : (
+          <Feedback
+            title="Could not restore your session"
+            action="Try again"
+            onAction={() => {
+              setRestoreError(false)
+              setRestoring(true)
+              setRestoreAttempt((attempt) => attempt + 1)
+            }}
+          />
+        )}
+      </main>
+    )
+  }
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

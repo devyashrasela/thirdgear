@@ -1,0 +1,13 @@
+{
+  "access_token": "example-access-token",
+  "token_type": "bearer",
+  "user": {
+    "id": "e8029f34-a746-46d9-a309-2bd880ec7f6b",
+    "email": "owner@example.test",
+    "name": "Demo Owner",
+    "role": "owner",
+    "learner_id": null,
+    "active": true,
+    "created_at": "2026-01-01T09:00:00Z"
+  }
+}

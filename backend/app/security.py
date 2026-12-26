@@ -14,6 +14,7 @@ from app.models import Link, Revoked, User, now
 
 passwords = PasswordHash.recommended()
 OFFICE = {"owner", "receptionist"}
+ACCESS_TOKEN_LIFETIME = timedelta(minutes=15)
 
 
 def require(
@@ -45,7 +46,7 @@ def issue(request: Request, user: User, **claims: object) -> str:
             "iss": settings.jwt_issuer,
             "aud": settings.jwt_audience,
             "jti": str(uuid4()),
-            "exp": now() + timedelta(minutes=15),
+            "exp": now() + ACCESS_TOKEN_LIFETIME,
             **claims,
         },
         secret(request),
