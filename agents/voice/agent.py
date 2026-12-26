@@ -23,8 +23,9 @@ _UNCONFIRMED = (
 _UNCERTAIN = (
     "The outcome of an earlier change is unknown: it may or may not have been saved. Never say "
     "it was or was not. For lessons, check with my_lessons. If the caller wants it tried again, "
-    "call the same tool with exactly the same details, which cannot save it twice. Any other "
-    "change that was offered but not confirmed was not made."
+    "call the same tool with the same details, which cannot save it twice. An enquiry or call "
+    "back is retried as first given, so changed details are for the office to take on the call. "
+    "Any other change that was offered but not confirmed was not made."
 )
 
 

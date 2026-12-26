@@ -474,3 +474,65 @@ def test_refresher_enquiry_needs_and_records_a_driving_licence() -> None:
         assert json.loads(transport.writes("/enquiries")[0].content)["licence_holder"] is True
 
     asyncio.run(run())
+
+
+def test_reworded_enquiry_retry_resends_the_original(monkeypatch) -> None:
+    async def run():
+        call, transport, said = await enquiry_with_lost_reply(monkeypatch)
+        call.handle_utterance("क्या हुआ")
+        await call.run_tool(
+            "create_enquiry", name="ravi", course_ref="C1", notes="is nervous"
+        )
+        assert PHRASES["hi"]["retry_first"] in said[-1]  # the name's spelling changed
+        call.handle_utterance("क्या हुआ")
+        await call.run_tool(
+            "create_enquiry", name="Ravi", course_ref="C1", preferred_time="evening"
+        )
+        assert "evening" not in said[-1] and PHRASES["hi"]["retry_first"] in said[-1]
+        call.handle_utterance("हाँ")
+        await call.drain()
+        first, second = transport.writes("/enquiries")
+        assert first.content == second.content
+        assert first.headers["idempotency-key"] == second.headers["idempotency-key"]
+
+    asyncio.run(run())
+
+
+def test_enquiry_for_someone_else_after_a_lost_reply_is_new(monkeypatch) -> None:
+    async def run():
+        call, transport, said = await enquiry_with_lost_reply(monkeypatch)
+        call.handle_utterance("क्या हुआ")
+        await call.run_tool("create_enquiry", name="Neha", course_ref="C1")
+        assert "Neha" in said[-1] and PHRASES["hi"]["retry_first"] not in said[-1]
+        call.handle_utterance("हाँ")
+        await call.drain()
+        first, second = transport.writes("/enquiries")
+        assert first.headers["idempotency-key"] != second.headers["idempotency-key"]
+        assert call.uncertain  # Ravi's outcome is still unknown
+
+    asyncio.run(run())
+
+
+def test_reworded_callback_retry_resends_the_original(monkeypatch) -> None:
+    async def run():
+        call, transport, _, _ = make()
+        answer = transport.handle_async_request
+
+        async def lose_first(request):
+            response = await answer(request)
+            if len(transport.writes("/assistance")) == 1:
+                raise httpx.ReadTimeout("reply lost")
+            return response
+
+        monkeypatch.setattr(call.client._client._transport, "handle_async_request", lose_first)
+        for reason in ("Asked about fees", "Wants to know the fees"):
+            await call.run_tool("request_callback", reason=reason)
+            await key_in(call, "1")
+            call.handle_utterance("क्या हुआ")
+        first, second = transport.writes("/assistance")
+        assert first.content == second.content
+        assert first.headers["idempotency-key"] == second.headers["idempotency-key"]
+        await call.hangup()
+        assert not call._unresolved
+
+    asyncio.run(run())

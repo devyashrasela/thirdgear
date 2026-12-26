@@ -91,6 +91,8 @@ class CallController:
         self.proposal: Proposal | None = None
         # Set when an offer was dropped without a yes, until the next read-back.
         self.unconfirmed = False
+        # Action hash -> (action, details) of office requests whose outcome is unknown.
+        self._unresolved: dict[str, tuple[str, dict[str, Any]]] = {}
         self.tasks: set[asyncio.Task] = set()
         self._courses: dict[str, Any] = {}
         self._enrollments: dict[str, Any] = {}
@@ -114,6 +116,22 @@ class CallController:
         state = self.workflow.get_state(self.session.room_id)
         pending = state.pending_confirmation
         return pending is not None and pending.action_hash in state.unresolved_keys
+
+    def _original(self, action: str, arguments: dict[str, Any], *same: str) -> dict[str, Any]:
+        """Details of an unresolved request matching on `same`, else the new ones.
+
+        The model rarely repeats itself word for word, and only identical details can
+        share the first key. Anything else would save the request a second time.
+        """
+        keys = self.workflow.get_state(self.session.room_id).unresolved_keys
+        for action_hash, (sent_action, sent) in self._unresolved.items():
+            if (
+                action_hash in keys
+                and sent_action == action
+                and all(sent[f].casefold() == arguments[f].casefold() for f in same)
+            ):
+                return dict(sent)
+        return arguments
 
     def set_caller(self, number: str | None) -> None:
         """Record the SIP number. It is a contact and rate-limit key, never an identity."""
@@ -192,7 +210,9 @@ class CallController:
         if self.tasks:
             await asyncio.wait(set(self.tasks), timeout=8)
         self.session.on_hangup()
-        for store in (self._courses, self._enrollments, self._lessons, self._slots):
+        for store in (
+            self._courses, self._enrollments, self._lessons, self._slots, self._unresolved
+        ):
             store.clear()
         self.awaiting_code = False
         self.caller_number = None
@@ -350,11 +370,12 @@ class CallController:
     async def _execute(self, *, renewed: bool = False) -> None:
         state = self.workflow.get_state(self.session.room_id)
         pending = state.pending_confirmation
+        arguments = dict(state.arguments)
         try:
             if self.ended or pending is None:
                 return
             if pending.action in ("create_enquiry", "request_callback"):
-                await self._execute_office(pending, dict(state.arguments))
+                await self._execute_office(pending, dict(arguments))
             else:
                 reply = await self.workflow.confirm_and_execute(
                     self.client,
@@ -376,7 +397,7 @@ class CallController:
                 else:
                     await self.expire_identity(exc)
             elif exc.status_code >= 500:
-                self._uncertain(state, pending)
+                self._uncertain(state, pending, arguments)
             else:
                 state.unresolved_keys.pop(pending.action_hash, None)
                 self.workflow.discard_pending(self.session.room_id)
@@ -384,13 +405,17 @@ class CallController:
                 self.speak("failed")
         except (httpx.HTTPError, ValidationError) as exc:
             logger.warning("Write outcome unknown error=%s", type(exc).__name__)
-            self._uncertain(state, pending)
+            self._uncertain(state, pending, arguments)
         finally:
             self.executing = False
 
-    def _uncertain(self, state: ConversationState, pending: PendingConfirmation) -> None:
+    def _uncertain(
+        self, state: ConversationState, pending: PendingConfirmation, arguments: dict[str, Any]
+    ) -> None:
         """Keep the key: a retry, or the same change proposed again, must reuse it."""
         state.unresolved_keys[pending.action_hash] = pending.idempotency_key
+        if pending.action in ("create_enquiry", "request_callback"):
+            self._unresolved[pending.action_hash] = (pending.action, arguments)
         if self.proposal:
             self.proposal.handle = self.speak("uncertain")
 
@@ -538,10 +563,15 @@ class CallController:
             "woman_instructor": woman_instructor,
             "notes": notes,
         }
+        original = self._original("create_enquiry", arguments, "phone", "course_id", "name")
+        # Notes are never read out, so a change there needs no explanation.
+        changed = {**original, "notes": ""} != {**arguments, "notes": ""}
+        arguments = original
         self.workflow.propose_action(
             self.context(), action="create_enquiry", arguments=arguments, summary="Enquiry."
         )
-        self._read_back(self._enquiry_summary(course.name, own, arguments))
+        summary = self._enquiry_summary(course.name, own, arguments)
+        self._read_back(f"{self.phrase('retry_first')} {summary}" if changed else summary)
         return None
 
     def _contact(self, number: str, own: bool) -> str:
@@ -615,10 +645,11 @@ class CallController:
         if own and not self.caller_number:
             return "Ask for a mobile number to call back on."
         number = leads.normalize_phone(self.caller_number if own else phone)
+        arguments = {"contact": number, "reason": reason.strip()[:_REASON_LIMIT] or "Call back"}
         self.workflow.propose_action(
             self.context(),
             action="request_callback",
-            arguments={"contact": number, "reason": reason.strip()[:_REASON_LIMIT] or "Call back"},
+            arguments=self._original("request_callback", arguments, "contact"),
             summary="Callback.",
         )
         contact = self._contact(number, own)

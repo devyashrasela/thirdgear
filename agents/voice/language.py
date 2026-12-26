@@ -37,6 +37,7 @@ PHRASES: dict[str, dict[str, str]] = {
         "declined": "कोई बात नहीं, मैंने कुछ change नहीं किया।",
         "too_late": "Confirm करने का time निकल गया। एक बार फिर बता दीजिए क्या करना है।",
         "left_unknown": "ठीक है, दोबारा try नहीं करती। पर पहली बार में शायद save हो गया हो, office से check कर लीजिए।",
+        "retry_first": "पहले वाली request ही पूरी करती हूँ, कुछ बदलना हो तो office call पर बता दीजिएगा।",
         "need_number": "किस mobile number पर call back करें? नंबर बोल दीजिए।",
         "uncertain": "मुझे पक्का नहीं पता चला कि हुआ या नहीं। दोबारा try करने के लिए हाँ बोलिए, या 2 दबाइए।",
         "failed": "Sorry, ये नहीं हो पाया। आपका पुराना record वैसा ही है।",
@@ -82,6 +83,7 @@ PHRASES: dict[str, dict[str, str]] = {
             "ठीक है, मैं दोबारा कोशिश नहीं करूँगी। पर हो सकता है पहली बार में काम हो गया हो, "
             "इसलिए ऑफ़िस से जाँच लीजिए।"
         ),
+        "retry_first": "मैं पहले आपकी पिछली पूछताछ पूरी करती हूँ। बदलाव आप ऑफ़िस को कॉल पर बता सकते हैं।",
         "need_number": "ऑफ़िस किस मोबाइल नंबर पर कॉल करे? कृपया नंबर बताइए।",
         "uncertain": (
             "मुझे अभी पक्का पता नहीं चला कि काम हुआ या नहीं। "
@@ -130,6 +132,7 @@ PHRASES: dict[str, dict[str, str]] = {
             "ठीक आहे, मी पुन्हा प्रयत्न करत नाही. पण पहिल्या वेळी काम झालं असू शकतं, "
             "म्हणून ऑफिसकडून तपासून घ्या."
         ),
+        "retry_first": "मी आधी तुमची मागची चौकशी पूर्ण करते. बदल तुम्ही ऑफिसला कॉलवर सांगू शकता.",
         "need_number": "ऑफिसने कोणत्या मोबाइल नंबरवर कॉल करायचा? कृपया नंबर सांगा.",
         "uncertain": (
             "काम झालं की नाही हे मला अजून नक्की कळलं नाही. "
@@ -180,6 +183,10 @@ PHRASES: dict[str, dict[str, str]] = {
         "left_unknown": (
             "Alright, I will not try again. The first attempt may still have gone through, "
             "so please check with the office."
+        ),
+        "retry_first": (
+            "Let me first finish your earlier request. "
+            "You can tell the office about any changes when they call."
         ),
         "need_number": "Which mobile number should the office call you back on?",
         "uncertain": (
