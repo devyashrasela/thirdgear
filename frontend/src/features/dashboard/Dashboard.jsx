@@ -11,9 +11,11 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime, formatIstTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { BreakdownAlerts } from './BreakdownAlerts.jsx'
-import { DashboardList } from './DashboardList.jsx'
+import { DashboardList, Pager } from './DashboardList.jsx'
 import { OfficeAlerts } from './OfficeAlerts.jsx'
 import { isActive } from '../scheduling/BookingCard.jsx'
+
+const LESSONS_PER_PAGE = 10
 
 function BookingStatus({ status }) {
   const tone = status === 'scheduled' || status === 'complete' ? 'ok' : 'warn'
@@ -48,6 +50,12 @@ export default function Dashboard() {
   const { token, user } = useAuth()
   const canViewEnquiries = ['owner', 'receptionist'].includes(user?.role)
   const [onlyAttention, setOnlyAttention] = useState(false)
+  const [page, setPage] = useState(0)
+  // A different filter is a different list, so it starts again at the first page.
+  const showOnly = (attention) => {
+    setOnlyAttention(attention)
+    setPage(0)
+  }
   const [selectedLesson, setSelectedLesson] = useState(null)
 
   const scheduleQuery = useQuery({
@@ -92,7 +100,11 @@ export default function Dashboard() {
   ) : undefined
   const expiringLicences = expiringLicencesQuery.data?.items ?? []
   const upcoming = lessons.filter((lesson) => isActive(lesson) && new Date(lesson.ends_at) > new Date())
-  const visible = onlyAttention ? flagged : upcoming
+  // Soonest first, so that page 1 is what happens next.
+  const visible = [...(onlyAttention ? flagged : upcoming)].sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at))
+  const pageCount = Math.ceil(visible.length / LESSONS_PER_PAGE)
+  const currentPage = Math.min(page, Math.max(pageCount - 1, 0))
+  const pageLessons = visible.slice(currentPage * LESSONS_PER_PAGE, (currentPage + 1) * LESSONS_PER_PAGE)
 
   const stats = [
     { label: 'Upcoming lessons', value: scheduleQuery.isPending ? '—' : upcoming.length, note: 'Active bookings' },
@@ -114,7 +126,7 @@ export default function Dashboard() {
               <UserPlus size={16} aria-hidden="true" /> Enquiries
             </Button>
           )}
-          <Button variant="primary" to="/app#lessons" onClick={() => setOnlyAttention(false)}>
+          <Button variant="primary" to="/app#lessons" onClick={() => showOnly(false)}>
             <CalendarDays size={16} aria-hidden="true" /> View lessons
           </Button>
         </div>
@@ -153,7 +165,7 @@ export default function Dashboard() {
             emptyMessage="All scheduled lessons have an assigned vehicle."
             emptyState={scheduleQuery.isPending ? <Feedback title="Loading schedule…" busy /> : undefined}
             footer={flagged.length > 0 && (
-              <Link className="attention-action dashboard-list__footer-link" to="/app#lessons" onClick={() => setOnlyAttention(true)}>
+              <Link className="attention-action dashboard-list__footer-link" to="/app#lessons" onClick={() => showOnly(true)}>
                 View affected lessons <ArrowRight size={15} aria-hidden="true" />
               </Link>
             )}
@@ -213,8 +225,8 @@ export default function Dashboard() {
             <p><Clock3 size={14} aria-hidden="true" /> India Standard Time</p>
           </div>
           <div className="filter" role="group" aria-label="Filter lessons">
-            <button aria-pressed={!onlyAttention} onClick={() => setOnlyAttention(false)}>All lessons</button>
-            <button aria-pressed={onlyAttention} onClick={() => setOnlyAttention(true)}>Needs attention</button>
+            <button aria-pressed={!onlyAttention} onClick={() => showOnly(false)}>All lessons</button>
+            <button aria-pressed={onlyAttention} onClick={() => showOnly(true)}>Needs attention</button>
           </div>
         </div>
         {scheduleQuery.isPending ? (
@@ -234,7 +246,7 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody>
-                {visible.map((lesson) => (
+                {pageLessons.map((lesson) => (
                   <tr key={lesson.id}>
                     <td><time>{formatIstDateTime(lesson.starts_at)}</time></td>
                     <td>
@@ -251,7 +263,7 @@ export default function Dashboard() {
               </tbody>
             </table>
             <div className="lesson-cards">
-              {visible.map((lesson) => (
+              {pageLessons.map((lesson) => (
                 <article className="lesson-card" key={lesson.id}>
                   <div className="lesson-card-header">
                     <div>
@@ -260,7 +272,7 @@ export default function Dashboard() {
                       </button>
                       <small>{lesson.kind}</small>
                     </div>
-                    <time>{formatIstTime(lesson.starts_at)} IST</time>
+                    <time>{formatIstDateTime(lesson.starts_at)}</time>
                   </div>
                   <div className="lesson-card-meta">
                     <span>{lesson.instructor_name || lesson.instructor_id} · {lesson.vehicle_label || lesson.vehicle_id}</span>
@@ -269,6 +281,12 @@ export default function Dashboard() {
                 </article>
               ))}
             </div>
+            {pageCount > 1 && (
+              <div className="dashboard-list__footer">
+                <span className="chart-total">{currentPage * LESSONS_PER_PAGE + 1}–{currentPage * LESSONS_PER_PAGE + pageLessons.length} of {visible.length}</span>
+                <Pager page={currentPage} pageCount={pageCount} onChange={setPage} label="Upcoming lessons pages" />
+              </div>
+            )}
           </>
         )}
       </section>
