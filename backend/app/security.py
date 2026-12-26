@@ -82,8 +82,13 @@ def actor(
         "TOKEN_EXPIRED",
         "Please sign in again.",
     )
-    if "link" in data:
-        require(db.get(Link, data["link"]), 401, "LINK_EXPIRED", "Link your account again.")
+    if "link" in data or "channel" in data:
+        # Channel tokens are learner-only, even if the account's role has since changed.
+        link = db.get(Link, data.get("link", ""))
+        require(
+            link and link.user_id == user.id, 401, "LINK_EXPIRED", "Link your account again."
+        )
+        require(user.role == "learner")
     request.state.claims = data
     return user
 

@@ -19,6 +19,7 @@ class Account(Login):
     name: Text
     role: RoleName
     learner_id: str | None = None
+    instructor_id: str | None = None
     password: str = Field(min_length=10, max_length=200)
 
 
@@ -26,6 +27,8 @@ class UserUpdate(BaseModel):
     name: Text | None = None
     role: RoleName | None = None
     active: bool | None = None
+    learner_id: str | None = None
+    instructor_id: str | None = None
 
 
 class CourseCreate(BaseModel):
