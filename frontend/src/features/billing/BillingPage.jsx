@@ -1,3 +1,4 @@
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -101,17 +102,14 @@ export default function BillingPage() {
           <p>Record manual cash, card, or UPI payments and issue printable invoices in INR.</p>
         </div>
         <div className="dashboard-actions">
-          <label className="field">
-            <span className="skip-link">Select learner</span>
-            <select
-              value={selectedLearnerId}
-              onChange={(e) => setSearchParams({ learnerId: e.target.value })}
-            >
-              {learners.map((l) => (
-                <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
-              ))}
-            </select>
-          </label>
+          <SearchSelect label="Select learner" hideLabel
+            value={selectedLearnerId}
+            onChange={(next) => setSearchParams({ learnerId: next })}
+          >
+            {learners.map((l) => (
+              <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
+            ))}
+          </SearchSelect>
           {selectedLearnerId && (
             <Button variant="primary" onClick={() => invoiceMutation.mutate()} disabled={invoiceMutation.isPending}>
               {invoiceMutation.isPending ? 'Issuing…' : 'Issue invoice'}
@@ -155,14 +153,11 @@ export default function BillingPage() {
                   <span>Amount (INR)</span>
                   <input required type="number" min="1" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
                 </label>
-                <label className="field">
-                  <span>Method</span>
-                  <select value={method} onChange={(e) => setMethod(e.target.value)}>
-                    <option value="upi">UPI</option>
-                    <option value="cash">Cash</option>
-                    <option value="card">Card</option>
-                  </select>
-                </label>
+                <SearchSelect label="Method" value={method} onChange={setMethod}>
+                  <option value="upi">UPI</option>
+                  <option value="cash">Cash</option>
+                  <option value="card">Card</option>
+                </SearchSelect>
                 <label className="field">
                   <span>Reference (optional)</span>
                   <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UPI-REF-123" />

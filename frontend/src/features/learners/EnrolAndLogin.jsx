@@ -1,3 +1,4 @@
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Panel } from '../../components/Panel.jsx'
@@ -20,13 +21,10 @@ export function EnrolAndLogin({ learnerId }) {
           action.run({ path: `/learners/${learnerId}/enrol`, body: { course_id: courseId }, done: 'Enrolled and billed.' })
         }}
       >
-        <label className="field">
-          <span>Course</span>
-          <select required value={courseId} onChange={(e) => setCourseId(e.target.value)}>
-            <option value="">Choose…</option>
-            {(courses.data?.items ?? []).map((c) => <option key={c.id} value={c.id}>{c.name} ({c.vehicle_class})</option>)}
-          </select>
-        </label>
+        <SearchSelect label="Course" required value={courseId} onChange={setCourseId}>
+          <option value="">Choose…</option>
+          {(courses.data?.items ?? []).map((c) => <option key={c.id} value={c.id}>{c.name} ({c.vehicle_class})</option>)}
+        </SearchSelect>
         <Button type="submit" variant="primary" disabled={action.busy}>Enrol</Button>
       </form>
       <form

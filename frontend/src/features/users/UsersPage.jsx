@@ -1,3 +1,4 @@
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../../api/client.js'
@@ -105,42 +106,33 @@ export default function UsersPage() {
               <span>Temporary password</span>
               <input required type="password" minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
-            <label className="field">
-              <span>Role</span>
-              <select value={role} onChange={(e) => setRole(e.target.value)}>
-                <option value="receptionist">Receptionist</option>
-                <option value="instructor">Instructor</option>
-                <option value="owner">Owner</option>
-                <option value="learner">Learner</option>
-                <option value="parent">Parent</option>
-              </select>
-            </label>
+            <SearchSelect label="Role" value={role} onChange={setRole}>
+              <option value="receptionist">Receptionist</option>
+              <option value="instructor">Instructor</option>
+              <option value="owner">Owner</option>
+              <option value="learner">Learner</option>
+              <option value="parent">Parent</option>
+            </SearchSelect>
             {needsLearner && (
-              <label className="field">
-                <span>Linked learner</span>
-                <select required value={learnerId || learners[0]?.id || ''} onChange={(e) => setLearnerId(e.target.value)}>
-                  {learners.map((l) => (
-                    <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
-                  ))}
-                </select>
-              </label>
+              <SearchSelect label="Linked learner" required value={learnerId || learners[0]?.id || ''} onChange={setLearnerId}>
+                {learners.map((l) => (
+                  <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
+                ))}
+              </SearchSelect>
             )}
             {role === 'instructor' && (
-              <label className="field">
-                <span>Instructor profile</span>
-                <select required value={instructorId} onChange={(e) => setInstructorId(e.target.value)}>
-                  <option value="">
-                    {instructorsQuery.isPending
-                      ? 'Loading…'
-                      : unlinkedInstructors.length
-                        ? 'Choose a profile'
-                        : 'No profile without a login'}
-                  </option>
-                  {unlinkedInstructors.map((i) => (
-                    <option key={i.id} value={i.id}>{i.name}</option>
-                  ))}
-                </select>
-              </label>
+              <SearchSelect label="Instructor profile" required value={instructorId} onChange={setInstructorId}>
+                <option value="">
+                  {instructorsQuery.isPending
+                    ? 'Loading…'
+                    : unlinkedInstructors.length
+                      ? 'Choose a profile'
+                      : 'No profile without a login'}
+                </option>
+                {unlinkedInstructors.map((i) => (
+                  <option key={i.id} value={i.id}>{i.name}</option>
+                ))}
+              </SearchSelect>
             )}
             <Button type="submit" variant="primary" disabled={createMutation.isPending}>
               {createMutation.isPending ? 'Creating…' : 'Create account'}

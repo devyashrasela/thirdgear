@@ -1,3 +1,4 @@
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
@@ -24,12 +25,9 @@ function LessonNotes({ booking, run, busy }) {
         <span>Skill practised</span>
         <input required value={skill} onChange={(e) => setSkill(e.target.value)} />
       </label>
-      <label className="field">
-        <span>Rating (1 to 5)</span>
-        <select value={level} onChange={(e) => setLevel(e.target.value)}>
-          {[1, 2, 3, 4, 5].map((n) => <option key={n}>{n}</option>)}
-        </select>
-      </label>
+      <SearchSelect label="Rating (1 to 5)" value={level} onChange={setLevel}>
+        {[1, 2, 3, 4, 5].map((n) => <option key={n}>{n}</option>)}
+      </SearchSelect>
       <label className="field">
         <span>Note for the next instructor and family</span>
         <textarea required maxLength={250} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />

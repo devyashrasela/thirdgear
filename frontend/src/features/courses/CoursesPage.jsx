@@ -1,3 +1,4 @@
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../../api/client.js'
@@ -87,13 +88,10 @@ export default function CoursesPage() {
                 <span>Included lessons</span>
                 <input required type="number" min="1" max="100" value={lessons} onChange={(e) => setLessons(e.target.value)} />
               </label>
-              <label className="field">
-                <span>Vehicle class</span>
-                <select value={vehicleClass} onChange={(e) => setVehicleClass(e.target.value)}>
-                  <option value="car">Car</option>
-                  <option value="scooter">Scooter</option>
-                </select>
-              </label>
+              <SearchSelect label="Vehicle class" value={vehicleClass} onChange={setVehicleClass}>
+                <option value="car">Car</option>
+                <option value="scooter">Scooter</option>
+              </SearchSelect>
               <label className="field">
                 <span>Description</span>
                 <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Included theory and practice" />
