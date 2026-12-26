@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -10,6 +10,7 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDate, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
+import { SigningLink } from '../enrollment/SigningLink.jsx'
 import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { LessonPreferences } from '../scheduling/LessonPreferences.jsx'
 import { EnrolAndLogin } from './EnrolAndLogin.jsx'
@@ -242,7 +243,10 @@ function OfficeLearnerProfile() {
                     <tr key={en.id}>
                       <td>
                         <strong>{en.course}</strong>
-                        <small>{en.signed_at ? `Acknowledged ${formatIstDateTime(en.signed_at)}` : 'Awaiting acknowledgement'}</small>
+                        <small>{en.signed_at ? `Signed ${formatIstDateTime(en.signed_at)}` : 'Awaiting signature'}</small>
+                        {en.signed_at
+                          ? <small><Link to={`/app/forms/${en.id}`}>View signed form</Link></small>
+                          : <SigningLink enrollment={en} />}
                       </td>
                       <td>{summary.total}</td>
                       <td>{summary.reserved}</td>

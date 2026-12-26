@@ -170,7 +170,17 @@ def test_licence_course_fee_covers_government_charge():
 def test_acknowledgement_requires_name_and_records_it_once():
     db = InMemorySession()
     learner = seed_users(db)["learner"]
-    enrollment = Enrollment(learner_id=learner.learner_id, course_id="sample", credits=2)
+    course = Course(
+        name="Car Learner",
+        fee_paise=750_000,
+        lessons=20,
+        lesson_minutes=45,
+        vehicle_class="car",
+        description="",
+    )
+    db.add(course)
+    db.commit()
+    enrollment = Enrollment(learner_id=learner.learner_id, course_id=course.id, credits=2)
     db.add(enrollment)
     db.commit()
     with make_client(db) as client:

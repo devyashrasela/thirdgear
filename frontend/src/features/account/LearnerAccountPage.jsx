@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
-import { formatInr, formatIstDateTime, formatPhone } from '../../utils/format.js'
+import { formatIstDateTime, formatPhone } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 import { LessonPreferences } from '../scheduling/LessonPreferences.jsx'
@@ -32,7 +33,6 @@ export default function LearnerAccountPage() {
   const [errorMessage, setErrorMessage] = useState('')
   const [telegramLink, setTelegramLink] = useState('')
   const [validity, setValidity] = useState('30d')
-  const [signature, setSignature] = useState('')
 
   const profileQuery = useQuery({
     queryKey: ['me', 'profile'],
@@ -95,16 +95,6 @@ export default function LearnerAccountPage() {
       queryClient.invalidateQueries({ queryKey: ['me', 'channels'] })
     },
     onError: (err) => setErrorMessage(err.message || 'Could not unlink channel.'),
-  })
-
-  const acknowledgeMutation = useMutation({
-    mutationFn: (enrollmentId) =>
-      apiRequest(`/enrollments/${enrollmentId}/acknowledge`, { method: 'POST', token, body: { name: signature.trim() } }),
-    onSuccess: () => {
-      setErrorMessage('')
-      queryClient.invalidateQueries({ queryKey: ['me', 'enrollments'] })
-    },
-    onError: (err) => setErrorMessage(err.message || 'Could not acknowledge terms.'),
   })
 
   function generateVoiceCode() {
@@ -236,15 +226,6 @@ export default function LearnerAccountPage() {
         <DocumentFiles base="/me" />
 
         <Panel title="My enrollments" description={`${enrollments.length} enrollments`}>
-          {enrollments.some((en) => !en.signed_at) && (
-            <div className="stack-form">
-              <p>Enrolment form: I, {profile.name} ({formatPhone(profile.phone)}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons are charged per lesson ({enrollments.filter((en) => !en.signed_at).map((en) => `${en.course} ${formatInr(en.extra_lesson_paise)}`).join(', ')}). My documents are true.</p>
-              <label className="field">
-                <span>Type your full name to sign</span>
-                <input value={signature} onChange={(e) => setSignature(e.target.value)} autoComplete="name" />
-              </label>
-            </div>
-          )}
           {enrollments.length === 0 ? (
             <Feedback title="No enrollments yet" />
           ) : (
@@ -263,9 +244,9 @@ export default function LearnerAccountPage() {
                     <td>{en.credit_summary?.remaining_unreserved ?? en.remaining} / {en.credits}</td>
                     <td>
                       {en.signed_at ? (
-                        <StatusBadge tone="ok">Acknowledged</StatusBadge>
+                        <Link to={`/me/forms/${en.id}`}>Signed · view</Link>
                       ) : (
-                        <Button variant="primary" onClick={() => acknowledgeMutation.mutate(en.id)} disabled={acknowledgeMutation.isPending || !signature.trim()}>
+                        <Button variant="primary" to={`/me/forms/${en.id}`}>
                           Sign form
                         </Button>
                       )}

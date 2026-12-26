@@ -23,6 +23,7 @@ const BillingPage = lazyPage(() => import('../features/billing/BillingPage.jsx')
 const InvoiceDetailPage = lazyPage(() => import('../features/billing/InvoiceDetailPage.jsx'))
 const ReportsPage = lazyPage(() => import('../features/reports/ReportsPage.jsx'))
 const DebtorsPage = lazyPage(() => import('../features/reports/DebtorsPage.jsx'))
+const SignedFormPage = lazyPage(() => import('../features/enrollment/SignedFormPage.jsx'))
 
 function OwnerOnly({ children }) {
   const { user } = useAuth()
@@ -79,6 +80,14 @@ export const managementRoutes = [
     element: <LearnerDetailPage />,
     handle: {
       title: 'Learner profile',
+    },
+  },
+  {
+    path: 'forms/:enrollmentId',
+    element: <SignedFormPage />,
+    handle: {
+      title: 'Enrolment form',
+      roles: ['owner', 'receptionist'],
     },
   },
   {

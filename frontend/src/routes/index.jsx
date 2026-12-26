@@ -15,6 +15,8 @@ const LearnerLessonsPage = lazyPage(() => import('../features/scheduling/Learner
 const InvoiceDetailPage = lazyPage(() => import('../features/billing/InvoiceDetailPage.jsx'))
 const PracticePage = lazyPage(() => import('../features/quizzes/PracticePage.jsx'))
 const FamilyProgressPage = lazyPage(() => import('../features/family/FamilyProgressPage.jsx'))
+const SignedFormPage = lazyPage(() => import('../features/enrollment/SignedFormPage.jsx'))
+const SignLinkPage = lazyPage(() => import('../features/enrollment/SignLinkPage.jsx'))
 
 const workspaceRoutes = [...managementRoutes, ...operationsRoutes]
 const learnerRoutes = [
@@ -37,6 +39,11 @@ const learnerRoutes = [
     path: 'account',
     element: <LearnerAccountPage />,
     handle: { title: 'Account', navigation: { label: 'Account & linking', icon: Link2 } },
+  },
+  {
+    path: 'forms/:enrollmentId',
+    element: <SignedFormPage />,
+    handle: { title: 'Enrolment form' },
   },
   {
     path: 'billing',
@@ -76,6 +83,7 @@ export function AppRoutes() {
   return useRoutes([
     { path: '/', element: <Navigate to={home} replace /> },
     { path: '/login', element: <LoginPage /> },
+    { path: '/sign', element: <SignLinkPage /> },
     {
       path: '/forbidden',
       element: (

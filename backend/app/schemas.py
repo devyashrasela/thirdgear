@@ -134,6 +134,18 @@ class EnrolRequest(BaseModel):
 
 class Signature(BaseModel):
     name: Text
+    signature: str | None = Field(default=None, max_length=200_000)
+    version: str | None = Field(default=None, max_length=64)
+
+
+class SigningToken(BaseModel):
+    token: str = Field(min_length=1, max_length=2000)
+
+
+class LinkSignature(SigningToken):
+    name: Text
+    signature: str = Field(min_length=1, max_length=200_000)
+    version: str = Field(min_length=1, max_length=64)
 
 
 class Follow(BaseModel):

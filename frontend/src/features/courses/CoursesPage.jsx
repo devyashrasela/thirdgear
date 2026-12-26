@@ -22,11 +22,8 @@ export default function CoursesPage() {
   const [description, setDescription] = useState('')
   const [extraRupees, setExtraRupees] = useState('')
   const [formError, setFormError] = useState('')
-<<<<<<< HEAD
   const minimumFee = name.trim() === 'Car + Licence' ? 1000 : 100
-=======
   const [addCourseOpen, setAddCourseOpen] = useState(false)
->>>>>>> 46ccafb27c9f66569d36dd62819e5b15f3e52ac2
 
   const coursesQuery = useQuery({
     queryKey: ['courses'],
@@ -74,62 +71,6 @@ export default function CoursesPage() {
         {isOwner && <Button variant="primary" onClick={() => setAddCourseOpen(true)}>Add course</Button>}
       </div>
 
-<<<<<<< HEAD
-      <div className="management-grid">
-        {isOwner && (
-          <Panel title="Add course" description="Price changes apply to new enrollments only">
-            <form
-              className="stack-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                createMutation.mutate({
-                  name: name.trim(),
-                  fee_paise: Math.round(Number(feeRupees) * 100),
-                  lesson_minutes: Number(lessonMinutes),
-                  lessons: Number(lessons),
-                  vehicle_class: vehicleClass,
-                  description: description.trim(),
-                  extra_lesson_paise: extraRupees ? Math.round(Number(extraRupees) * 100) : null,
-                })
-              }}
-            >
-              {formError && <p className="form-error" role="alert">{formError}</p>}
-              <label className="field">
-                <span>Course name</span>
-                <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Highway Refresher" />
-              </label>
-              <label className="field">
-                <span>Fee (INR)</span>
-                <input required type="number" min={minimumFee} value={feeRupees} onChange={(e) => setFeeRupees(e.target.value)} />
-                {minimumFee === 1000 && <small>The fee must cover the ₹1,000 government charge.</small>}
-              </label>
-              <label className="field">
-                <span>Minutes per lesson</span>
-                <input required type="number" min="15" max="180" value={lessonMinutes} onChange={(e) => setLessonMinutes(e.target.value)} />
-              </label>
-              <label className="field">
-                <span>Included lessons</span>
-                <input required type="number" min="1" max="100" value={lessons} onChange={(e) => setLessons(e.target.value)} />
-              </label>
-              <label className="field">
-                <span>Extra lesson fee (INR, blank for the standard fee)</span>
-                <input type="number" min="1" step="0.01" value={extraRupees} onChange={(e) => setExtraRupees(e.target.value)} />
-              </label>
-              <SearchSelect label="Vehicle class" value={vehicleClass} onChange={setVehicleClass}>
-                <option value="car">Car</option>
-                <option value="scooter">Scooter</option>
-              </SearchSelect>
-              <label className="field">
-                <span>Description</span>
-                <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Included theory and practice" />
-              </label>
-              <Button type="submit" variant="primary" disabled={createMutation.isPending}>
-                {createMutation.isPending ? 'Saving…' : 'Create course'}
-              </Button>
-            </form>
-          </Panel>
-        )}
-=======
       {isOwner && (
         <SidePanel
           open={addCourseOpen}
@@ -160,7 +101,8 @@ export default function CoursesPage() {
             </label>
             <label className="field">
               <span>Fee (INR)</span>
-              <input required type="number" min="100" value={feeRupees} onChange={(e) => setFeeRupees(e.target.value)} />
+              <input required type="number" min={minimumFee} value={feeRupees} onChange={(e) => setFeeRupees(e.target.value)} />
+              {minimumFee === 1000 && <small>The fee must cover the ₹1,000 government charge.</small>}
             </label>
             <label className="field">
               <span>Minutes per lesson</span>
@@ -188,7 +130,6 @@ export default function CoursesPage() {
           </form>
         </SidePanel>
       )}
->>>>>>> 46ccafb27c9f66569d36dd62819e5b15f3e52ac2
 
       <Panel title="Course catalogue" description={`${courses.length} active packages`}>
         {isOwner && formError && <p className="form-error" role="alert">{formError}</p>}
