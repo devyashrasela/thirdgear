@@ -13,6 +13,15 @@ class HealthResponse(BaseModel):
     status: str
 
 
+class SchoolInfo(BaseModel):
+    """Public school summary returned by GET /school."""
+
+    name: str
+    timezone: str = "Asia/Kolkata"
+    phone: str | None = None
+    address: str | None = None
+
+
 class CourseSummary(BaseModel):
     """Course item returned by GET /courses."""
 
@@ -57,8 +66,22 @@ class CreateBookingRequest(BaseModel):
     pickup_requested: bool = False
 
 
+class RescheduleBookingRequest(BaseModel):
+    """Request body for POST /bookings/{id}/reschedule."""
+
+    slot_id: str = Field(min_length=1)
+    expected_version: int = Field(ge=1)
+
+
+class CancelBookingRequest(BaseModel):
+    """Request body for POST /bookings/{id}/cancel."""
+
+    expected_version: int = Field(ge=1)
+    accepted_credit_cost: int = Field(ge=0)
+
+
 class BookingResponse(BaseModel):
-    """Response for POST /bookings (201)."""
+    """Response for booking create/reschedule/cancel."""
 
     id: UUID
     status: str
@@ -66,6 +89,16 @@ class BookingResponse(BaseModel):
     starts_at: datetime
     ends_at: datetime
     remaining_unreserved: int = Field(ge=0)
+    cancellation_credit_cost: int = Field(default=0, ge=0)
+
+
+class BookingListResponse(BaseModel):
+    """Paginated response for GET /bookings."""
+
+    items: list[BookingResponse]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
 
 
 class CreateEnquiryRequest(BaseModel):
@@ -78,7 +111,7 @@ class CreateEnquiryRequest(BaseModel):
     pickup_area: str | None = None
     trial_requested: bool = False
     consent_given: bool
-    source: Literal["voice", "telegram", "whatsapp"] = "voice"
+    source: Literal["voice", "telegram"] = "voice"
 
 
 class EnquiryResponse(BaseModel):
@@ -144,6 +177,29 @@ class AgentSessionResponse(BaseModel):
     expires_in_seconds: int = Field(gt=0)
 
 
+class LearnerProfile(BaseModel):
+    """Response for GET /me/profile."""
+
+    id: UUID
+    name: str
+    phone: str
+
+
+class EnrollmentSummary(BaseModel):
+    """Item in GET /me/enrollments."""
+
+    id: UUID
+    course_name: str
+    status: str
+    remaining_unreserved: int = Field(ge=0)
+
+
+class EnrollmentListResponse(BaseModel):
+    """Response for GET /me/enrollments."""
+
+    items: list[EnrollmentSummary]
+
+
 class BillingSummary(BaseModel):
     """Learner balance summary returned by GET /me/billing."""
 
@@ -151,3 +207,55 @@ class BillingSummary(BaseModel):
     total_paise: int = Field(ge=0)
     paid_paise: int = Field(ge=0)
     due_paise: int = Field(ge=0)
+
+
+class ProgressSummary(BaseModel):
+    """Response for GET /me/progress."""
+
+    completed_lessons: int = Field(ge=0)
+    total_lessons: int = Field(ge=0)
+    latest_note: str | None = None
+
+
+class LicenceStatus(BaseModel):
+    """Response for GET /me/licence."""
+
+    stage: str
+    llr_number: str | None = None
+    llr_expires_at: str | None = None
+    dl_test_date: str | None = None
+
+
+class DocumentItem(BaseModel):
+    """Single item in GET /me/documents."""
+
+    kind: str
+    status: str
+
+
+class DocumentChecklist(BaseModel):
+    """Response for GET /me/documents."""
+
+    items: list[DocumentItem]
+
+
+class ClaimedNotification(BaseModel):
+    """Leased Telegram notification returned by POST /agent/notifications/claim."""
+
+    id: UUID
+    external_user_id: str
+    dedupe_key: str
+    message: str
+
+
+class ClaimNotificationsResponse(BaseModel):
+    """Response for POST /agent/notifications/claim."""
+
+    items: list[ClaimedNotification]
+
+
+class AckNotificationRequest(BaseModel):
+    """Request body for POST /agent/notifications/{id}/ack."""
+
+    status: Literal["delivered", "failed", "blocked"]
+    detail: str | None = None

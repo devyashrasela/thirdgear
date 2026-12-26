@@ -9,7 +9,7 @@ from pydantic import BaseModel
 class RequestContext(BaseModel):
     """Trusted channel, actor, and idempotency metadata outside model control."""
 
-    channel: Literal["voice", "telegram", "whatsapp"]
+    channel: Literal["voice", "telegram"]
     conversation_id: str
     intent_id: str
     bearer_token: str | None = None
