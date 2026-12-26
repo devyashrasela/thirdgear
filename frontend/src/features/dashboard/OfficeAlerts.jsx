@@ -7,6 +7,8 @@ import { Link } from 'react-router-dom'
 export function OfficeAlerts() {
   const fleet = useApi(['fleet'], '/fleet/summary')
   const callbacks = useApi(['assistance'], '/assistance')
+  const incidents = useApi(['incidents'], '/incidents')
+  const incident = (id) => incidents.data?.items.find((i) => i.id === id)
   const due = (fleet.data?.items ?? []).flatMap((car) => car.due.map((d) => ({ ...d, car: car.label })))
   const down = (fleet.data?.items ?? []).filter((car) => car.status !== 'available')
   const calls = callbacks.data?.items ?? []
@@ -14,7 +16,15 @@ export function OfficeAlerts() {
   return (
     <div className="dashboard-grid">
       <Panel title="Vehicles to act on" description="Off the road, or papers due within 30 days">
-        {down.map((car) => <div className="booking" key={car.id}><strong><Link to="/app/fleet">{car.label}</Link></strong><p>Off the road</p></div>)}
+        {down.map((car) => {
+          const report = incident(car.open_incident_id)
+          return (
+            <div className="booking" key={car.id}>
+              <strong><Link to="/app/fleet">{car.label}</Link></strong>
+              <p>Off the road{report && `: ${report.data.reason} · reported by ${report.reporter_name ?? 'unknown'}`}</p>
+            </div>
+          )
+        })}
         {due.map((d) => (
           <div className="booking" key={d.car + d.what}><strong><Link to="/app/fleet">{d.car}</Link></strong><p>{d.what} {d.days < 0 ? 'overdue since' : 'due'} {d.date}</p></div>
         ))}

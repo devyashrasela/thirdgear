@@ -10,6 +10,7 @@ import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime, formatIstTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { BreakdownAlerts } from './BreakdownAlerts.jsx'
 import { OfficeAlerts } from './OfficeAlerts.jsx'
 import { isActive } from '../scheduling/BookingCard.jsx'
 
@@ -185,6 +186,8 @@ export default function Dashboard() {
           )}
         </Panel>}
       </div>
+
+      <BreakdownAlerts />
 
       {['owner', 'receptionist'].includes(user?.role) && <OfficeAlerts />}
 

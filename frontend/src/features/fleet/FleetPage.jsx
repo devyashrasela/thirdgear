@@ -91,7 +91,9 @@ function Manage({ car, office, owner, run, busy }) {
   return (
     <div className="column">
       <Panel title={`Report a breakdown: ${car.label}`} description="Upcoming lessons move to a free car and learners are told">
-        <form
+        {car.can_report === false ? (
+          <p className="attention-action">You can report a breakdown only for a vehicle you have a lesson in.</p>
+        ) : <form
           className="stack-form"
           onSubmit={(e) => {
             e.preventDefault()
@@ -99,12 +101,18 @@ function Manage({ car, office, owner, run, busy }) {
             run({ path: `/vehicles/${car.id}/incidents`, body: { reason }, done: 'Breakdown recorded. Affected lessons are listed below.', then: () => setReason('') })
           }}
         >
-          <label className="field"><span>What happened</span><input required value={reason} onChange={(e) => setReason(e.target.value)} /></label>
-          <Button type="submit" variant="primary" disabled={busy}>Report breakdown</Button>
+          {car.open_incident_id ? (
+            <p>Already reported off the road.</p>
+          ) : (
+            <>
+              <label className="field"><span>What happened</span><input required value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+              <Button type="submit" variant="primary" disabled={busy}>Report breakdown</Button>
+            </>
+          )}
           {office && car.open_incident_id && (
             <Button onClick={() => run({ path: `/incidents/${car.open_incident_id}/resolve`, done: `${car.label} repair recorded.` })} disabled={busy}>Mark repaired</Button>
           )}
-        </form>
+        </form>}
       </Panel>
       {office && (
         <Panel title="Papers" description="Reminders appear 30 days before a date">
@@ -142,6 +150,8 @@ export default function FleetPage() {
   const cars = fleet.data.items
   const car = cars.find((c) => c.id === selected)
   const open = (incidents.data?.items ?? []).filter((i) => i.data.status === 'open')
+  const resolved = (incidents.data?.items ?? []).filter((i) => i.data.status !== 'open')
+  const label = (id) => cars.find((c) => c.id === id)?.label
 
   return (
     <>
@@ -154,17 +164,34 @@ export default function FleetPage() {
       {action.notices}
       {office && <VehicleEditor car={car} />}
 
+      {incidents.isPending && <Feedback title="Loading breakdowns…" busy />}
+      {incidents.isError && (
+        <Feedback title="Couldn’t load breakdowns" action="Try again" onAction={() => incidents.refetch()}>{incidents.error.message}</Feedback>
+      )}
+
       {open.length > 0 && (
         <Panel title="Open breakdowns" description="Who is affected">
           {open.map((incident) => (
             <div className="booking" key={incident.id}>
-              <strong>{cars.find((c) => c.id === incident.vehicle_id)?.label}: {incident.data.reason}</strong>
+              <strong>{label(incident.vehicle_id)}: {incident.data.reason}</strong>
+              <p><small>Reported by {incident.reporter_name ?? 'unknown'} · {formatIstDateTime(incident.created_at)}</small></p>
               {(incident.data.changes ?? []).map((c) => (
                 <p key={c.booking_id}>
                   {formatIstDateTime(c.starts_at)} · {c.learner_name}{c.learner_phone && ` (${c.learner_phone})`} with {c.instructor_name} — {c.to_vehicle ? `moved to ${c.to_vehicle}` : 'no free car, reassign from the schedule'}
                 </p>
               ))}
               {!incident.data.changes?.length && <p>No upcoming lessons were affected.</p>}
+            </div>
+          ))}
+        </Panel>
+      )}
+
+      {resolved.length > 0 && (
+        <Panel title="Breakdown history" description="Repaired">
+          {resolved.slice(0, 10).map((incident) => (
+            <div className="booking" key={incident.id}>
+              <strong>{label(incident.vehicle_id)}: {incident.data.reason}</strong>
+              <p><small>Reported by {incident.reporter_name ?? 'unknown'} · {formatIstDateTime(incident.created_at)}{incident.data.resolved_at && ` · repaired ${formatIstDateTime(incident.data.resolved_at)}`}</small></p>
             </div>
           ))}
         </Panel>
