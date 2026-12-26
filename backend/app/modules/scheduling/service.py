@@ -125,7 +125,7 @@ def _load_vehicle_blocks(db: Session) -> list[tuple[str, TimeInterval]]:
     for entry in rows:
         raw_start = entry.data.get("starts_at")
         raw_end = entry.data.get("ends_at")
-        if entry.vehicle_id and raw_start and raw_end:
+        if entry.vehicle_id and raw_start and raw_end and not entry.data.get("cancelled_at"):
             blocks.append(
                 (
                     entry.vehicle_id,
