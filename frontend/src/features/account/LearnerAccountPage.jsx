@@ -5,7 +5,7 @@ import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
-import { formatInr, formatIstDateTime } from '../../utils/format.js'
+import { formatInr, formatIstDateTime, formatPhone } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 import { LessonPreferences } from '../scheduling/LessonPreferences.jsx'
@@ -136,7 +136,7 @@ export default function LearnerAccountPage() {
       <div className="page-heading">
         <div>
           <h1>{profile.name}</h1>
-          <p>{profile.phone} · Pickup: {profile.pickup || 'Not set'}</p>
+          <p>{formatPhone(profile.phone)} · Pickup: {profile.pickup || 'Not set'}</p>
         </div>
       </div>
 
@@ -238,7 +238,7 @@ export default function LearnerAccountPage() {
         <Panel title="My enrollments" description={`${enrollments.length} enrollments`}>
           {enrollments.some((en) => !en.signed_at) && (
             <div className="stack-form">
-              <p>Enrolment form: I, {profile.name} ({profile.phone}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons are charged per lesson ({enrollments.filter((en) => !en.signed_at).map((en) => `${en.course} ${formatInr(en.extra_lesson_paise)}`).join(', ')}). My documents are true.</p>
+              <p>Enrolment form: I, {profile.name} ({formatPhone(profile.phone)}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons are charged per lesson ({enrollments.filter((en) => !en.signed_at).map((en) => `${en.course} ${formatInr(en.extra_lesson_paise)}`).join(', ')}). My documents are true.</p>
               <label className="field">
                 <span>Type your full name to sign</span>
                 <input value={signature} onChange={(e) => setSignature(e.target.value)} autoComplete="name" />
