@@ -175,7 +175,7 @@ async def handle_telegram_event(
             ctx = await _verified_context(event, client)
             if ctx is None:
                 return Reply(
-                    text="Please link your account first with /link <code>.",
+                    text="Please choose 'Connect Telegram' in the web portal first.",
                     choices=_GUEST_MENU_CHOICES,
                 )
             try:
@@ -190,7 +190,11 @@ async def handle_telegram_event(
         command = parts[0].lower() if parts else ""
 
     if command == "/start" and len(parts) >= 2:
-        return await _link_with_code(event, client, parts[1])
+        reply = await _link_with_code(event, client, parts[1])
+        # An old or reused link must not show an error to someone already linked.
+        linked = reply.choices == _LEARNER_MENU_CHOICES
+        if linked or await _verified_context(event, client) is None:
+            return reply
 
     if command in ("/start", "/help"):
         ctx = await _verified_context(event, client)
@@ -203,7 +207,7 @@ async def handle_telegram_event(
             text=(
                 "Welcome to ThirdGear Driving School.\n"
                 "Tap a button below. To link your learner account, sign in to the web portal, "
-                "choose 'Generate Telegram code' and send /link <code> here."
+                "choose 'Connect Telegram'."
             ),
             choices=_GUEST_MENU_CHOICES,
         )
@@ -219,7 +223,7 @@ async def handle_telegram_event(
     if command == "/link":
         if len(parts) < 2:
             return Reply(
-                text="Choose 'Generate Telegram code' in the web portal, then send /link <code>.",
+                text="Choose 'Connect Telegram' in the web portal.",
                 choices=_GUEST_MENU_CHOICES,
             )
         return await _link_with_code(event, client, parts[1])
@@ -250,8 +254,7 @@ async def handle_telegram_event(
         if ctx is None:
             return Reply(
                 text=(
-                    "Your account is not linked yet. Choose 'Generate Telegram code' in the web "
-                    "portal, then send /link <code>."
+                    "Your account is not linked yet. Choose 'Connect Telegram' in the web portal."
                 ),
                 choices=_GUEST_MENU_CHOICES,
             )
