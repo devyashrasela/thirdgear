@@ -25,6 +25,14 @@ from app.modules.scheduling.rules import (
     to_ist,
     validate_duration,
 )
+from app.modules.scheduling.service import (
+    handle_exclusion_error,
+    has_active_conflict,
+    lock_resources,
+    parse_slot_id,
+    reserve_trial,
+    search_availability,
+)
 
 __all__ = [
     "ACTIVE_BOOKING_STATUSES",
@@ -43,10 +51,16 @@ __all__ = [
     "cancellation_credit_cost",
     "ensure_aware",
     "generate_slots",
+    "handle_exclusion_error",
+    "has_active_conflict",
     "has_resource_conflict",
     "intervals_overlap",
     "is_within_operating_hours",
+    "lock_resources",
+    "parse_slot_id",
+    "reserve_trial",
     "resource_is_eligible",
+    "search_availability",
     "shift_covers",
     "to_ist",
     "validate_duration",

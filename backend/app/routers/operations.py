@@ -22,11 +22,11 @@ from app.modules.resources.schemas import (
     VehicleUpdate,
 )
 from app.modules.scheduling.rules import TimeInterval, intervals_overlap
+from app.modules.scheduling.service import search_availability
 from app.scheduling import (
     ACTIVE,
     IST,
     assign,
-    available,
     credits,
     describe,
     lesson_context,
@@ -71,7 +71,17 @@ def availability(
     preference: str | None = None,
 ):
     en, course = lesson_context(db, user, enrollment_id)
-    return {"slots": available(db, en, course, date, start, end, preference)}
+    return {
+        "slots": search_availability(
+            db,
+            learner_id=en.learner_id,
+            course=course,
+            day=date,
+            earliest=start,
+            latest=end,
+            gender_preference=preference,
+        )
+    }
 
 
 @router.get("/schedule")
