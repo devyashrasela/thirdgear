@@ -1,4 +1,4 @@
-from datetime import date, time
+from datetime import date, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request
@@ -15,12 +15,14 @@ from app.models import (
     public,
 )
 from app.modules.fleet.schemas import FineAttributionUpdate
+from app.modules.licences.rules import expiry_alert_level
 from app.modules.notifications.service import (
     ack_notification,
     claim_notifications,
     list_notifications,
     mark_notification_read,
 )
+from app.modules.operational_reports.service import instructor_pay_report
 from app.modules.resources.schemas import (
     InstructorUpdate,
     ShiftListCreate,
@@ -59,6 +61,11 @@ class ClaimNotificationsRequest(BaseModel):
 class AckNotificationRequest(BaseModel):
     delivered: bool
     error: str | None = Field(default=None, max_length=250)
+
+
+class ReviewCreateRequest(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=1000)
 
 
 def _validate_non_overlapping_shifts(shifts: list[list[str]]) -> None:
@@ -564,3 +571,81 @@ def absence(instructor_id: str, date: date, db: DbSession, user: Current):
     )
     db.commit()
     return {"status": "recorded"}
+
+
+@router.get("/licences/expiring", operation_id="listExpiringLicences")
+def list_expiring_licences(db: DbSession, user: Current):
+    office(user)
+    today = now().astimezone(IST).date()
+    items = []
+    for entry in db.scalars(select(Entry).where(Entry.kind == "licence")):
+        raw_expiry = entry.data.get("expires_on")
+        if not raw_expiry:
+            continue
+        expires_on = date.fromisoformat(str(raw_expiry))
+        level = expiry_alert_level(expires_on, today=today)
+        if level is None:
+            continue
+        items.append(
+            {
+                **public(entry),
+                "days_remaining": (expires_on - today).days,
+                "alert_level": level,
+            }
+        )
+    items.sort(key=lambda row: row["days_remaining"])
+    return {"items": items}
+
+
+@router.get("/me/quiz-attempts", operation_id="listMyQuizAttempts")
+def list_my_quiz_attempts(db: DbSession, user: Current):
+    require(user.role == "learner" and user.learner_id)
+    rows = sorted(
+        db.scalars(
+            select(Entry).where(
+                Entry.kind == "quiz",
+                Entry.learner_id == user.learner_id,
+            )
+        ),
+        key=lambda row: row.created_at,
+        reverse=True,
+    )
+    return {"items": [public(row) for row in rows]}
+
+
+@router.post("/me/reviews", status_code=201, operation_id="createLearnerReview")
+def create_learner_review(
+    body: ReviewCreateRequest,
+    db: DbSession,
+    user: Current,
+):
+    require(user.role == "learner" and user.learner_id)
+    entry = Entry(
+        kind="review",
+        learner_id=user.learner_id,
+        author=user.id,
+        data=body.model_dump(),
+    )
+    db.add(entry)
+    db.commit()
+    return public(entry)
+
+
+@router.get("/reports/instructor-pay", operation_id="getInstructorPayReport")
+def get_instructor_pay_report(
+    db: DbSession,
+    user: Current,
+    start: date | None = None,
+    end: date | None = None,
+    hourly_rate_paise: int = Query(default=30_000, gt=0, le=500_000),
+):
+    require(user.role == "owner")
+    today = now().astimezone(IST).date()
+    period_start = start or today.replace(day=1)
+    period_end = end or (today + timedelta(days=1))
+    return instructor_pay_report(
+        db,
+        start=period_start,
+        end=period_end,
+        hourly_rate_paise=hourly_rate_paise,
+    )

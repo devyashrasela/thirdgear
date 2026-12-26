@@ -1,0 +1,18 @@
+{
+  "items": [
+    {
+      "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "kind": "quiz",
+      "learner_id": "66666666-6666-4666-8666-666666666601",
+      "vehicle_id": null,
+      "instructor_id": null,
+      "author": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "data": {
+        "score": 4,
+        "total": 4,
+        "ready": true
+      },
+      "created_at": "2026-12-26T09:00:00Z"
+    }
+  ]
+}

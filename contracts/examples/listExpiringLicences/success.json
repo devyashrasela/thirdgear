@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "id": "99999999-9999-4999-8999-999999999901",
+      "kind": "licence",
+      "learner_id": "66666666-6666-4666-8666-666666666601",
+      "vehicle_id": null,
+      "instructor_id": null,
+      "author": "44444444-4444-4444-8444-444444444401",
+      "data": {
+        "issued_on": "2026-07-02",
+        "eligible_on": "2026-08-01",
+        "expires_on": "2027-01-02",
+        "stage": "learner_licence"
+      },
+      "created_at": "2026-07-02T08:00:00Z",
+      "days_remaining": 7,
+      "alert_level": "7d"
+    }
+  ]
+}
