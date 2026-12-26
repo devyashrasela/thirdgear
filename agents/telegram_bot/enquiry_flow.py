@@ -277,13 +277,25 @@ def offer_callback(turn: Turn, phone: str) -> Reply:
 
 
 async def send_callback(turn: Turn, phone: str) -> Reply:
-    await request_assistance(
-        turn.client,
-        turn.guest_context(f"tg-{turn.event.event_id}"),
-        contact=phone,
-        reason=CALLBACK_REASON,
-        consent_given=True,
+    # Every attempt for this number reuses one key, so a retry cannot ask twice.
+    key = turn.sessions.callback_key(
+        turn.event.conversation_id, phone, f"tg-{turn.event.event_id}"
     )
+    try:
+        await request_assistance(
+            turn.client,
+            turn.guest_context(key),
+            contact=phone,
+            reason=CALLBACK_REASON,
+            consent_given=True,
+        )
+    except (ApiClientError, httpx.HTTPError) as exc:
+        if isinstance(exc, ApiClientError) and exc.status_code < 500:
+            raise
+        return Reply(
+            text="I could not confirm that your request was saved. Press the button to try again.",
+            choices=[turn.button("Try again", "callback", phone=phone), _stop(turn)],
+        )
     turn.sessions.reset(turn.event.conversation_id)
     return Reply(
         text="Thank you. Our office will call you back on that number.",
