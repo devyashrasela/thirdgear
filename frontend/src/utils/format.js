@@ -47,3 +47,8 @@ export function formatIstDate(iso) {
 export function istDate(offsetDays = 0) {
   return new Date(Date.now() + offsetDays * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 }
+
+// A space after the country code, as in +91 9876543210. Anything else is shown as stored.
+export function formatPhone(phone) {
+  return (phone || '').replace(/^\+91(?=\d{10}$)/, '+91 ')
+}
