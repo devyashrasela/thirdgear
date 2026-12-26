@@ -58,8 +58,7 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         self._notifications: list[dict[str, Any]] = [
             {
                 "id": "44444444-4444-5444-8444-444444444444",
-                "external_user_id": "777",
-                "dedupe_key": "reminder:59ab839f:1",
+                "external": "777",
                 "message": "Reminder: Your driving lesson is tomorrow at 07:00 IST.",
             }
         ]
@@ -144,14 +143,12 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         if request.method == "POST" and path == "/assistance":
             return self._handle_assistance(request)
 
-        if request.method == "POST" and path == "/agent/link":
-            return self._handle_agent_link(request)
+        if request.method == "POST" and path in ("/agent/link", "/agent/session"):
+            return self._handle_agent_exchange(request)
 
-        if request.method == "DELETE" and path == "/agent/link":
-            return self._handle_agent_unlink(request)
-
-        if request.method == "POST" and path == "/agent/session":
-            return self._handle_agent_session(request)
+        if request.method == "DELETE" and path.startswith("/me/channels/"):
+            channel = path.removeprefix("/me/channels/")
+            return self._handle_me_unlink(request, channel)
 
         if request.method == "POST" and path == "/agent/notifications/claim":
             return self._handle_claim_notifications(request)
@@ -241,8 +238,8 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
             return _error_response(422, "INVALID_INPUT", "Idempotency-Key header is required.")
 
         body = self._parse_json_body(request)
-        if body is None or not body.get("consent_given"):
-            return _error_response(422, "INVALID_INPUT", "Explicit consent is required.")
+        if body is None or body.get("consent") is not True or not body.get("course_id"):
+            return _error_response(422, "INVALID_INPUT", "Consent and course_id are required.")
 
         payload_hash = hashlib.sha256(
             json.dumps(body, sort_keys=True).encode("utf-8")
@@ -257,8 +254,7 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         self._enquiry_counter += 1
         response_data = {
             "id": f"22222222-2222-5222-8222-{self._enquiry_counter:012d}",
-            "reference": f"ENQ-{self._enquiry_counter:04d}",
-            "status": "new",
+            "stage": "new",
         }
         self._idempotency_store[scoped_key] = (payload_hash, response_data)
         return httpx.Response(201, json=response_data)
@@ -279,62 +275,41 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         }
         return httpx.Response(201, json=response_data)
 
-    def _handle_agent_link(self, request: httpx.Request) -> httpx.Response:
-        if not request.headers.get("x-agent-key"):
-            return _error_response(403, "FORBIDDEN", "Missing X-Agent-Key.")
-        body = self._parse_json_body(request)
-        if body is None:
-            return _error_response(422, "INVALID_INPUT", "Invalid JSON body.")
-        code = str(body.get("code") or "")
-        ext_id = str(body.get("external_user_id") or "")
-        actor_id = self._valid_link_codes.get(code)
-        if not actor_id or not ext_id:
-            return _error_response(401, "INVALID_LINK_CODE", "Link code is invalid or expired.")
-        self._telegram_links[ext_id] = actor_id
-        return httpx.Response(200, json={"linked": True, "channel": "telegram"})
-
-    def _handle_agent_unlink(self, request: httpx.Request) -> httpx.Response:
-        if not request.headers.get("x-agent-key"):
-            return _error_response(403, "FORBIDDEN", "Missing X-Agent-Key.")
-        body = self._parse_json_body(request)
-        if body is None:
-            return _error_response(422, "INVALID_INPUT", "Invalid JSON body.")
-        ext_id = str(body.get("external_user_id") or "")
-        self._telegram_links.pop(ext_id, None)
-        return httpx.Response(200, json={"linked": False, "channel": "telegram"})
-
-    def _handle_agent_session(self, request: httpx.Request) -> httpx.Response:
+    def _handle_agent_exchange(self, request: httpx.Request) -> httpx.Response:
         if not request.headers.get("x-agent-key"):
             return _error_response(403, "FORBIDDEN", "Missing X-Agent-Key.")
         body = self._parse_json_body(request)
         if body is None:
             return _error_response(422, "INVALID_INPUT", "Invalid JSON body.")
 
-        channel = body.get("channel")
-        if channel == "telegram":
-            ext_id = str(body.get("external_user_id") or "")
-            actor_id = self._telegram_links.get(ext_id)
-            if not actor_id:
-                return _error_response(401, "UNLINKED_ACCOUNT", "Telegram account is not linked.")
-        elif channel == "voice":
-            phone = str(body.get("phone") or "")
-            code = str(body.get("code") or "")
-            actor_id = self._valid_voice_codes.get((phone, code))
-            if not actor_id:
-                return _error_response(401, "INVALID_VERIFICATION", "Phone or code is invalid.")
+        external = str(body.get("external") or "")
+        code = body.get("code")
+        if code:
+            actor_id = self._valid_link_codes.get(str(code)) or self._valid_voice_codes.get(
+                (external, str(code))
+            )
+            if not actor_id or not external:
+                return _error_response(401, "INVALID_CODE", "Code expired or incorrect.")
+            self._telegram_links[external] = actor_id
         else:
-            return _error_response(422, "INVALID_INPUT", "Unsupported channel.")
+            actor_id = self._telegram_links.get(external)
+            if not actor_id:
+                return _error_response(
+                    401, "LINK_REQUIRED", "Link your account from the learner portal."
+                )
 
-        token = f"scoped-tok-{channel}-{actor_id[:8]}"
+        token = f"scoped-tok-{external}-{actor_id[:8]}"
         self._issued_tokens[token] = actor_id
-        return httpx.Response(
-            200,
-            json={
-                "access_token": token,
-                "actor_id": actor_id,
-                "expires_in_seconds": 900,
-            },
-        )
+        return httpx.Response(200, json={"access_token": token})
+
+    def _handle_me_unlink(self, request: httpx.Request, channel: str) -> httpx.Response:
+        auth = self._require_bearer(request)
+        if isinstance(auth, httpx.Response):
+            return auth
+        to_remove = [ext for ext, uid in self._telegram_links.items() if uid == auth]
+        for ext in to_remove:
+            self._telegram_links.pop(ext, None)
+        return httpx.Response(200, json={"status": "unlinked"})
 
     def _handle_me_billing(self, request: httpx.Request) -> httpx.Response:
         auth = request.headers.get("authorization") or ""
@@ -437,9 +412,8 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
     def _handle_ack_notification(self, request: httpx.Request, notif_id: str) -> httpx.Response:
         if not request.headers.get("x-agent-key"):
             return _error_response(403, "FORBIDDEN", "Missing X-Agent-Key.")
-        body = self._parse_json_body(request) or {}
-        self._acked_notifications[notif_id] = body
-        return httpx.Response(200, json={"acknowledged": True})
+        self._acked_notifications[notif_id] = {"status": "sent"}
+        return httpx.Response(200, json={"status": "sent"})
 
     def _handle_me_profile(self, request: httpx.Request) -> httpx.Response:
         auth = self._require_bearer(request)

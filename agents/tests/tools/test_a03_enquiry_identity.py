@@ -17,6 +17,7 @@ from voice.identity import VoiceIdentityFlow
 
 CONTRACTS_DIR = Path(__file__).resolve().parents[3] / "contracts" / "examples"
 ENROLLMENT_ID = UUID("20dc240a-ab59-47b7-87ef-c1a61507a811")
+COURSE_ID = UUID("7b3a74e6-a470-58e5-8806-74a72b487a07")
 
 
 def _make_mock_settings() -> AgentSettings:
@@ -43,6 +44,7 @@ def test_enquiry_requires_consent_and_is_idempotent_per_intent() -> None:
                     ctx,
                     name="Asha",
                     phone="+919876543210",
+                    course_id=COURSE_ID,
                     consent_given=False,
                 )
 
@@ -51,8 +53,9 @@ def test_enquiry_requires_consent_and_is_idempotent_per_intent() -> None:
                 ctx,
                 name="Asha",
                 phone="+919876543210",
+                course_id=COURSE_ID,
                 consent_given=True,
-                preferred_time="morning",
+                notes="morning",
             )
             # Retrying the same intent creates only one lead.
             second = await create_enquiry(
@@ -60,11 +63,12 @@ def test_enquiry_requires_consent_and_is_idempotent_per_intent() -> None:
                 ctx,
                 name="Asha",
                 phone="+919876543210",
+                course_id=COURSE_ID,
                 consent_given=True,
-                preferred_time="morning",
+                notes="morning",
             )
             assert first.id == second.id
-            assert first.reference == "ENQ-0001"
+            assert first.stage == "new"
 
             assist = await request_assistance(
                 client,

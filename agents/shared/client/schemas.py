@@ -102,24 +102,23 @@ class BookingListResponse(BaseModel):
 
 
 class CreateEnquiryRequest(BaseModel):
-    """Request body for POST /enquiries."""
+    """Request body for POST /enquiries matching backend Lead schema."""
 
     name: str = Field(min_length=1)
     phone: str = Field(min_length=6)
-    course_id: UUID | None = None
-    preferred_time: str | None = None
-    pickup_area: str | None = None
-    trial_requested: bool = False
-    consent_given: bool
-    source: Literal["voice", "telegram"] = "voice"
+    course_id: UUID
+    pickup: str = ""
+    notes: str = ""
+    source: Literal["phone", "telegram"] = "phone"
+    licence_holder: bool = False
+    consent: Literal[True] = True
 
 
 class EnquiryResponse(BaseModel):
     """Reference-only response for POST /enquiries (201)."""
 
     id: UUID
-    reference: str
-    status: str = "new"
+    stage: str = "new"
 
 
 class AssistanceRequest(BaseModel):
@@ -138,43 +137,24 @@ class AssistanceResponse(BaseModel):
     status: str = "open"
 
 
-class AgentLinkRequest(BaseModel):
-    """Request body for POST /agent/link."""
+class UnlinkResponse(BaseModel):
+    """Response for DELETE /me/channels/{ch}."""
 
-    channel: Literal["telegram"] = "telegram"
-    external_user_id: str = Field(min_length=1)
-    code: str = Field(min_length=4)
-
-
-class AgentLinkResponse(BaseModel):
-    """Response for POST /agent/link and DELETE /agent/link."""
-
-    linked: bool
-    channel: str
-
-
-class AgentUnlinkRequest(BaseModel):
-    """Request body for DELETE /agent/link."""
-
-    channel: Literal["telegram"] = "telegram"
-    external_user_id: str = Field(min_length=1)
+    status: str = "unlinked"
 
 
 class AgentSessionRequest(BaseModel):
-    """Request body for POST /agent/session."""
+    """Request body for POST /agent/link and POST /agent/session (backend Exchange)."""
 
-    channel: Literal["voice", "telegram"]
-    external_user_id: str | None = None
-    phone: str | None = None
+    external: str = Field(min_length=1)
     code: str | None = None
 
 
 class AgentSessionResponse(BaseModel):
-    """Scoped token response for POST /agent/session."""
+    """Scoped token response for POST /agent/link and POST /agent/session."""
 
     access_token: str
-    actor_id: UUID
-    expires_in_seconds: int = Field(gt=0)
+    actor_id: UUID | None = None
 
 
 class LearnerProfile(BaseModel):
@@ -243,9 +223,9 @@ class ClaimedNotification(BaseModel):
     """Leased Telegram notification returned by POST /agent/notifications/claim."""
 
     id: UUID
-    external_user_id: str
-    dedupe_key: str
+    external: str
     message: str
+    dedupe_key: str | None = None
 
 
 class ClaimNotificationsResponse(BaseModel):
@@ -254,8 +234,7 @@ class ClaimNotificationsResponse(BaseModel):
     items: list[ClaimedNotification]
 
 
-class AckNotificationRequest(BaseModel):
-    """Request body for POST /agent/notifications/{id}/ack."""
+class AckNotificationResponse(BaseModel):
+    """Response for POST /agent/notifications/{id}/ack."""
 
-    status: Literal["delivered", "failed", "blocked"]
-    detail: str | None = None
+    status: str = "sent"
