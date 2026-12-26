@@ -1,14 +1,17 @@
 import { Link } from 'react-router-dom'
 import { Feedback } from '../../components/Feedback.jsx'
-import { formatInr, formatIstDate } from '../../utils/format.js'
+import { formatInr, formatIstDate, formatPhone } from '../../utils/format.js'
+import './reports.css'
 
-export function Table({ head, rows }) {
+// `numeric` lists the columns to right-align.
+export function Table({ head, rows, numeric = [] }) {
+  const align = (i) => (numeric.includes(i) ? 'num' : undefined)
   if (!rows.length) return <Feedback title="Nothing in this period" />
   return (
-    <div style={{ overflowX: 'auto' }}>
-      <table className="lesson-table">
-        <thead><tr>{head.map((h) => <th scope="col" key={h}>{h}</th>)}</tr></thead>
-        <tbody>{rows.map(({ key, cells }) => <tr key={key}>{cells.map((cell, i) => <td key={head[i]}>{cell}</td>)}</tr>)}</tbody>
+    <div className="table-scroll">
+      <table className="lesson-table report-table">
+        <thead><tr>{head.map((h, i) => <th scope="col" key={h} className={align(i)}>{h}</th>)}</tr></thead>
+        <tbody>{rows.map(({ key, cells }) => <tr key={key}>{cells.map((cell, i) => <td key={head[i]} className={align(i)}>{cell}</td>)}</tr>)}</tbody>
       </table>
     </div>
   )
@@ -30,7 +33,7 @@ export function DebtorsTable({ debtors = [] }) {
         key: d.learner_id,
         cells: [
           billingLink(d),
-          d.phone,
+          formatPhone(d.phone),
           (d.courses ?? []).map((c) => (
             <div key={`${c.enrollment_id}-${c.course_id}`}>{c.course}: {formatInr(c.due_paise)}</div>
           )),
@@ -39,6 +42,7 @@ export function DebtorsTable({ debtors = [] }) {
           formatInr(d.due_paise),
         ],
       }))}
+      numeric={[5]}
     />
   )
 }
@@ -47,7 +51,8 @@ export function CreditsTable({ credits = [] }) {
   return (
     <Table
       head={['Learner', 'Phone', 'Last paid', 'Credit']}
-      rows={credits.map((c) => ({ key: c.learner_id, cells: [billingLink(c), c.phone, lastPaid(c), formatInr(c.credit_paise)] }))}
+      rows={credits.map((c) => ({ key: c.learner_id, cells: [billingLink(c), formatPhone(c.phone), lastPaid(c), formatInr(c.credit_paise)] }))}
+      numeric={[3]}
     />
   )
 }
