@@ -123,6 +123,10 @@ def test_telegram_link_balance_and_unlink() -> None:
             assert "linked" in deep.text.lower()
             assert ("Fee Balance", "menu:balance") in deep.choices
 
+            # Reopening an expired link while linked shows the menu, not an error.
+            again = await handle_telegram_event(make_event(41, "/start 000000"), client)
+            assert "welcome back" in again.text.lower()
+
             # Unlink revokes session access.
             unlinked = await handle_telegram_event(make_event(5, "/unlink"), client)
             assert "unlinked" in unlinked.text.lower()
