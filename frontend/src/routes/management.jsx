@@ -100,6 +100,7 @@ export const managementRoutes = [
     element: <InvoiceDetailPage />,
     handle: {
       title: 'Invoice',
+      roles: ['owner', 'receptionist'],
     },
   },
   {

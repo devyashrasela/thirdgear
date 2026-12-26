@@ -7,6 +7,7 @@ import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { useIntentKey } from '../../components/useIntentKey.js'
 import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 
@@ -25,6 +26,21 @@ export default function BillingPage() {
   const [formError, setFormError] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
 
+  const paymentKey = useIntentKey()
+  const chargeKey = useIntentKey()
+  const invoiceKey = useIntentKey()
+
+  function clearMessages() {
+    setFormError('')
+    setStatusMessage('')
+  }
+
+  // Money changed: the balance and the owner's reports are both out of date.
+  function refreshMoney() {
+    queryClient.invalidateQueries({ queryKey: ['billing'] })
+    queryClient.invalidateQueries({ queryKey: ['reports'] })
+  }
+
   const learnersQuery = useQuery({
     queryKey: ['learners'],
     queryFn: () => apiRequest('/learners', { token }),
@@ -40,56 +56,85 @@ export default function BillingPage() {
     enabled: Boolean(token && selectedLearnerId),
   })
 
+  const invoicesQuery = useQuery({
+    queryKey: ['billing', selectedLearnerId, 'invoices'],
+    queryFn: () => apiRequest(`/learners/${selectedLearnerId}/invoices`, { token }),
+    enabled: Boolean(token && selectedLearnerId),
+  })
+
   const paymentMutation = useMutation({
+    onMutate: clearMessages,
     mutationFn: (payload) =>
       apiRequest('/payments', {
         method: 'POST',
         token,
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': paymentKey.keyFor(payload) },
         body: payload,
       }),
     onSuccess: () => {
+      paymentKey.done()
       setAmountRupees('')
       setReference('')
-      setFormError('')
       setStatusMessage('Payment recorded.')
-      queryClient.invalidateQueries({ queryKey: ['billing', selectedLearnerId] })
+      refreshMoney()
     },
     onError: (err) => setFormError(err.message || 'Could not record payment.'),
   })
 
   const chargeMutation = useMutation({
+    onMutate: clearMessages,
     mutationFn: (payload) =>
       apiRequest('/charges', {
         method: 'POST',
         token,
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': chargeKey.keyFor(payload) },
         body: payload,
       }),
     onSuccess: () => {
+      chargeKey.done()
       setChargeRupees('')
       setGovRupees('0')
-      setFormError('')
       setStatusMessage('Charge added.')
-      queryClient.invalidateQueries({ queryKey: ['billing', selectedLearnerId] })
+      refreshMoney()
     },
     onError: (err) => setFormError(err.message || 'Could not record charge.'),
   })
 
   const invoiceMutation = useMutation({
+    onMutate: clearMessages,
     mutationFn: () =>
       apiRequest(`/learners/${selectedLearnerId}/invoices`, {
         method: 'POST',
         token,
-        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        headers: { 'Idempotency-Key': invoiceKey.keyFor(selectedLearnerId) },
       }),
-    onSuccess: (inv) => navigate(`/app/invoices/${inv.id}`),
+    onSuccess: (inv) => {
+      invoiceKey.done()
+      refreshMoney()
+      navigate(`/app/invoices/${inv.id}`)
+    },
     onError: (err) => setFormError(err.message || 'Could not issue invoice.'),
   })
 
   if (learnersQuery.isPending) return <PageLoading />
   if (learnersQuery.isError) {
     return <Feedback title="Couldn’t load learners" description={learnersQuery.error.message} action="Try again" onAction={() => learnersQuery.refetch()} />
+  }
+
+  // With no learners the billing query never runs, so it would stay "pending" for ever.
+  if (learners.length === 0) {
+    return <Feedback title="No learners yet" description="Add a learner before recording charges or payments." />
+  }
+
+  function chooseLearner(next) {
+    clearMessages()
+    setAmountRupees('')
+    setReference('')
+    setDescription('Installment payment')
+    setChargeRupees('')
+    setGovRupees('0')
+    setChargeDesc('Extra lesson / fee')
+    setSearchParams({ learnerId: next })
   }
 
   const billing = billingQuery.data
@@ -104,7 +149,7 @@ export default function BillingPage() {
         <div className="dashboard-actions">
           <SearchSelect label="Select learner" hideLabel
             value={selectedLearnerId}
-            onChange={(next) => setSearchParams({ learnerId: next })}
+            onChange={chooseLearner}
           >
             {learners.map((l) => (
               <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
@@ -130,7 +175,7 @@ export default function BillingPage() {
           <section className="stats" aria-label="Account balance summary">
             <div className="stat"><h2>Total charged</h2><strong>{formatInr(billing.charged_paise)}</strong><p>Course & fees</p></div>
             <div className="stat"><h2>Total paid</h2><strong>{formatInr(billing.paid_paise)}</strong><p>Recorded receipts</p></div>
-            <div className="stat"><h2>Balance due</h2><strong>{formatInr(billing.due_paise)}</strong><p>{billing.due_paise === 0 ? 'Settled' : 'Outstanding'}</p></div>
+            <div className="stat"><h2>Balance due</h2><strong>{formatInr(billing.due_paise)}</strong><p>{billing.due_paise < 0 ? 'Credit owed to learner' : billing.due_paise === 0 ? 'Settled' : 'Outstanding'}</p></div>
             <div className="stat"><h2>Transactions</h2><strong>{billing.charges.length + billing.payments.length}</strong><p>Charges & payments</p></div>
           </section>
 
@@ -151,7 +196,7 @@ export default function BillingPage() {
               >
                 <label className="field">
                   <span>Amount (INR)</span>
-                  <input required type="number" min="1" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
+                  <input required type="number" min="1" step="0.01" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
                 </label>
                 <SearchSelect label="Method" value={method} onChange={setMethod}>
                   <option value="upi">UPI</option>
@@ -166,7 +211,7 @@ export default function BillingPage() {
                   <span>Description</span>
                   <input required value={description} onChange={(e) => setDescription(e.target.value)} />
                 </label>
-                <Button type="submit" variant="primary" disabled={paymentMutation.isPending || billing.due_paise === 0}>
+                <Button type="submit" variant="primary" disabled={paymentMutation.isPending || billing.due_paise <= 0}>
                   {paymentMutation.isPending ? 'Recording…' : 'Record payment'}
                 </Button>
               </form>
@@ -179,7 +224,6 @@ export default function BillingPage() {
                     learner_id: selectedLearnerId,
                     amount_paise: Math.round(Number(chargeRupees) * 100),
                     government_paise: Math.round(Number(govRupees || 0) * 100),
-                    gst_paise: 0,
                     description: chargeDesc.trim(),
                   })
                 }}
@@ -187,11 +231,11 @@ export default function BillingPage() {
                 <h2>Add charge</h2>
                 <label className="field">
                   <span>Charge total (INR)</span>
-                  <input required type="number" min="1" value={chargeRupees} onChange={(e) => setChargeRupees(e.target.value)} placeholder="450" />
+                  <input required type="number" min="1" step="0.01" value={chargeRupees} onChange={(e) => setChargeRupees(e.target.value)} placeholder="450" />
                 </label>
                 <label className="field">
                   <span>Government fee included (INR)</span>
-                  <input type="number" min="0" value={govRupees} onChange={(e) => setGovRupees(e.target.value)} />
+                  <input type="number" min="0" step="0.01" value={govRupees} onChange={(e) => setGovRupees(e.target.value)} />
                 </label>
                 <label className="field">
                   <span>Description</span>
@@ -224,7 +268,7 @@ export default function BillingPage() {
                           <td><time>{formatIstDateTime(entry.created_at)}</time></td>
                           <td>
                             <strong>{entry.data?.description || '—'}</strong>
-                            {entry.data?.method && <small>{entry.data.method.toUpperCase()} {entry.data.reference || ''}</small>}
+                            {entry.kind === 'payment' && entry.data?.method && <small>{entry.data.method.toUpperCase()} {entry.data.reference || ''}</small>}
                           </td>
                           <td>
                             <StatusBadge tone={entry.kind === 'payment' ? 'ok' : 'neutral'}>
@@ -239,6 +283,24 @@ export default function BillingPage() {
               )}
             </Panel>
           </div>
+
+          <Panel title="Issued invoices" description="Open one to view or print it">
+            {invoicesQuery.isError ? (
+              <Feedback title="Couldn’t load invoices" action="Retry" onAction={() => invoicesQuery.refetch()}>{invoicesQuery.error.message}</Feedback>
+            ) : (invoicesQuery.data?.items ?? []).length === 0 ? (
+              <Feedback title="No invoices issued yet" />
+            ) : (
+              invoicesQuery.data.items.map((invoice) => (
+                <div className="attention-row" key={invoice.id}>
+                  <div>
+                    <strong>Invoice #{invoice.id.slice(0, 8).toUpperCase()}</strong>
+                    <p>{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
+                  </div>
+                  <Button variant="secondary" to={`/app/invoices/${invoice.id}`}>View</Button>
+                </div>
+              ))
+            )}
+          </Panel>
         </>
       )}
     </>

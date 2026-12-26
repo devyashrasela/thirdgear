@@ -163,10 +163,11 @@ def test_charges_payments_overpayment_guard_balance_and_invoices():
                 "government_paise": 200000,
                 "gst_paise": 0,
                 "description": "Car + Licence package",
+                "enrollment_id": enrollment.id,
             },
             headers={**desk_headers, "Idempotency-Key": "chg-1"},
         )
-        assert charge.status_code == 200
+        assert charge.status_code == 201
 
         # 2. Record partial UPI payment + verify idempotent replay
         pay_payload = {
@@ -186,7 +187,7 @@ def test_charges_payments_overpayment_guard_balance_and_invoices():
             json=pay_payload,
             headers={**desk_headers, "Idempotency-Key": "pay-1"},
         )
-        assert pay1.status_code == 200
+        assert pay1.status_code == 201
         assert pay1.json()["id"] == pay_retry.json()["id"]
         assert pay1.json()["data"]["government_paise"] == 100000
 
@@ -222,7 +223,7 @@ def test_charges_payments_overpayment_guard_balance_and_invoices():
             f"/api/v1/learners/{learner.id}/invoices",
             headers={**desk_headers, "Idempotency-Key": "inv-1"},
         )
-        assert inv.status_code == 200
+        assert inv.status_code == 201
         inv_id = inv.json()["id"]
 
         inv_read = client.get(f"/api/v1/invoices/{inv_id}", headers=learner_headers)

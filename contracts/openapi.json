@@ -4206,6 +4206,345 @@
         }
       }
     },
+    "/api/v1/learners/{learner_id}/files": {
+      "get": {
+        "tags": [
+          "Learner documents"
+        ],
+        "summary": "Learner Files",
+        "operationId": "listLearnerFiles",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/learners/{learner_id}/files/{document}": {
+      "post": {
+        "tags": [
+          "Learner documents"
+        ],
+        "summary": "Upload For Learner",
+        "operationId": "upload_for_learner_api_v1_learners__learner_id__files__document__post",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
+            }
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "identity",
+                "address",
+                "photo"
+              ],
+              "type": "string",
+              "title": "Document"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Upload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/learners/{learner_id}/files/{file_id}": {
+      "get": {
+        "tags": [
+          "Learner documents"
+        ],
+        "summary": "Learner File",
+        "operationId": "learner_file_api_v1_learners__learner_id__files__file_id__get",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/files": {
+      "get": {
+        "tags": [
+          "Learner documents"
+        ],
+        "summary": "My Files",
+        "operationId": "listMyFiles",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/files/{document}": {
+      "post": {
+        "tags": [
+          "Learner documents"
+        ],
+        "summary": "Upload Mine",
+        "operationId": "upload_mine_api_v1_me_files__document__post",
+        "parameters": [
+          {
+            "name": "document",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "identity",
+                "address",
+                "photo"
+              ],
+              "type": "string",
+              "title": "Document"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Upload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/files/{file_id}": {
+      "get": {
+        "tags": [
+          "Learner documents"
+        ],
+        "summary": "My File",
+        "operationId": "my_file_api_v1_me_files__file_id__get",
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/learners/{learner_id}/billing": {
       "get": {
         "tags": [
@@ -4297,13 +4636,13 @@
         }
       }
     },
-    "/api/v1/payments": {
+    "/api/v1/charges": {
       "post": {
         "tags": [
           "School records"
         ],
-        "summary": "Ledger",
-        "operationId": "ledger_api_v1_payments_post",
+        "summary": "Add Charge",
+        "operationId": "add_charge_api_v1_charges_post",
         "parameters": [
           {
             "name": "idempotency-key",
@@ -4330,13 +4669,13 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Ledger"
+                "$ref": "#/components/schemas/Charge"
               }
             }
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -4357,13 +4696,13 @@
         }
       }
     },
-    "/api/v1/charges": {
+    "/api/v1/payments": {
       "post": {
         "tags": [
           "School records"
         ],
-        "summary": "Ledger",
-        "operationId": "ledger_api_v1_charges_post",
+        "summary": "Add Payment",
+        "operationId": "add_payment_api_v1_payments_post",
         "parameters": [
           {
             "name": "idempotency-key",
@@ -4390,13 +4729,13 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Ledger"
+                "$ref": "#/components/schemas/Payment"
               }
             }
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -4441,6 +4780,54 @@
             "schema": {
               "type": "string",
               "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "School records"
+        ],
+        "summary": "Learner Invoices",
+        "operationId": "listLearnerInvoices",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
             }
           },
           {
@@ -5543,6 +5930,50 @@
         ],
         "title": "Change"
       },
+      "Charge": {
+        "properties": {
+          "learner_id": {
+            "type": "string",
+            "title": "Learner Id"
+          },
+          "amount_paise": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Paise"
+          },
+          "government_paise": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Government Paise",
+            "default": 0
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "enrollment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enrollment Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "learner_id",
+          "amount_paise",
+          "description"
+        ],
+        "title": "Charge"
+      },
       "ClaimNotificationsRequest": {
         "properties": {
           "limit": {
@@ -6095,7 +6526,6 @@
           },
           "phone": {
             "type": "string",
-            "pattern": "^\\+[1-9]\\d{7,14}$",
             "title": "Phone"
           },
           "course_id": {
@@ -6190,7 +6620,6 @@
           },
           "phone": {
             "type": "string",
-            "pattern": "^\\+[1-9]\\d{7,14}$",
             "title": "Phone"
           },
           "pickup": {
@@ -6230,8 +6659,7 @@
           "phone": {
             "anyOf": [
               {
-                "type": "string",
-                "pattern": "^\\+[1-9]\\d{7,14}$"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -6265,67 +6693,6 @@
         },
         "type": "object",
         "title": "LearnerUpdate"
-      },
-      "Ledger": {
-        "properties": {
-          "learner_id": {
-            "type": "string",
-            "title": "Learner Id"
-          },
-          "amount_paise": {
-            "type": "integer",
-            "maximum": 100000000.0,
-            "exclusiveMinimum": 0.0,
-            "title": "Amount Paise"
-          },
-          "government_paise": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Government Paise",
-            "default": 0
-          },
-          "gst_paise": {
-            "type": "integer",
-            "minimum": 0.0,
-            "title": "Gst Paise",
-            "default": 0
-          },
-          "description": {
-            "type": "string",
-            "maxLength": 250,
-            "minLength": 1,
-            "title": "Description"
-          },
-          "method": {
-            "type": "string",
-            "enum": [
-              "cash",
-              "card",
-              "upi"
-            ],
-            "title": "Method",
-            "default": "cash"
-          },
-          "reference": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 100
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reference"
-          }
-        },
-        "type": "object",
-        "required": [
-          "learner_id",
-          "amount_paise",
-          "description"
-        ],
-        "title": "Ledger"
       },
       "Licence": {
         "properties": {
@@ -6437,6 +6804,55 @@
           "password"
         ],
         "title": "ParentGrant"
+      },
+      "Payment": {
+        "properties": {
+          "learner_id": {
+            "type": "string",
+            "title": "Learner Id"
+          },
+          "amount_paise": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Paise"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "card",
+              "upi"
+            ],
+            "title": "Method",
+            "default": "cash"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "type": "object",
+        "required": [
+          "learner_id",
+          "amount_paise",
+          "description"
+        ],
+        "title": "Payment"
       },
       "ReviewCreateRequest": {
         "properties": {
@@ -6571,6 +6987,31 @@
           "slot_id"
         ],
         "title": "TrialReserve"
+      },
+      "Upload": {
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "application/pdf"
+            ],
+            "title": "Content Type"
+          },
+          "data_base64": {
+            "type": "string",
+            "maxLength": 2796206,
+            "minLength": 1,
+            "title": "Data Base64"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content_type",
+          "data_base64"
+        ],
+        "title": "Upload"
       },
       "UserUpdate": {
         "properties": {
