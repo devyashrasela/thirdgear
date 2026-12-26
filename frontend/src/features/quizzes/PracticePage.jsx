@@ -1,5 +1,6 @@
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { LicenceAlert } from '../licences/LicenceAlert.jsx'
+import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -47,7 +48,7 @@ export default function PracticePage() {
         {card ? (
           <div className="booking">
             <p>Test allowed from <strong>{formatIstDate(card.eligible_on)}</strong> · Licence expires <strong>{formatIstDate(card.expires_on)}</strong></p>
-            <p>Stage: {card.stage.replace('_', ' ')}</p>
+            <p>Stage: {STAGE[card.stage] ?? card.stage} <LicenceBadge licence={licence.data.items[0]} /></p>
           </div>
         ) : (
           <Feedback title="No learner's licence on file yet" />

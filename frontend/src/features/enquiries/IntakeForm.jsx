@@ -73,6 +73,7 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
       queryClient.invalidateQueries({ queryKey: ['enquiries'] })
       queryClient.invalidateQueries({ queryKey: ['learners'] })
       if (saved.failed.length) setError(`Saved, but these did not upload: ${saved.failed.join(', ')}. Add them from the learner’s page.`)
+      else if (saved.licence_note) setError(`Saved. ${saved.licence_note}`)
       else onSaved?.(saved)
     },
     onError: (err) => setError(errorText(err)),

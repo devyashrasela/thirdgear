@@ -170,6 +170,7 @@ export default function Dashboard() {
                 <div>
                   <strong><Link to={`/app/learners/${item.learner_id}`}>{item.learner_name}</Link></strong>
                   <p>Expires {item.data?.expires_on} · {item.days_remaining < 0 ? 'expired' : `${item.days_remaining} days left`}</p>
+                  {item.no_outreach && <p>No reminder can reach them. Phone {item.learner_phone}.</p>}
                 </div>
                 <StatusBadge tone={item.days_remaining <= 7 ? 'warn' : 'neutral'}>
                   {item.alert_level}
@@ -177,9 +178,9 @@ export default function Dashboard() {
               </div>
             ))
           )}
-          {expiringLicences.length > 5 && (
+          {expiringLicences.length > 0 && (
             <Link className="attention-action" to="/app/licences">
-              All {expiringLicences.length} on Licences <ArrowRight size={15} aria-hidden="true" />
+              View all on Licences <ArrowRight size={15} aria-hidden="true" />
             </Link>
           )}
         </Panel>}

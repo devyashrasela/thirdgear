@@ -7,9 +7,10 @@ import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
-import { formatIstDateTime } from '../../utils/format.js'
+import { formatIstDate, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
+import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { EnrolAndLogin } from './EnrolAndLogin.jsx'
 import { InstructorLearnerProfile } from './InstructorViews.jsx'
 
@@ -43,6 +44,12 @@ function OfficeLearnerProfile() {
   const enrollmentsQuery = useQuery({
     queryKey: ['enrollments'],
     queryFn: () => apiRequest('/enrollments', { token }),
+    enabled: Boolean(token),
+  })
+
+  const licencesQuery = useQuery({
+    queryKey: ['licences'],
+    queryFn: () => apiRequest('/licences', { token }),
     enabled: Boolean(token),
   })
 
@@ -109,6 +116,8 @@ function OfficeLearnerProfile() {
     (e) => e.learner_id === learnerId,
   )
 
+  const licence = licencesQuery.data?.items.find((item) => item.learner_id === learnerId)
+
   return (
     <>
       <div className="page-heading">
@@ -158,6 +167,22 @@ function OfficeLearnerProfile() {
               </Button>
             </div>
           </form>
+        </Panel>
+
+        <Panel title="Learner’s licence" actions={<Button variant="secondary" to="/app/licences">Licences and tests</Button>}>
+          {licencesQuery.isPending ? (
+            <Feedback title="Loading licence…" busy />
+          ) : licencesQuery.isError ? (
+            <Feedback title="Couldn’t load the licence" action="Retry" onAction={() => licencesQuery.refetch()} />
+          ) : !licence ? (
+            <Feedback title="No learner's licence on file" />
+          ) : (
+            <div className="booking">
+              <p>Issued {formatIstDate(licence.data.issued_on)} · Expires <strong>{formatIstDate(licence.data.expires_on)}</strong></p>
+              <p>Test allowed from {formatIstDate(licence.data.eligible_on)}</p>
+              <p>Stage: {STAGE[licence.data.stage] ?? licence.data.stage} <LicenceBadge licence={licence} /></p>
+            </div>
+          )}
         </Panel>
 
         <Panel title="Document checklist" description="Record verified physical/digital documents">
