@@ -193,13 +193,13 @@ export function AutoScheduler({ onPreview, onBooked, onClose, onOffer }) {
       {preview.isError && <p>{preview.error.message}</p>}
       {ready && changes > 0 && <p>Learners are notified straight away.</p>}
       {ready && short > 0 && <p>{short} cannot be placed.</p>}
-      {ready && waiting > 0 && <p>{count(waiting, 'learner')} {waiting === 1 ? 'has' : 'have'} no automatic booking set up.</p>}
+      {ready && waiting > 0 && <p>{count(waiting, 'learner')} {waiting === 1 ? 'has' : 'have'} no automatic booking set up.{!changes && ' Add their lesson times on their learner page.'}</p>}
       {ready && !changes && !short && !waiting && <p>Everyone is already booked.</p>}
       <div className="popup-actions">
         <button type="button" className="popup-link" onClick={() => { action.clear(); setSettings(true) }}>Settings</button>
-        <Button onClick={onClose} disabled={action.busy}>{ready && !changes ? 'Close' : 'Cancel'}</Button>
+        <Button onClick={onClose} disabled={action.busy}>Cancel</Button>
         {preview.isError && <Button variant="primary" onClick={() => preview.refetch()}>Try again</Button>}
-        {ready && changes > 0 && <Button variant="primary" disabled={action.busy} onClick={confirm}>{action.busy ? 'Booking…' : 'Confirm'}</Button>}
+        {!preview.isError && <Button variant="primary" disabled={action.busy || !ready || !changes} onClick={confirm}>{action.busy ? 'Booking…' : 'Run scheduling'}</Button>}
       </div>
     </Popup>
   )
