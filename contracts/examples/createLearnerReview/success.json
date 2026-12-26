@@ -1,0 +1,13 @@
+{
+  "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "kind": "review",
+  "learner_id": "66666666-6666-4666-8666-666666666601",
+  "vehicle_id": null,
+  "instructor_id": null,
+  "author": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  "data": {
+    "rating": 5,
+    "comment": "Patient instructor and clear hill-start tips."
+  },
+  "created_at": "2026-12-26T09:00:00Z"
+}
