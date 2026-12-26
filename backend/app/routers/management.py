@@ -12,6 +12,7 @@ from app.models import (
     Enquiry,
     Enrollment,
     Entry,
+    Instructor,
     Learner,
     Link,
     Revoked,
@@ -52,6 +53,23 @@ from app.security import (
 router = APIRouter(tags=["School"])
 SESSION_COOKIE = "thirdgear_session"
 SESSION_COOKIE_PATH = "/api/v1/auth"
+
+
+def link_instructor(db, user_id: str, instructor_id: str | None) -> None:
+    """Point one instructor profile at this login, releasing any other."""
+    profile = None
+    if instructor_id:
+        profile = get(db, Instructor, instructor_id, True)
+        require(
+            profile.user_id in (None, user_id),
+            409,
+            "INSTRUCTOR_LINKED",
+            "That instructor already has a login.",
+        )
+    for other in db.scalars(select(Instructor).where(Instructor.user_id == user_id)):
+        other.user_id = None
+    if profile:
+        profile.user_id = user_id
 
 
 def save(db, row):
@@ -142,16 +160,19 @@ def new_user(body: Account, user: Current, db: DbSession):
         )
         get(db, Learner, body.learner_id)
         learner_id = body.learner_id
-    return save(
-        db,
-        User(
-            email=email,
-            name=body.name,
-            role=body.role,
-            learner_id=learner_id,
-            password_hash=passwords.hash(body.password),
-        ),
+    account = User(
+        email=email,
+        name=body.name,
+        role=body.role,
+        learner_id=learner_id,
+        password_hash=passwords.hash(body.password),
     )
+    if body.role == "instructor" and body.instructor_id:
+        # The login must exist before a profile can reference it.
+        db.add(account)
+        db.flush()
+        link_instructor(db, account.id, body.instructor_id)
+    return save(db, account)
 
 
 @router.patch("/users/{user_id}")
@@ -160,8 +181,20 @@ def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
     target = get(db, User, user_id, True)
     if body.name is not None:
         target.name = body.name
-    if body.role is not None:
-        target.role = body.role
+    if body.role is not None or body.learner_id is not None:
+        role = body.role or target.role
+        learner_id = None
+        if role in ("parent", "learner"):
+            learner_id = body.learner_id or target.learner_id
+            require(learner_id, 422, "INVALID_INPUT", "Select a learner profile.")
+            get(db, Learner, learner_id)
+        target.role = role
+        target.learner_id = learner_id
+    if target.role != "instructor":
+        if body.role is not None:
+            link_instructor(db, target.id, None)
+    elif body.instructor_id:
+        link_instructor(db, target.id, body.instructor_id)
     if body.active is not None:
         target.active = body.active
     return save(db, target)
@@ -510,6 +543,7 @@ def profile(db: DbSession, user: Current):
 def enrollments(db: DbSession, user: Current):
     q = select(Enrollment)
     if user.role == "learner":
+        require(user.learner_id)
         q = q.where(Enrollment.learner_id == user.learner_id)
     else:
         office(user)

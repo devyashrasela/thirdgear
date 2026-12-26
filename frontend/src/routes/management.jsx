@@ -51,6 +51,7 @@ export const managementRoutes = [
     element: <EnquiriesPage />,
     handle: {
       title: 'Enquiries',
+      roles: ['owner', 'receptionist'],
       navigation: { label: 'Enquiries', icon: UserPlus },
     },
   },
@@ -66,6 +67,7 @@ export const managementRoutes = [
     element: <LearnersPage />,
     handle: {
       title: 'Learners',
+      roles: ['owner', 'receptionist'],
       navigation: { label: 'Learners', icon: Users },
     },
   },

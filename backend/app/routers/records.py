@@ -33,7 +33,7 @@ def billing(learner_id:str,db:DbSession,user:Current):
     return balance(db,learner_id)
 @router.get("/me/billing")
 def my_billing(db:DbSession,user:Current):
-    require(user.role=="learner");return balance(db,user.learner_id)
+    require(user.role=="learner" and user.learner_id);return balance(db,user.learner_id)
 
 @router.post("/charges")
 @router.post("/payments")
@@ -125,7 +125,7 @@ def test_result(identifier:str,result:str,db:DbSession,user:Current):
 
 @router.get("/me/licence")
 def my_licence(db:DbSession,user:Current):
-    require(user.role=="learner");return {"items":[public(i) for i in entries(db,"licence",user.learner_id)]}
+    require(user.role=="learner" and user.learner_id);return {"items":[public(i) for i in entries(db,"licence",user.learner_id)]}
 
 @router.get("/learners/{identifier}/progress")
 def progress(identifier:str,db:DbSession,user:Current):
@@ -144,7 +144,7 @@ def quiz(user:Current):
     require(user.role=="learner");return {"id":"road-signs","questions":[{"text":q,"options":opts} for q,opts,_ in QUESTIONS]}
 @router.post("/quizzes/road-signs/attempts")
 def grade(answers:list[int],db:DbSession,user:Current):
-    require(user.role=="learner" and len(answers)==len(QUESTIONS),422,"ANSWERS","Answer all questions.")
+    require(user.role=="learner" and user.learner_id and len(answers)==len(QUESTIONS),422,"ANSWERS","Answer all questions.")
     score=sum(a==q[2] for a,q in zip(answers,QUESTIONS))
     row=record(db,user,"quiz",{"score":score,"total":len(QUESTIONS),"ready":score>=3},user.learner_id);db.commit();return public(row)
 
@@ -189,7 +189,7 @@ def export(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
 
 @router.get("/notifications")
 def notices(db:DbSession,user:Current):
-    require(user.role=="learner");return {"items":[public(n) for n in db.scalars(select(Notice).where(Notice.learner_id==user.learner_id).order_by(Notice.created_at.desc()))]}
+    require(user.role=="learner" and user.learner_id);return {"items":[public(n) for n in db.scalars(select(Notice).where(Notice.learner_id==user.learner_id).order_by(Notice.created_at.desc()))]}
 
 @router.get("/incidents")
 def incidents(db:DbSession,user:Current):
