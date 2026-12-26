@@ -1034,10 +1034,12 @@ def agent_claim_notifications(
 ):
     _require_telegram_worker(request, agent_key)
     _queue_reminders(request, db, background)
+    # The worker polls this often, so the learner logins are read in one go.
+    learners = {u.id: u for u in db.scalars(select(User).where(User.role == "learner"))}
     recipients = {
         owner.learner_id: link.external
         for link in db.scalars(select(Link).where(Link.channel == "telegram"))
-        if (owner := db.get(User, link.user_id)) and owner.role == "learner"
+        if (owner := learners.get(link.user_id))
     }
     return {
         "items": claim_notifications(

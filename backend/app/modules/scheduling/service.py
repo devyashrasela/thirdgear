@@ -416,16 +416,16 @@ def _diary(db: Session, row: Booking, what: str) -> str:
     )
 
 
-def credit_summary(db: Session, enrollment: Enrollment) -> dict[str, int]:
+def credit_summary(
+    db: Session, enrollment: Enrollment, bookings: list[Booking] | None = None
+) -> dict[str, int]:
     """Return reserved, consumed, and remaining lesson credits for an enrollment.
 
     Public cross-module helper for D04 (/me/enrollments).
     """
-    rows = [
-        b
-        for b in db.scalars(select(Booking).where(Booking.enrollment_id == enrollment.id))
-        if b.kind == "lesson"
-    ]
+    if bookings is None:
+        bookings = db.scalars(select(Booking).where(Booking.enrollment_id == enrollment.id))
+    rows = [b for b in bookings if b.enrollment_id == enrollment.id and b.kind == "lesson"]
     reserved = sum(1 for b in rows if b.status in ACTIVE_BOOKING_STATUSES)
     consumed = sum(1 for b in rows if b.status in ("complete", "late_cancelled"))
     return {
@@ -506,11 +506,18 @@ def run_idempotent(
         raise
 
 
-def extra_lesson_paise(db: Session, course: Course) -> int:
-    """Price of one lesson beyond the course entitlement."""
+def course_prices(db: Session) -> list[Entry]:
+    return list(db.scalars(select(Entry).where(Entry.kind == "course_price")))
+
+
+def extra_lesson_paise(db: Session, course: Course, prices: list[Entry] | None = None) -> int:
+    """Price of one lesson beyond the course entitlement.
+
+    Pass `course_prices` when pricing several courses, to read them once.
+    """
     own = [
         entry
-        for entry in db.scalars(select(Entry).where(Entry.kind == "course_price"))
+        for entry in (course_prices(db) if prices is None else prices)
         if entry.data.get("course_id") == course.id
     ]
     if own:
@@ -886,21 +893,34 @@ def _release_test_attempt(db: Session, row: Booking) -> None:
             case.data = {**case.data, "stage": licence_cases.stage_from_attempts(db, case)}
 
 
-def practice_vehicle_id(db: Session, learner_id: str, vehicle_class: str) -> str | None:
+def practice_vehicle_id(
+    db: Session,
+    learner_id: str,
+    vehicle_class: str,
+    completed: list[Booking] | None = None,
+    cars: list[Vehicle] | None = None,
+) -> str | None:
     """The car of this class used for most completed lessons; the latest breaks a tie.
 
     Trials and tests do not count, and one substitute lesson does not change it.
     """
-    lessons = db.scalars(
-        select(Booking).where(
-            Booking.learner_id == learner_id,
-            Booking.status == "complete",
-            Booking.kind.in_(("lesson", "extra")),
+    if completed is None:
+        lessons = db.scalars(
+            select(Booking).where(
+                Booking.learner_id == learner_id,
+                Booking.status == "complete",
+                Booking.kind.in_(("lesson", "extra")),
+            )
         )
-    )
-    of_class = {
-        v.id for v in db.scalars(select(Vehicle).where(Vehicle.vehicle_class == vehicle_class))
-    }
+    else:
+        lessons = [
+            row
+            for row in completed
+            if row.learner_id == learner_id and row.kind in ("lesson", "extra")
+        ]
+    if cars is None:
+        cars = db.scalars(select(Vehicle).where(Vehicle.vehicle_class == vehicle_class))
+    of_class = {v.id for v in cars if v.vehicle_class == vehicle_class}
     newest_first = sorted(lessons, key=lambda row: row.starts_at, reverse=True)
     used = Counter(row.vehicle_id for row in newest_first if row.vehicle_id in of_class)
     return used.most_common(1)[0][0] if used else None
