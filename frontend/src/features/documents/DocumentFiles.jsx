@@ -8,7 +8,7 @@ import { formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { ACCEPTED, DOCUMENTS, downloadDocument, uploadDocument } from './upload.js'
 
-export function DocumentFiles({ base }) {
+export function DocumentFiles({ base, title = 'ID, address proof and photo', documents = DOCUMENTS }) {
   const { token } = useAuth()
   const queryClient = useQueryClient()
   const [error, setError] = useState('')
@@ -25,12 +25,12 @@ export function DocumentFiles({ base }) {
   })
 
   return (
-    <Panel title="ID, address proof and photo" description="Collected once. JPG, PNG or PDF">
+    <Panel title={title} description="JPG, PNG or PDF. A new upload replaces the old file">
       {error && <p className="form-error" role="alert">{error}</p>}
       {files.isError ? (
         <Feedback title="Couldn’t load documents" action="Retry" onAction={() => files.refetch()}>{files.error.message}</Feedback>
       ) : (
-        DOCUMENTS.map(({ id, label }) => {
+        documents.map(({ id, label }) => {
           const saved = files.data?.items.find((item) => item.document === id)
           return (
             <div className="attention-row" key={id}>

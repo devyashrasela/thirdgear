@@ -1,22 +1,50 @@
 import { useQuery } from '@tanstack/react-query'
-import { useParams } from 'react-router-dom'
+import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 
 export default function FamilyProgressPage() {
   const { learnerId } = useParams()
+  const { token, user } = useAuth()
+  const navigate = useNavigate()
+  const isParent = user?.role === 'parent'
+
+  const childrenQuery = useQuery({
+    queryKey: ['family', 'children'],
+    queryFn: () => apiRequest('/me/children', { token }),
+    enabled: Boolean(token) && isParent,
+  })
+
+  if (isParent) {
+    if (childrenQuery.isPending) return <PageLoading />
+    if (childrenQuery.isError) {
+      return <Feedback title="Couldn’t load your children" description={childrenQuery.error.message} action="Retry" onAction={() => childrenQuery.refetch()} />
+    }
+    const children = childrenQuery.data.items
+    if (!children.length) return <Feedback title="No learner linked" description="Ask reception to link your child to this account." />
+    // Covers a child unlinked since sign-in, and an account that had none.
+    if (!children.some((child) => child.id === learnerId)) return <Navigate to={`/family/${children[0].id}`} replace />
+  }
+
+  const children = childrenQuery.data?.items ?? []
 
   return (
     <>
       <div className="page-heading">
         <div>
-          <h1>Learner progress</h1>
+          <h1>{children.find((child) => child.id === learnerId)?.name ?? 'Learner'} progress</h1>
           <p>Completed lessons, instructor skill ratings, and road-signs practice scores.</p>
         </div>
+        {children.length > 1 && (
+          <SearchSelect label="Child" value={learnerId} onChange={(id) => navigate(`/family/${id}`)}>
+            {children.map((child) => <option key={child.id} value={child.id}>{child.name}</option>)}
+          </SearchSelect>
+        )}
       </div>
       <ProgressPanels learnerId={learnerId} />
     </>

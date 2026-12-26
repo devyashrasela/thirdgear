@@ -122,11 +122,14 @@ export default function ReportsPage() {
               {Object.entries(data.vehicle_costs ?? {}).map(([vehicle, paise]) => (
                 <tr key={`cost-${vehicle}`}><td>Vehicle cost</td><td>{vehicle}</td><td>{formatInr(paise)}</td></tr>
               ))}
+              {Object.entries(data.fines?.by_vehicle ?? {}).map(([vehicle, paise]) => (
+                <tr key={`fine-${vehicle}`}><td>Traffic fines</td><td>{vehicle}</td><td>{formatInr(paise)}</td></tr>
+              ))}
               {Object.entries(data.instructor_minutes ?? {}).map(([instructor, mins]) => (
                 <tr key={`hrs-${instructor}`}><td>Taught time</td><td>{instructor}</td><td>{Math.round(mins / 60 * 10) / 10} hrs ({mins} min)</td></tr>
               ))}
-              {Object.keys(data.vehicle_costs ?? {}).length === 0 && Object.keys(data.instructor_minutes ?? {}).length === 0 && (
-                <tr><td colSpan={3}>No vehicle costs or completed lessons in this period.</td></tr>
+              {Object.keys(data.vehicle_costs ?? {}).length === 0 && Object.keys(data.instructor_minutes ?? {}).length === 0 && !data.fines?.count && (
+                <tr><td colSpan={3}>No vehicle costs, fines or completed lessons in this period.</td></tr>
               )}
             </tbody>
           </table>

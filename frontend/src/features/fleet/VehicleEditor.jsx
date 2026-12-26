@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Panel } from '../../components/Panel.jsx'
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useAction } from '../../components/useAction.jsx'
 
 function VehicleForm({ car, onClose }) {
@@ -68,8 +69,8 @@ function VehicleForm({ car, onClose }) {
           </>
         ) : (
           <>
-            <label className="field"><span>Insurance valid until (optional)</span><input type="date" value={insurance} onChange={(e) => setInsurance(e.target.value)} /></label>
-            <label className="field"><span>Next service due (optional)</span><input type="date" value={service} onChange={(e) => setService(e.target.value)} /></label>
+            <CalendarField label="Insurance valid until (optional)" value={insurance} onChange={setInsurance} />
+            <CalendarField label="Next service due (optional)" value={service} onChange={setService} />
           </>
         )}
         <Button type="submit" variant="primary" disabled={action.busy}>

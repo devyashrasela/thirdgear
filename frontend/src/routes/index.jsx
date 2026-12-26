@@ -69,7 +69,7 @@ export function AppRoutes() {
     ? user.role === 'learner'
       ? '/me'
       : user.role === 'parent'
-        ? `/family/${user.learner_id}`
+        ? `/family/${user.learner_id ?? 'none'}`
         : '/app'
     : '/login'
 

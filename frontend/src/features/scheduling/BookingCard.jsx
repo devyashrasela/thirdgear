@@ -5,9 +5,9 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
 import { SlotPicker } from './SlotPicker.jsx'
 
-export const isActive = (booking) => ['scheduled', 'needs_reassignment'].includes(booking.status)
+export const isActive = (booking) => ['scheduled', 'in_progress', 'needs_reassignment'].includes(booking.status)
 const KIND = { lesson: 'Lesson', extra: 'Extra lesson', trial: 'Trial lesson', test: 'Driving test' }
-const LABEL = { needs_reassignment: 'Needs reassignment', late_cancelled: 'Cancelled late (counted)' }
+const LABEL = { in_progress: 'In progress', needs_reassignment: 'Needs reassignment', late_cancelled: 'Cancelled late (counted)' }
 
 function LessonNotes({ booking, run, busy }) {
   const [skill, setSkill] = useState('Clutch control')

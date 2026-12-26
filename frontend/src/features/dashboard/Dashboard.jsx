@@ -10,6 +10,7 @@ import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime, formatIstTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { BreakdownAlerts } from './BreakdownAlerts.jsx'
 import { OfficeAlerts } from './OfficeAlerts.jsx'
 import { isActive } from '../scheduling/BookingCard.jsx'
 
@@ -157,15 +158,20 @@ export default function Dashboard() {
           )}
         </Panel>
 
-        <Panel title="Expiring licences" description="Within 30 / 7 / 1 day window" actions={<span className="attention-count">{expiringLicences.length}</span>}>
-          {expiringLicences.length === 0 ? (
-            <p className="attention-action">No learner licences expiring within 30 days.</p>
+        {['owner', 'receptionist'].includes(user?.role) && <Panel title="Expiring licences" description="Expired, or expiring within 30 days" actions={<span className="attention-count">{expiringLicences.length}</span>}>
+          {expiringLicencesQuery.isPending ? (
+            <Feedback title="Loading licences…" busy />
+          ) : expiringLicencesQuery.isError ? (
+            <Feedback title="Couldn’t load licences" action="Try again" onAction={() => expiringLicencesQuery.refetch()} />
+          ) : expiringLicences.length === 0 ? (
+            <p className="attention-action">No learner licences expired or expiring within 30 days.</p>
           ) : (
             expiringLicences.slice(0, 5).map((item) => (
               <div className="attention-row" key={item.id}>
                 <div>
                   <strong><Link to={`/app/learners/${item.learner_id}`}>{item.learner_name}</Link></strong>
                   <p>Expires {item.data?.expires_on} · {item.days_remaining < 0 ? 'expired' : `${item.days_remaining} days left`}</p>
+                  {item.no_outreach && <p>No reminder can reach them. Phone {item.learner_phone}.</p>}
                 </div>
                 <StatusBadge tone={item.days_remaining <= 7 ? 'warn' : 'neutral'}>
                   {item.alert_level}
@@ -173,8 +179,15 @@ export default function Dashboard() {
               </div>
             ))
           )}
-        </Panel>
+          {expiringLicences.length > 0 && (
+            <Link className="attention-action" to="/app/licences">
+              View all on Licences <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          )}
+        </Panel>}
       </div>
+
+      <BreakdownAlerts />
 
       {['owner', 'receptionist'].includes(user?.role) && <OfficeAlerts />}
 

@@ -13,7 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.modules.finance.gst import included_gst
 from app.models import (
     Action,
     Booking,
@@ -26,6 +25,8 @@ from app.models import (
     Vehicle,
     now,
 )
+from app.modules.finance.gst import included_gst
+from app.modules.fleet.papers import all_papers, due_dates
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
     IST,
@@ -88,6 +89,20 @@ def lock_resources(
     return locked_instructors, locked_vehicles
 
 
+def lock_vehicle_class(db: Session, vehicle_class: str) -> None:
+    """Lock every car of a class in ID order, before any one of them is changed.
+
+    Two breakdowns at once would otherwise each hold one car and wait for the other.
+    """
+    ids = [v.id for v in db.scalars(select(Vehicle).where(Vehicle.vehicle_class == vehicle_class))]
+    lock_resources(db, vehicle_ids=ids)
+
+
+def instructor_away(db: Session, row: Booking) -> bool:
+    absent = _load_absences_by_instructor(db).get(row.instructor_id, frozenset())
+    return row.starts_at.astimezone(IST).date() in absent
+
+
 def _load_absences_by_instructor(db: Session) -> dict[str, frozenset[date]]:
     rows = db.scalars(select(Entry).where(Entry.kind == "absence"))
     by_instructor: dict[str, set[date]] = {}
@@ -116,6 +131,25 @@ def _load_vehicle_blocks(db: Session) -> list[tuple[str, TimeInterval]]:
                     ),
                 )
             )
+    return blocks + _lapsed_intervals(db, today=now().astimezone(IST).date())
+
+
+def _lapsed_intervals(db: Session, *, today: date) -> list[tuple[str, TimeInterval]]:
+    """Times each vehicle cannot be booked because of its dates.
+
+    Legal papers block every lesson after their last valid day. A service date
+    blocks the car only once it is actually overdue.
+    """
+    papers = all_papers(db)
+    forever = datetime(9000, 1, 1, tzinfo=IST)
+    blocks = []
+    for car in db.scalars(select(Vehicle)):
+        for what, due in due_dates(car, papers.get(car.id, {})):
+            if what == "Service":
+                if due >= today:
+                    continue
+            start = datetime.combine(due + timedelta(days=1), datetime.min.time(), IST)
+            blocks.append((car.id, TimeInterval(starts_at=start, ends_at=forever)))
     return blocks
 
 
@@ -177,7 +211,7 @@ def search_availability(
     ignore_booking_id: str | None = None,
     clock_now: datetime | None = None,
     limit: int = 60,
-    vehicle_id: str | None = None,
+    practice_car_id: str | None = None,
 ) -> list[dict[str, object]]:
     """Search bookable IST slots including B02 vehicle blocks and absences.
 
@@ -191,7 +225,6 @@ def search_availability(
     vehicles = [
         _to_vehicle_candidate(row)
         for row in db.scalars(select(Vehicle).order_by(Vehicle.label))
-        if vehicle_id is None or row.id == vehicle_id
     ]
     blocked_intervals = _load_vehicle_blocks(db)
 
@@ -218,7 +251,8 @@ def search_availability(
         limit=limit,
         blocked_intervals=blocked_intervals,
         preferred_instructor_id=usual.instructor_id if usual else None,
-        preferred_vehicle_id=usual.vehicle_id if usual else None,
+        preferred_vehicle_id=practice_car_id or (usual.vehicle_id if usual else None),
+        required_vehicle_id=practice_car_id,
     )
     return [
         {
@@ -661,15 +695,12 @@ def move_booking_tx(
         ignore_booking_id=row.id,
         clock_now=current,
     )
+    what, note = "lesson", ""
     if row.kind == "test":
         case, practised = driving_test_rules(db, row)
         require_test_date(case, new_start)
-        require(
-            practised in (None, new_veh.id),
-            409,
-            "PRACTICE_CAR",
-            "Choose the learner's practice vehicle.",
-        )
+        require_practice_car(db, practised, new_veh, new_start, new_end)
+        what, note = "driving test", practice_car_note(db, practised, new_veh)
     row.starts_at = new_start
     row.ends_at = new_end
     row.instructor_id = new_inst.id
@@ -680,8 +711,8 @@ def move_booking_tx(
     _queue_notice(
         db,
         row,
-        f"Your lesson is now on {row.starts_at.astimezone(IST):%d %b at %H:%M} IST "
-        f"in {new_veh.label} with {new_inst.name}.",
+        f"Your {what} is now on {row.starts_at.astimezone(IST):%d %b at %H:%M} IST "
+        f"in {new_veh.label} with {new_inst.name}.{note}",
     )
     return _describe_booking(db, row, clock_now=current)
 
@@ -737,21 +768,25 @@ def course_for_booking(db: Session, row: Booking) -> Course:
     return course
 
 
-def replacement_vehicle(db: Session, row: Booking) -> Vehicle | None:
+def replacement_vehicle(
+    db: Session, row: Booking, exclude: frozenset[str] = frozenset()
+) -> Vehicle | None:
     """A free, unblocked car of the same class for the booking's exact time."""
     broken = get(db, Vehicle, row.vehicle_id)
     interval = TimeInterval(starts_at=row.starts_at, ends_at=row.ends_at)
     blocks = _load_vehicle_blocks(db)
-    candidates = sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label))
-    for vehicle in candidates:
-        if (
-            vehicle.id == broken.id
-            or vehicle.vehicle_class != broken.vehicle_class
-            or vehicle.status != "available"
-            or any(v == vehicle.id and intervals_overlap(interval, block) for v, block in blocks)
-        ):
-            continue
-        vehicle = get(db, Vehicle, vehicle.id, lock=True)
+    candidates = [
+        v.id
+        for v in sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label))
+        if v.id != broken.id
+        and v.id not in exclude
+        and v.vehicle_class == broken.vehicle_class
+        and v.status == "available"
+        and not any(c == v.id and intervals_overlap(interval, block) for c, block in blocks)
+    ]
+    # Locked in ID order; preference still follows the label.
+    _, locked = lock_resources(db, vehicle_ids=candidates)
+    for vehicle in (locked[i] for i in candidates):
         if not has_active_conflict(
             db,
             starts_at=row.starts_at,
@@ -806,23 +841,48 @@ def _release_test_attempt(db: Session, row: Booking) -> None:
             case.data = {**case.data, "stage": "learner_licence"}
 
 
-def practice_vehicle_id(db: Session, learner_id: str) -> str | None:
-    """The car of the learner's latest completed booking."""
-    latest = db.scalar(
-        select(Booking)
-        .where(Booking.learner_id == learner_id, Booking.status == "complete")
-        .order_by(Booking.starts_at.desc())
-        .limit(1)
+def practice_vehicle_id(db: Session, learner_id: str, vehicle_class: str) -> str | None:
+    """The car of this class used for most completed lessons; the latest breaks a tie.
+
+    Trials and tests do not count, and one substitute lesson does not change it.
+    """
+    lessons = db.scalars(
+        select(Booking).where(
+            Booking.learner_id == learner_id,
+            Booking.status == "complete",
+            Booking.kind.in_(("lesson", "extra")),
+        )
     )
-    return latest.vehicle_id if latest else None
+    of_class = {
+        v.id for v in db.scalars(select(Vehicle).where(Vehicle.vehicle_class == vehicle_class))
+    }
+    newest_first = sorted(lessons, key=lambda row: row.starts_at, reverse=True)
+    used = Counter(row.vehicle_id for row in newest_first if row.vehicle_id in of_class)
+    return used.most_common(1)[0][0] if used else None
+
+
+def require_practice_car(
+    db: Session, car_id: str | None, vehicle: Vehicle, start: datetime, end: datetime
+) -> None:
+    """Another car is allowed only while the practice car is off road or blocked."""
+    if not car_id or car_id == vehicle.id:
+        return
+    test = TimeInterval(starts_at=start, ends_at=end)
+    unavailable = get(db, Vehicle, car_id).status != "available" or any(
+        resource_id == car_id and intervals_overlap(test, block)
+        for resource_id, block in _load_vehicle_blocks(db)
+    )
+    require(unavailable, 409, "PRACTICE_CAR", "Choose the learner's practice vehicle.")
+
+
+def practice_car_note(db: Session, car_id: str | None, vehicle: Vehicle) -> str:
+    if not car_id or car_id == vehicle.id:
+        return ""
+    return f" This is not {get(db, Vehicle, car_id).label}, the car you practised in."
 
 
 def driving_test_rules(db: Session, row: Booking) -> tuple[dict | None, str | None]:
-    """Licence dates and required car for moving an already booked driving test.
-
-    The practice car is not required while it is off the road, otherwise a
-    breakdown would leave the test impossible to reassign.
-    """
+    """Licence dates and practice car for moving an already booked driving test."""
     attempt = next(
         (
             e
@@ -834,10 +894,8 @@ def driving_test_rules(db: Session, row: Booking) -> tuple[dict | None, str | No
         None,
     )
     case = get(db, Entry, attempt.data["licence_id"]).data if attempt else None
-    car_id = practice_vehicle_id(db, row.learner_id)
-    if car_id and get(db, Vehicle, car_id).status != "available":
-        car_id = None
-    return case, car_id
+    vehicle_class = course_for_booking(db, row).vehicle_class
+    return case, practice_vehicle_id(db, row.learner_id, vehicle_class)
 
 
 def require_test_date(case: dict | None, starts_at: datetime | date) -> None:
@@ -858,18 +916,13 @@ def reserve_test(
     enrollment: Enrollment,
     course: Course,
     slot_id: str,
-    practice_vehicle_id: str | None,
+    practice_car_id: str | None,
 ) -> Booking:
     """Book the driving test slot with the same checks as a lesson."""
     start, end, instructor, vehicle = _validate_and_assign_slot(
         db, learner_id=enrollment.learner_id, course=course, slot_id=slot_id
     )
-    require(
-        not practice_vehicle_id or practice_vehicle_id == vehicle.id,
-        409,
-        "PRACTICE_CAR",
-        "Choose the learner's practice vehicle.",
-    )
+    require_practice_car(db, practice_car_id, vehicle, start, end)
     row = Booking(
         enrollment_id=enrollment.id,
         learner_id=enrollment.learner_id,
@@ -886,7 +939,8 @@ def reserve_test(
     _queue_notice(
         db,
         row,
-        f"Your driving test is booked for {start.astimezone(IST):%d %b at %H:%M} IST in {vehicle.label}.",
+        f"Your driving test is booked for {start.astimezone(IST):%d %b at %H:%M} IST in {vehicle.label}."
+        + practice_car_note(db, practice_car_id, vehicle),
     )
     return row
 

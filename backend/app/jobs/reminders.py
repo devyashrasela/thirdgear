@@ -10,9 +10,11 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
-from app.models import Booking, Entry, Notice, now
-from app.modules.licences.rules import expiry_alert_level
+from app.models import Booking, Entry, Notice, Vehicle, now
+from app.modules.fleet.papers import all_papers, due_dates
+from app.modules.licences.rules import expiry_alert_level, licence_reminder
 from app.modules.notifications.email import send_due_emails
+from app.modules.notifications.staff import alert, office_ids
 from app.modules.scheduling.rules import IST
 
 
@@ -30,14 +32,13 @@ def enqueue_lesson_reminders(
     current = clock_now if clock_now is not None else now()
     cutoff = current + timedelta(hours=horizon_hours)
 
-    existing_keys = {
-        row.dedupe for row in db.scalars(select(Notice))
-    }
     upcoming = [
         booking
         for booking in db.scalars(select(Booking).where(Booking.status == "scheduled"))
         if current < booking.starts_at <= cutoff
     ]
+
+    existing_keys = _queued(db, [f"reminder:{b.id}:{b.version}" for b in upcoming])
 
     created = 0
     for booking in upcoming:
@@ -60,32 +61,73 @@ def enqueue_lesson_reminders(
     return created
 
 
+def _queued(db: Session, keys: list[str]) -> set[str]:
+    """Which of these notices already exist, without loading the whole table."""
+    if not keys:
+        return set()
+    return {row.dedupe for row in db.scalars(select(Notice).where(Notice.dedupe.in_(keys)))}
+
+
 def enqueue_licence_alerts(db: Session, *, clock_now: datetime | None = None) -> int:
     """Warn at 30, 7 and 1 days, and once after expiry, unless the test is passed."""
     today = (clock_now or now()).astimezone(IST).date()
-    existing = {row.dedupe for row in db.scalars(select(Notice))}
-    created = 0
+    due = []
     for case in db.scalars(select(Entry).where(Entry.kind == "licence")):
-        raw = case.data.get("expires_on")
-        if not raw or not case.learner_id or case.data.get("stage") == "passed":
+        level = licence_reminder(case.data, today=today)["alert_level"]
+        if level and case.learner_id:
+            due.append((case, level, f"licence:{case.id}:{case.data['expires_on']}:{level}"))
+    existing = _queued(db, [dedupe for _, _, dedupe in due])
+    created = 0
+    for case, level, dedupe in due:
+        if dedupe in existing:
             continue
-        expires_on = date.fromisoformat(str(raw))
-        level = expiry_alert_level(expires_on, today=today)
-        dedupe = f"licence:{case.id}:{raw}:{level}"
-        if level is None or dedupe in existing:
-            continue
-        verb = "expired" if level == "expired" else "expires"
+        expires_on = date.fromisoformat(str(case.data["expires_on"]))
+        verb, advice = (
+            ("expired", "applying again")
+            if level == "expired"
+            else ("expires", "your test date")
+        )
         db.add(
             Notice(
                 learner_id=case.learner_id,
                 dedupe=dedupe,
                 message=f"Your learner's licence {verb} on {expires_on:%d %b %Y}. "
-                "Ask reception about your test date.",
+                f"Ask reception about {advice}.",
                 status="pending",
             )
         )
         existing.add(dedupe)
         created += 1
+    db.flush()
+    return created
+
+
+def enqueue_vehicle_alerts(db: Session, *, clock_now: datetime | None = None) -> int:
+    """Alert the office 30, 7 and 1 days before a vehicle date, and once after it."""
+    today = (clock_now or now()).astimezone(IST).date()
+    papers = all_papers(db)
+    office = None
+    created = 0
+    for car in db.scalars(select(Vehicle)):
+        for what, due in due_dates(car, papers.get(car.id, {})):
+            level = expiry_alert_level(due, today=today)
+            if level is None:
+                continue
+            office = office_ids(db) if office is None else office
+            state = (
+                "is overdue since" if level == "expired"
+                else "is due today, on" if due == today
+                else "is due on"
+            )
+            blocked = " The vehicle cannot be booked until the date is updated."
+            created += alert(
+                db,
+                user_ids=office,
+                dedupe=f"vehicle-due:{car.id}:{what}:{due}:{level}",
+                message=f"{car.label}: {what} {state} {due:%d %b %Y}."
+                + (blocked if level == "expired" else ""),
+                vehicle_id=car.id,
+            )
     db.flush()
     return created
 
@@ -97,6 +139,7 @@ def enqueue_due_notices(db: Session) -> None:
         db.execute(text("select pg_advisory_xact_lock(hashtextextended('due-notices',0))"))
     enqueue_lesson_reminders(db)
     enqueue_licence_alerts(db)
+    enqueue_vehicle_alerts(db)
     db.commit()
 
 
@@ -112,6 +155,7 @@ def main() -> None:
     try:
         with Session(engine) as session:
             count = enqueue_lesson_reminders(session) + enqueue_licence_alerts(session)
+            count += enqueue_vehicle_alerts(session)
             session.commit()
             print(f"Queued {count} reminder notification(s).")
             print(f"Sent {send_due_emails(session, settings)} reminder email(s).")

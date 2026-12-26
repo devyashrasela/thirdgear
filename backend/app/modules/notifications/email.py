@@ -2,7 +2,7 @@
 
 import logging
 import smtplib
-from datetime import timedelta
+from datetime import datetime, timedelta
 from email.message import EmailMessage
 
 from sqlalchemy import select
@@ -10,14 +10,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
-from app.models import Action, Booking, Notice, User, now
+from app.models import Action, Booking, Entry, Notice, User, now
+from app.modules.licences.rules import licence_reminder
+from app.modules.notifications.staff import KIND as STAFF_ALERT
+from app.modules.scheduling.rules import IST
 
 logger = logging.getLogger(__name__)
 
-# Lesson reminders and licence expiry alerts; other notices are not emailed.
-REMINDER_PREFIXES = ("reminder:", "licence:")
+# Lesson reminders, licence expiry and broken-down cars; other notices are not emailed.
+REMINDER_PREFIXES = ("reminder:", "licence:", "breakdown:")
 # Older notices stay unsent, so switching email on does not flush a backlog.
 MAX_AGE = timedelta(hours=24)
+# A licence alert stays worth sending while its warning tier still applies, so a
+# longer mail outage does not lose it.
+LICENCE_MAX_AGE = timedelta(days=30)
 
 
 def email_configured(settings: Settings) -> bool:
@@ -41,7 +47,25 @@ def send_email(settings: Settings, to: str, subject: str, body: str) -> None:
 
 
 def _still_current(db: Session, notice: Notice) -> bool:
-    """A reminder for a lesson since moved, cancelled or started is not worth sending."""
+    """Skip a lesson since moved, cancelled or started, and an outdated licence warning."""
+    if notice.dedupe.startswith("licence:"):
+        _, case_id, expires_on, level = notice.dedupe.split(":")
+        case = db.get(Entry, case_id)
+        today = datetime.now(IST).date()
+        return bool(
+            case
+            and case.data.get("expires_on") == expires_on
+            and licence_reminder(case.data, today=today)["alert_level"] == level
+        )
+    if notice.dedupe.startswith("breakdown:"):
+        _, booking_id, version = notice.dedupe.split(":")
+        booking = db.get(Booking, booking_id)
+        return bool(
+            booking
+            and booking.status in ("scheduled", "needs_reassignment")
+            and str(booking.version) == version
+            and booking.ends_at > now()
+        )
     if not notice.dedupe.startswith("reminder:"):
         return True
     _, booking_id, version = notice.dedupe.split(":")
@@ -64,20 +88,27 @@ def send_due_emails(db: Session, settings: Settings) -> int:
         if user.active and user.learner_id
     }
     claimed = set(db.scalars(select(Action.scope).where(Action.digest == "email")))
-    cutoff = now() - MAX_AGE
+    current = now()
     due = [
-        notice
+        (notice.id, addresses[notice.learner_id], notice.message)
         for notice in db.scalars(select(Notice))
         if notice.dedupe.startswith(REMINDER_PREFIXES)
-        and notice.created_at >= cutoff
+        and notice.created_at
+        >= current - (LICENCE_MAX_AGE if notice.dedupe.startswith("licence:") else MAX_AGE)
         and notice.learner_id in addresses
         and f"email:{notice.id}" not in claimed
         and _still_current(db, notice)
     ]
+    for entry in db.scalars(select(Entry).where(Entry.kind == STAFF_ALERT)):
+        if entry.created_at < current - MAX_AGE or f"email:{entry.id}" in claimed:
+            continue
+        user = db.get(User, entry.data["to"])
+        if user and user.active:
+            due.append((entry.id, user.email, entry.data["message"]))
     sent = 0
-    for notice in due:
+    for notice_id, address, message in due:
         # The unique scope is claimed before sending, so parallel runs never send twice.
-        claim = Action(scope=f"email:{notice.id}", digest="email", result={})
+        claim = Action(scope=f"email:{notice_id}", digest="email", result={})
         db.add(claim)
         try:
             db.commit()
@@ -87,9 +118,9 @@ def send_due_emails(db: Session, settings: Settings) -> int:
         try:
             send_email(
                 settings,
-                addresses[notice.learner_id],
+                address,
                 "ThirdGear driving school reminder",
-                notice.message,
+                message,
             )
         except (OSError, smtplib.SMTPException) as exc:
             # Release the claim so the next run retries. The address is kept out of logs.

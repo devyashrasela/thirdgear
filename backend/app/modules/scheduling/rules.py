@@ -308,6 +308,7 @@ def generate_slots(
     blocked_intervals: Sequence[tuple[str, TimeInterval]] = (),
     preferred_instructor_id: str | None = None,
     preferred_vehicle_id: str | None = None,
+    required_vehicle_id: str | None = None,
 ) -> list[CandidateSlot]:
     """Generate bookable IST slots for one day without mutating any state."""
     if lesson_minutes <= 0:
@@ -360,6 +361,16 @@ def generate_slots(
         if cursor > now_ts and not has_resource_conflict(
             candidate, existing_bookings, learner_id=learner_id
         ):
+            # A driving test keeps to the practice car unless it is off road or blocked then.
+            usable = [
+                v
+                for v in ordered_vehicles
+                if v.id == required_vehicle_id
+                and not any(
+                    resource_id == v.id and intervals_overlap(candidate, blocked)
+                    for resource_id, blocked in blocked_intervals
+                )
+            ] or ordered_vehicles
             found = False
             for instructor in ordered_instructors:
                 if gender_preference and instructor.gender != gender_preference:
@@ -374,7 +385,7 @@ def generate_slots(
                     for resource_id, blocked in blocked_intervals
                 ):
                     continue
-                for vehicle in ordered_vehicles:
+                for vehicle in usable:
                     if not resource_is_eligible(
                         instructor, vehicle, vehicle_class, cursor, slot_end
                     ):

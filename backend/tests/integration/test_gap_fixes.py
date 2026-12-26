@@ -344,7 +344,7 @@ def test_direct_enrolment_converts_an_open_enquiry(school):
     assert len(db.tables[Enquiry]) == 1
 
 
-def test_parent_account_is_not_silently_moved_to_another_learner(school):
+def test_parent_account_keeps_the_first_child_when_another_is_added(school):
     db, client, rows = school
     other = add(db, Learner(name="Kabir", phone="+919800000003"))
     body = {"email": "parent@firstgear.test", "name": "Meera", "password": PASSWORD}
@@ -354,7 +354,7 @@ def test_parent_account_is_not_silently_moved_to_another_learner(school):
     second = client.post(
         f"/api/v1/learners/{other.id}/parents", json=body, headers=rows["desk"]
     )
-    assert second.json()["error"]["code"] == "PARENT_LINKED"
+    assert second.status_code == 201
     (parent,) = [u for u in db.tables[User].values() if u.role == "parent"]
     assert parent.learner_id == rows["learner"].id
 
@@ -440,7 +440,8 @@ def test_instructor_sees_contact_details_only_for_pickup_lessons(school):
         ),
     )
     shown = client.get("/api/v1/incidents", headers=header).json()["items"]
-    assert shown[0]["data"]["changes"] == [{}]
+    # A change on someone else's lesson is not theirs to see at all.
+    assert shown[0]["data"]["changes"] == []
 
 
 def test_slot_searches_honour_the_woman_instructor_preference(school):

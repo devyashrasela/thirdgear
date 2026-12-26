@@ -48,25 +48,30 @@ def claim_notifications(
     clock_now: datetime | None = None,
     recipients: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
-    """Lease pending or expired-lease notifications for Telegram delivery."""
+    """Lease pending or expired-lease notifications for Telegram delivery.
+
+    With ``recipients``, notices for learners who have no chat linked are left
+    pending instead of being leased with nowhere to go.
+    """
     current = clock_now if clock_now is not None else now()
     lease_until = current + timedelta(seconds=lease_seconds)
 
-    recipients = recipients or {}
     waiting = [
         row
         for row in db.scalars(select(Notice).order_by(Notice.created_at))
-        if row.status == "pending"
-        or (row.status == "leased" and row.lease_until is not None and row.lease_until <= current)
+        if (recipients is None or row.learner_id in recipients)
+        and (
+            row.status == "pending"
+            or (row.status == "leased" and row.lease_until is not None and row.lease_until <= current)
+        )
     ]
-    # Linked learners first so unlinked ones never crowd them out of a batch.
-    candidates = sorted(waiting, key=lambda row: row.learner_id not in recipients)[:limit]
+    candidates = waiting[:limit]
 
     leased: list[dict[str, object]] = []
     for row in candidates:
         row.status = "leased"
         row.lease_until = lease_until
-        leased.append({**public(row), "external": recipients.get(row.learner_id)})
+        leased.append({**public(row), "external": (recipients or {}).get(row.learner_id)})
     db.commit()
     return leased
 
