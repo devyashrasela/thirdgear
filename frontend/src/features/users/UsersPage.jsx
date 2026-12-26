@@ -141,6 +141,7 @@ export default function UsersPage() {
         </Panel>
 
         <Panel title="Accounts" description={`${users.length} provisioned users`}>
+          {toggleMutation.isError && <p className="form-error" role="alert">{toggleMutation.error.message}</p>}
           <table className="lesson-table">
             <thead>
               <tr>
@@ -166,7 +167,10 @@ export default function UsersPage() {
                   <td>
                     <Button
                       variant="secondary"
-                      onClick={() => toggleMutation.mutate({ id: item.id, active: !item.active })}
+                      onClick={() => {
+                        if (item.active && !window.confirm(`Disable the account for ${item.name}?`)) return
+                        toggleMutation.mutate({ id: item.id, active: !item.active })
+                      }}
                       disabled={toggleMutation.isPending}
                     >
                       {item.active ? 'Disable' : 'Enable'}

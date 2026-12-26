@@ -46,5 +46,11 @@ export function useAction() {
 
 export function useApi(key, path, enabled = true) {
   const { token } = useAuth()
-  return useQuery({ queryKey: key, queryFn: () => apiRequest(path, { token }), enabled: Boolean(token) && enabled })
+  const refresh = key[0] === 'schedule' || key[0] === 'notifications'
+  return useQuery({
+    queryKey: key,
+    queryFn: () => apiRequest(path, { token }),
+    enabled: Boolean(token) && enabled,
+    refetchInterval: refresh ? 30_000 : false,
+  })
 }

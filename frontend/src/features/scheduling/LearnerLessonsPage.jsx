@@ -103,6 +103,7 @@ export default function LearnerLessonsPage() {
 
   if (schedule.isPending || enrollments.isPending) return <PageLoading />
   if (schedule.isError) return <Feedback title="Couldn’t load your lessons" action="Try again" onAction={() => schedule.refetch()}>{schedule.error.message}</Feedback>
+  if (enrollments.isError) return <Feedback title="Couldn’t load your courses" action="Try again" onAction={() => enrollments.refetch()}>{enrollments.error.message}</Feedback>
 
   const courses = enrollments.data?.items ?? []
   const current = courses.find((c) => c.id === chosen) ?? courses.find((c) => c.remaining > 0) ?? courses.at(-1)
