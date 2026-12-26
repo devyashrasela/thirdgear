@@ -7,13 +7,14 @@ from sqlalchemy import func,select,text
 from app.core_deps import DbSession
 from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learner,Notice,Vehicle,now,public
 from app.parents import child_ids
-from app.schemas import Charge,Event,Licence,Payment,Text
+from app.schemas import Charge,Event,Licence,Payment,Refund,Text
 from app.modules.finance.gst import included_gst,tax_summary
+from app.modules.finance.ledger import refund_parts,settle
 from app.modules.fleet.fines import fine_status
 from app.modules.fleet.papers import REPEAT_BREAKDOWNS,entry_day
 from app.modules.licences.cases import booked_test_outside,current_case
 from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
-from app.modules.operational_reports.service import instructor_pay_report,learner_balances
+from app.modules.operational_reports.service import first_try_results,instructor_pay_report,learner_balances,running_costs
 from app.modules.scheduling.preferences import instructor_gender
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
 from app.scheduling import ACTIVE,IST,once
@@ -52,8 +53,9 @@ def add_charge(body:Charge,request:Request,db:DbSession,user:Current,idempotency
         get(db,Learner,body.learner_id,True)
         require(body.government_paise<=body.amount_paise,422,"INVALID_AMOUNT","Components exceed the total.")
         data=body.model_dump(exclude={"enrollment_id"})
-        _,cgst,sgst=included_gst(body.amount_paise-body.government_paise,request.app.state.settings.gst_rate_percent)
-        data["gst_paise"]=cgst+sgst
+        rate=request.app.state.settings.gst_rate_percent
+        _,cgst,sgst=included_gst(body.amount_paise-body.government_paise,rate)
+        data["gst_paise"],data["gst_rate_percent"]=cgst+sgst,rate
         if body.enrollment_id:
             en=get(db,Enrollment,body.enrollment_id)
             require(en.learner_id==body.learner_id,422,"INVALID_ENROLLMENT","That course belongs to another learner.")
@@ -72,7 +74,7 @@ def allocate(account,amount):
     paid={}
     for payment in account["payments"]:
         for part in payment["data"].get("allocations",[]):
-            paid[part["charge_id"]]=paid.get(part["charge_id"],0)+part["amount_paise"]
+            paid[part.get("charge_id")]=paid.get(part.get("charge_id"),0)+part["amount_paise"]
     reversed_ids={c["data"].get("reverses") for c in account["charges"]}
     remaining=amount;parts=[]
     for charge in reversed(account["charges"]):
@@ -103,22 +105,64 @@ def add_payment(body:Payment,db:DbSession,user:Current,idempotency_key:str=Heade
         return public(record(db,user,"payment",data,body.learner_id))
     return once(db,user.id,idempotency_key,["payment",body.model_dump()],work)
 
+@router.post("/refunds",status_code=201,operation_id="createRefund")
+def add_refund(body:Refund,db:DbSession,user:Current,idempotency_key:str=Header()):
+    """Record money staff handed back. No payment is made from here."""
+    office(user)
+    def work():
+        get(db,Learner,body.learner_id,True)
+        credit=-balance(db,body.learner_id)["due_paise"]
+        require(body.amount_paise<=credit,409,"NO_CREDIT","A refund cannot exceed the credit held for this learner.")
+        data=body.model_dump()
+        data["reference"]=(body.reference or "").strip().upper() or None
+        if data["reference"]:
+            require_new_reference(db,data["reference"])
+        parts=refund_parts(entries(db,"charge",body.learner_id),entries(db,"payment",body.learner_id),body.amount_paise)
+        data.update(amount_paise=-body.amount_paise,refund=True,allocations=parts,government_paise=sum(x["government_paise"] for x in parts))
+        return public(record(db,user,"payment",data,body.learner_id))
+    return once(db,user.id,idempotency_key,["refund",body.model_dump()],work)
+
+def enrollment_account(db,en):
+    """One course's bill: its charges and the share of each receipt that settled them."""
+    charges=entries(db,"charge",en.learner_id);payments=entries(db,"payment",en.learner_id)
+    _,owing,applied=settle(charges,payments)
+    mine=[c for c in charges if c.data.get("enrollment_id")==en.id]
+    ids={c.id for c in mine};shares={};receipts={}
+    for payment,charge_id,paise in applied:
+        if charge_id in ids:
+            receipts[payment.id]=payment
+            shares[payment.id]=shares.get(payment.id,0)+paise
+    lines=[]
+    for identifier,payment in receipts.items():
+        data={k:v for k,v in payment.data.items() if k not in ("allocations","government_paise")}
+        lines.append({**public(payment),"data":{**data,"amount_paise":shares[identifier],"receipt_paise":payment.data["amount_paise"]}})
+    charged=sum(c.data["amount_paise"] for c in mine);due=sum(owing.get(i,0) for i in ids)
+    return {"charges":[public(c) for c in mine],"payments":lines,"charged_paise":charged,"paid_paise":charged-due,"due_paise":due}
+
 @router.post("/learners/{learner_id}/invoices",status_code=201)
-def invoice(learner_id:str,request:Request,user:Current,db:DbSession,idempotency_key:str=Header()):
+def invoice(learner_id:str,request:Request,user:Current,db:DbSession,idempotency_key:str=Header(),enrollment_id:str|None=None):
     office(user)
     def work():
         learner=get(db,Learner,learner_id,True)
         from fastapi.encoders import jsonable_encoder
-        account=balance(db,learner_id)
+        scope={}
+        if enrollment_id:
+            en=get(db,Enrollment,enrollment_id)
+            require(en.learner_id==learner_id,422,"INVALID_ENROLLMENT","That course belongs to another learner.")
+            scope={"enrollment_id":en.id,"course":get(db,Course,en.course_id).name}
+            account=enrollment_account(db,en)
+        else:
+            account=balance(db,learner_id)
         require(account["charges"] or account["payments"],422,"NOTHING_TO_INVOICE","There is nothing to bill yet.")
         numbering=next_invoice_number(db)
-        return public(record(db,user,"invoice",jsonable_encoder({**numbering,"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
-    return once(db,user.id,idempotency_key,["invoice",learner_id],work)
+        return public(record(db,user,"invoice",jsonable_encoder({**numbering,**scope,"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
+    return once(db,user.id,idempotency_key,["invoice",learner_id,*([enrollment_id] if enrollment_id else [])],work)
 
 def next_invoice_number(db):
     """A running invoice number. The lock is held until commit, so two cannot share one."""
     db.execute(text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),{"s":"invoice-number"})
-    sequence=max((row.data.get("sequence",0) for row in entries(db,"invoice")),default=0)+1
+    highest=db.scalar(select(func.max(Entry.data["sequence"].as_integer())).where(Entry.kind=="invoice"))
+    sequence=(highest or 0)+1
     return {"sequence":sequence,"number":f"TG-{sequence:05d}"}
 
 def invoice_tax(request,charges):
@@ -126,7 +170,7 @@ def invoice_tax(request,charges):
     return tax_summary(charges,rate_percent=settings.gst_rate_percent,gstin=settings.school_gstin)
 
 def invoice_list(db,learner_id):
-    return {"items":[{"id":row.id,"number":row.data.get("number"),"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",learner_id)]}
+    return {"items":[{"id":row.id,"number":row.data.get("number"),"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise"),"course":row.data.get("course")} for row in entries(db,"invoice",learner_id)]}
 
 @router.get("/learners/{learner_id}/invoices",operation_id="listLearnerInvoices")
 def learner_invoices(learner_id:str,db:DbSession,user:Current):
@@ -304,7 +348,7 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     pays=[e for e in entries(db,"payment") if within(e)]
     fees=sum(e.data["amount_paise"] for e in pays);gov=sum(e.data.get("government_paise",0) for e in pays)
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
-    costs={};income={};hours={};first={}
+    costs={};income={};hours={}
     for e in entries(db,"costs"):
         if start<=entry_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;costs[label]=costs.get(label,0)+e.data["amount_paise"]
@@ -321,8 +365,6 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     for b in db.scalars(select(Booking).where(Booking.status=="complete")):
         if start<=b.starts_at.astimezone(IST).date()<=end:
             label=get(db,Instructor,b.instructor_id).name;hours[label]=hours.get(label,0)+int((b.ends_at-b.starts_at).total_seconds()/60)
-    for a in reversed(entries(db,"attempt")):
-        if a.data["result"]!="cancelled":first.setdefault(a.learner_id,a)
     methods={}
     for e in pays:
         method=e.data.get("method","cash");methods[method]=methods.get(method,0)+e.data["amount_paise"]
@@ -344,19 +386,20 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
         for car,n in breakdowns.items()),key=lambda row:(-row["breakdowns"],row["vehicle"]))
     breakdowns={row["vehicle"]:row["breakdowns"] for row in breakdown_stats}
     debtors,credits=learner_balances(db,as_of=end)
-    results=[e.data["result"] for e in first.values() if within(e) and e.data["result"]!="pending"]
-    # Cash basis. GST is taken out of the receipts the same way invoices show it, and
-    # pay is estimated at the rate asked for because no rate is stored.
+    results=first_try_results(db,start=start,end=end)
+    # Cash basis. GST is taken out of the receipts at the current rate. Pay is estimated at
+    # each instructor's own rate, or the rate asked for when they have none.
     taxable,cgst,sgst=included_gst(fees-gov,request.app.state.settings.gst_rate_percent)
     spent=sum(costs.values())
-    pay=instructor_pay_report(db,start=start,end=end,hourly_rate_paise=hourly_rate_paise)["total_earnings_paise"]
-    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
+    payroll=instructor_pay_report(db,start=start,end=end,hourly_rate_paise=hourly_rate_paise)
+    pay=payroll["total_earnings_paise"]
+    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"pay_by_instructor":payroll["items"],"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"running_costs":running_costs(db,start=start,end=end),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
 
 def rupees(paise):
     return f"{Decimal(paise)/100:.2f}"
 
 MONEY_GROUPS=("income_by_course","vehicle_costs","receipts_by_method")
-NET_EARNINGS="Cash received, less government fees, less GST included, less vehicle costs, less instructor pay estimated at the hourly rate. Traffic fines are not deducted."
+NET_EARNINGS="Cash received, less government fees, less GST included, less vehicle costs, less instructor pay estimated at each instructor's hourly rate. Traffic fines are not deducted."
 
 def csv_rows(key,value):
     """(metric, category, value, unit) rows for one summary figure, with money in rupees."""
@@ -372,6 +415,20 @@ def csv_rows(key,value):
         yield key,"unassigned",value["unassigned"],"count"
         yield key,"total",rupees(value["total_paise"]),"INR"
         for label,paise in value["by_vehicle"].items():yield key,label,rupees(paise),"INR"
+    elif key=="pay_by_instructor":
+        for row in value:
+            name=row["instructor_name"]
+            yield key,f"{name} taught_minutes",row["taught_minutes"],"minutes"
+            for kind,minutes in row["minutes_by_kind"].items():yield key,f"{name} {kind}_minutes",minutes,"minutes"
+            yield key,f"{name} hourly_rate",rupees(row["hourly_rate_paise"]),"INR per hour"
+            yield key,f"{name} earnings",rupees(row["earnings_paise"]),"INR"
+    elif key=="running_costs":
+        for row in [*value["vehicles"],{"vehicle":"Fleet",**value["fleet"]}]:
+            for field,number in row.items():
+                if field=="vehicle":continue
+                label=f"{row['vehicle']} {field.removesuffix('_paise')}"
+                if field.endswith("_paise"):yield key,label,"" if number is None else rupees(number),"INR"
+                else:yield key,label,number,"minutes" if field=="taught_minutes" else "count"
     elif key=="breakdown_stats":
         for row in value:
             for field in ("breakdowns","completed_lessons","per_100_lessons","repeat"):yield key,f"{row['vehicle']} {field}",row[field],""
@@ -394,7 +451,7 @@ def export(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     writer.writerow(["metric","category","value","unit","learner_id","phone"])
     writer.writerow(["period_start","",first,"IST date, included"])
     writer.writerow(["period_end","",last,"IST date, included"])
-    writer.writerow(["instructor_hourly_rate","",rupees(data.pop("hourly_rate_paise")),"INR per hour"])
+    writer.writerow(["instructor_hourly_rate","",rupees(data.pop("hourly_rate_paise")),"INR per hour, for instructors without their own rate"])
     writer.writerow(["net_earnings_definition","",NET_EARNINGS,""])
     writer.writerow(["balances_as_of","",last,"outstanding, credit and debtors"])
     writer.writerow(["receipts_by_method_basis","","Gross collections, government fees included",""])

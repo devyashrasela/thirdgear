@@ -5,6 +5,21 @@ import { CreditsTable, DebtorsTable, Table } from './Balances.jsx'
 
 const SOURCE_LABELS = { direct: 'Enrolled without an enquiry' }
 
+function runningRows(costs) {
+  if (!costs?.vehicles.length) return []
+  const money = (paise) => (paise == null ? '—' : formatInr(paise))
+  return [...costs.vehicles, { vehicle: 'Fleet', ...costs.fleet }].map((row) => ({
+    key: row.vehicle,
+    cells: [
+      row.vehicle,
+      ...['fuel', 'service', 'repair', 'insurance', 'other', 'fines', 'total'].map((name) => money(row[`${name}_paise`])),
+      row.completed_lessons,
+      money(row.per_lesson_paise),
+      money(row.per_hour_paise),
+    ],
+  }))
+}
+
 export function MoreReports({ data }) {
   const methods = Object.entries(data.receipts_by_method ?? {}).map(([method, paise]) => ({ key: method, cells: [method.toUpperCase(), formatInr(paise)] }))
   if (methods.length) methods.push({ key: 'total', cells: [<strong key="t">Gross collections</strong>, <strong key="v">{formatInr(data.gross_collections_paise)}</strong>] })
@@ -27,6 +42,12 @@ export function MoreReports({ data }) {
             key: source,
             cells: [SOURCE_LABELS[source] ?? source, n.enquiries, n.trials, n.trials_ever, n.trial_conversions, n.learners, formatInr(n.receipts_paise)],
           }))}
+        />
+      </Panel>
+      <Panel title="Cost to run each vehicle" description="Recorded costs and traffic fines in the period, per completed booking and taught hour. Fines are not taken off net earnings">
+        <Table
+          head={['Vehicle', 'Fuel', 'Service', 'Repair', 'Insurance', 'Other', 'Fines', 'Total', 'Bookings', 'Per booking', 'Per hour']}
+          rows={runningRows(data.running_costs)}
         />
       </Panel>
       <Panel title="Breakdown frequency" description="Most breakdowns first. Two or more in the period is marked as repeated">

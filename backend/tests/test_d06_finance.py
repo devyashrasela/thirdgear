@@ -78,6 +78,10 @@ class InMemorySession:
 
     def scalar(self, stmt: object) -> object | None:
         rows = self._match(stmt)
+        column = stmt.column_descriptions[0]
+        if column["entity"] and column["name"] != column["entity"].__name__:
+            # The only aggregate asked of this double is the highest invoice number.
+            return max((r.data.get("sequence", 0) for r in rows), default=None)
         return rows[0] if rows else None
 
     def scalars(self, stmt: object) -> ListResult:

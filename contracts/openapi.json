@@ -3576,6 +3576,66 @@
         }
       }
     },
+    "/api/v1/instructors/{instructor_id}/pay-rate": {
+      "put": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Set Pay Rate",
+        "operationId": "setInstructorPayRate",
+        "parameters": [
+          {
+            "name": "instructor_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instructor Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayRate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instructors/{instructor_id}/shifts": {
       "get": {
         "tags": [
@@ -5690,6 +5750,67 @@
         }
       }
     },
+    "/api/v1/refunds": {
+      "post": {
+        "tags": [
+          "School records"
+        ],
+        "summary": "Add Refund",
+        "description": "Record money staff handed back. No payment is made from here.",
+        "operationId": "createRefund",
+        "parameters": [
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Refund"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/learners/{learner_id}/invoices": {
       "post": {
         "tags": [
@@ -5705,6 +5826,22 @@
             "schema": {
               "type": "string",
               "title": "Learner Id"
+            }
+          },
+          {
+            "name": "enrollment_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enrollment Id"
             }
           },
           {
@@ -7062,6 +7199,19 @@
             "maxLength": 1000,
             "title": "Description",
             "default": ""
+          },
+          "extra_lesson_paise": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Lesson Paise"
           }
         },
         "type": "object",
@@ -7154,6 +7304,19 @@
               }
             ],
             "title": "Description"
+          },
+          "extra_lesson_paise": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Lesson Paise"
           }
         },
         "type": "object",
@@ -7910,6 +8073,28 @@
         ],
         "title": "ParentGrant"
       },
+      "PayRate": {
+        "properties": {
+          "hourly_rate_paise": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hourly Rate Paise"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hourly_rate_paise"
+        ],
+        "title": "PayRate"
+      },
       "Payment": {
         "properties": {
           "learner_id": {
@@ -7958,6 +8143,55 @@
           "description"
         ],
         "title": "Payment"
+      },
+      "Refund": {
+        "properties": {
+          "learner_id": {
+            "type": "string",
+            "title": "Learner Id"
+          },
+          "amount_paise": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Paise"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 1,
+            "title": "Description"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "card",
+              "upi"
+            ],
+            "title": "Method",
+            "default": "cash"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "type": "object",
+        "required": [
+          "learner_id",
+          "amount_paise",
+          "description"
+        ],
+        "title": "Refund"
       },
       "ReviewCreateRequest": {
         "properties": {

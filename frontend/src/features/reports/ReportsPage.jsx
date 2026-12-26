@@ -1,6 +1,6 @@
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { apiFetch, apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
@@ -26,7 +26,7 @@ export default function ReportsPage() {
   const [end, setEnd] = useState(today)
   const [exportError, setExportError] = useState('')
   const [exporting, setExporting] = useState(false)
-  // No rate is stored, so the owner enters it and every pay figure uses it.
+  // Instructors without their own saved rate are estimated at this one.
   const ratePaise = Number(rate) > 0 && Number(rate) <= 5000 ? Math.round(Number(rate) * 100) : null
   const period = `start=${start}&end=${end}&hourly_rate_paise=${ratePaise}`
 
@@ -44,6 +44,51 @@ export default function ReportsPage() {
     enabled: Boolean(token && start && end && ratePaise),
     placeholderData: keepPreviousData,
   })
+
+  const queryClient = useQueryClient()
+  const rateMutation = useMutation({
+    mutationFn: ({ id, paise }) =>
+      apiRequest(`/instructors/${id}/pay-rate`, { method: 'PUT', token, body: { hourly_rate_paise: paise } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['reports'] }),
+  })
+
+  function payBody() {
+    if (!ratePaise) return <p className="form-error" role="alert">Enter an hourly rate from ₹1 to ₹5,000.</p>
+    if (payQuery.isPending) return <Feedback title="Loading instructor pay…" busy />
+    if (payQuery.isError) {
+      return <Feedback title="Couldn’t load instructor pay" action="Try again" onAction={() => payQuery.refetch()}>{payQuery.error.message}</Feedback>
+    }
+    if (payReport.items.length === 0) return <Feedback title="No completed lessons in period" />
+    return (
+      <div style={{ overflowX: 'auto' }}>
+        <table className="lesson-table">
+          <thead>
+            <tr>
+              <th scope="col">Instructor</th>
+              <th scope="col">Bookings</th>
+              <th scope="col">Time</th>
+              <th scope="col">Rate</th>
+              <th scope="col">Earnings</th>
+            </tr>
+          </thead>
+          <tbody>
+            {payReport.items.map((row) => (
+              <tr key={row.instructor_id}>
+                <td><strong>{row.instructor_name}</strong></td>
+                <td>{row.lessons_completed}</td>
+                <td>
+                  {row.taught_minutes} min
+                  <small>{Object.entries(row.minutes_by_kind ?? {}).filter(([, mins]) => mins).map(([kind, mins]) => `${kind} ${mins}`).join(' · ')}</small>
+                </td>
+                <td>{formatInr(row.hourly_rate_paise)}/hr</td>
+                <td><strong>{formatInr(row.earnings_paise)}</strong></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )
+  }
 
   async function handleExport() {
     setExportError('')
@@ -65,32 +110,37 @@ export default function ReportsPage() {
     }
   }
 
-  if (reportQuery.isPending) return <PageLoading />
+  // The date controls stay on screen whatever happens below, so a bad period can be fixed.
+  const heading = (
+    <div className="page-heading">
+      <div>
+        <h1>Reports & reconciliation</h1>
+        <p>Cash basis: money counts on the day it is received, including advances for lessons not yet taught.</p>
+      </div>
+      <div className="dashboard-actions">
+        {ranges.map(([label, from]) => (
+          <Button key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</Button>
+        ))}
+        <CalendarField label="Start date" required value={start} max={end} onChange={setStart} />
+        <CalendarField label="End date" required value={end} min={start} onChange={setEnd} />
+        <Button variant="primary" onClick={handleExport} disabled={exporting || !ratePaise}>
+          <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
+        </Button>
+      </div>
+    </div>
+  )
+
   if (reportQuery.isError) {
-    return <Feedback title="Couldn’t load reports" description={reportQuery.error.message} action="Try again" onAction={() => reportQuery.refetch()} />
+    return <>{heading}<Feedback title="Couldn’t load reports" description={reportQuery.error.message} action="Try again" onAction={() => reportQuery.refetch()} /></>
   }
+  if (reportQuery.isPending) return <>{heading}<PageLoading /></>
 
   const data = reportQuery.data
   const payReport = payQuery.data
 
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <h1>Reports & reconciliation</h1>
-          <p>Cash basis: money counts on the day it is received, including advances for lessons not yet taught.</p>
-        </div>
-        <div className="dashboard-actions">
-          {ranges.map(([label, from]) => (
-            <Button key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</Button>
-          ))}
-          <CalendarField label="Start date" value={start} onChange={setStart} />
-          <CalendarField label="End date" value={end} onChange={setEnd} />
-          <Button variant="primary" onClick={handleExport} disabled={exporting || !ratePaise}>
-            <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
-          </Button>
-        </div>
-      </div>
+      {heading}
 
       {exportError && <p className="form-error" role="alert">{exportError}</p>}
 
@@ -116,12 +166,12 @@ export default function ReportsPage() {
             <tr><th scope="row">Less government fees</th><td>{formatInr(-data.government_paise)}</td></tr>
             <tr><th scope="row">Less GST included in school receipts</th><td>{formatInr(-data.gst_paise)}</td></tr>
             <tr><th scope="row">Less vehicle costs</th><td>{formatInr(-data.vehicle_costs_total_paise)}</td></tr>
-            <tr><th scope="row">Less instructor pay (estimate at {formatInr(data.hourly_rate_paise)}/hr)</th><td>{formatInr(-data.instructor_pay_paise)}</td></tr>
+            <tr><th scope="row">Less instructor pay (estimate at each instructor’s rate)</th><td>{formatInr(-data.instructor_pay_paise)}</td></tr>
             <tr><th scope="row">Net earnings</th><td><strong>{formatInr(data.net_earnings_paise)}</strong></td></tr>
           </tbody>
         </table>
         <div className="detail-list">
-          <p>Instructor pay is completed lesson time at the hourly rate entered under Instructor pay. It is not a record of money paid out.</p>
+          <p>Instructor pay is completed booked time at each instructor’s saved rate, or {formatInr(data.hourly_rate_paise)}/hr if none is saved. It is not a record of money paid out.</p>
           <p>Traffic fines are not deducted, because who pays them is not recorded.</p>
           <p>Learner credit is not deducted. It is a balance to date, held as advances or reversed charges.</p>
         </div>
@@ -167,35 +217,35 @@ export default function ReportsPage() {
 
         <Panel
           title="Instructor pay"
-          description={payReport ? `Rate: ${formatInr(payReport.hourly_rate_paise)}/hr` : 'Completed lesson earnings'}
-          actions={payReport && <span className="chart-total"><strong>{formatInr(payReport.total_earnings_paise)}</strong> total</span>}
+          description={payReport ? `Default rate: ${formatInr(payReport.hourly_rate_paise)}/hr` : 'Completed lesson earnings'}
+          actions={payReport && ratePaise && <span className="chart-total"><strong>{formatInr(payReport.total_earnings_paise)}</strong> total</span>}
         >
           <div className="stack-form">
-            <label className="field"><span>Hourly rate (INR)</span><input type="number" min="1" max="5000" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+            <label className="field"><span>Default hourly rate (INR)</span><input type="number" min="1" max="5000" step="0.01" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
           </div>
-          {!payReport || (payReport.items ?? []).length === 0 ? (
-            <Feedback title="No completed lessons in period" />
-          ) : (
-            <table className="lesson-table">
-              <thead>
-                <tr>
-                  <th scope="col">Instructor</th>
-                  <th scope="col">Lessons</th>
-                  <th scope="col">Taught time</th>
-                  <th scope="col">Earnings</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payReport.items.map((row) => (
-                  <tr key={row.instructor_id}>
-                    <td><strong>{row.instructor_name}</strong></td>
-                    <td>{row.lessons_completed}</td>
-                    <td>{row.taught_minutes} min</td>
-                    <td><strong>{formatInr(row.earnings_paise)}</strong></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          {payBody()}
+          {(payReport?.rates ?? []).length > 0 && (
+            <div className="stack-form">
+              <h3>Saved rates</h3>
+              {rateMutation.isError && <p className="form-error" role="alert">{rateMutation.error.message}</p>}
+              {payReport.rates.map((row) => (
+                <form
+                  key={`${row.instructor_id}-${row.hourly_rate_paise}`}
+                  className="flex flex-wrap items-end gap-2"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const value = new FormData(e.currentTarget).get('rate')
+                    rateMutation.mutate({ id: row.instructor_id, paise: value ? Math.round(Number(value) * 100) : null })
+                  }}
+                >
+                  <label className="field flex-1">
+                    <span>{row.instructor_name} (INR per hour, blank for default)</span>
+                    <input name="rate" type="number" min="1" max="5000" step="0.01" defaultValue={row.hourly_rate_paise ? row.hourly_rate_paise / 100 : ''} />
+                  </label>
+                  <Button type="submit" disabled={rateMutation.isPending} aria-label={`Save rate for ${row.instructor_name}`}>Save</Button>
+                </form>
+              ))}
+            </div>
           )}
         </Panel>
       </div>

@@ -468,6 +468,22 @@ def update_teacher(instructor_id: str, body: InstructorUpdate, db: DbSession, us
     return public(row)
 
 
+class PayRate(BaseModel):
+    # Null goes back to the default rate used in reports.
+    hourly_rate_paise: int | None = Field(gt=0, le=500_000)
+
+
+@router.put("/instructors/{instructor_id}/pay-rate", operation_id="setInstructorPayRate")
+def set_pay_rate(instructor_id: str, body: PayRate, db: DbSession, user: Current):
+    require(user.role == "owner")
+    get(db, Instructor, instructor_id, True)
+    db.add(
+        Entry(kind="pay_rate", instructor_id=instructor_id, author=user.id, data=body.model_dump())
+    )
+    db.commit()
+    return {"instructor_id": instructor_id, "hourly_rate_paise": body.hourly_rate_paise}
+
+
 @router.get("/instructors/{instructor_id}/shifts", operation_id="listInstructorShifts")
 def list_shifts(instructor_id: str, db: DbSession, user: Current):
     row = get(db, Instructor, instructor_id)
