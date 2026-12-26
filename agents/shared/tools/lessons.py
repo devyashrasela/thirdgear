@@ -1,5 +1,6 @@
 """Lesson availability, booking, reschedule, and cancellation tools."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID
 
@@ -17,6 +18,13 @@ from shared.client.schemas import (
     RescheduleBookingRequest,
 )
 from shared.tools.learner import UnverifiedCallerError
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def format_ist(value: datetime) -> str:
+    """Render an aware instant as an absolute IST date and time."""
+    return value.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
 
 
 class BookingAttemptResult(BaseModel):
@@ -102,12 +110,16 @@ async def book_selected_slot(
             )
         raise
 
+    credits = (
+        f" Remaining unreserved credits: {booking.remaining_unreserved}."
+        if booking.remaining_unreserved is not None
+        else ""
+    )
     return BookingAttemptResult(
         outcome="booked",
         message=(
             f"Lesson booked ({booking.status}, v{booking.version}) from "
-            f"{booking.starts_at.isoformat()} to {booking.ends_at.isoformat()}. "
-            f"Remaining unreserved credits: {booking.remaining_unreserved}."
+            f"{format_ist(booking.starts_at)} to {format_ist(booking.ends_at)}.{credits}"
         ),
         booking=booking,
     )
@@ -145,7 +157,7 @@ async def move_lesson(
         outcome="rescheduled",
         message=(
             f"Lesson moved (v{booking.version}) to "
-            f"{booking.starts_at.isoformat()} - {booking.ends_at.isoformat()}."
+            f"{format_ist(booking.starts_at)} - {format_ist(booking.ends_at)}."
         ),
         booking=booking,
     )

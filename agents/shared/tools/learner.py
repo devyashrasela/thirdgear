@@ -1,12 +1,9 @@
 """Verified-self learner tools."""
 
-from uuid import UUID
-
 from shared.channels.context import RequestContext
 from shared.client.api import ThirdGearClient
 from shared.client.schemas import (
     BillingSummary,
-    DocumentChecklist,
     EnrollmentListResponse,
     LearnerProfile,
     LicenceStatus,
@@ -36,22 +33,21 @@ async def my_courses(
     return await client.get_enrollments(bearer_token=_require_verified(context))
 
 
-async def get_balance(
-    client: ThirdGearClient,
-    context: RequestContext,
-    *,
-    enrollment_id: UUID,
-) -> BillingSummary:
+async def get_balance(client: ThirdGearClient, context: RequestContext) -> BillingSummary:
     """Fetch learner billing balance only for a verified RequestContext."""
-    return await client.get_balance(
-        enrollment_id=enrollment_id,
-        bearer_token=_require_verified(context),
-    )
+    return await client.get_balance(bearer_token=_require_verified(context))
 
 
 async def progress(client: ThirdGearClient, context: RequestContext) -> ProgressSummary:
-    """Fetch lesson progress summary for a verified learner."""
-    return await client.get_progress(bearer_token=_require_verified(context))
+    """Combine completed lessons and enrollment credits into a progress summary."""
+    token = _require_verified(context)
+    done = await client.get_progress(bearer_token=token)
+    enrollments = await client.get_enrollments(bearer_token=token)
+    return ProgressSummary(
+        completed_lessons=len(done.items),
+        total_lessons=sum(item.credit_summary.total for item in enrollments.items),
+        latest_note=done.items[0].feedback.notes if done.items else None,
+    )
 
 
 async def licence_status(client: ThirdGearClient, context: RequestContext) -> LicenceStatus:
@@ -59,8 +55,7 @@ async def licence_status(client: ThirdGearClient, context: RequestContext) -> Li
     return await client.get_licence(bearer_token=_require_verified(context))
 
 
-async def pending_documents(
-    client: ThirdGearClient, context: RequestContext
-) -> DocumentChecklist:
-    """Fetch document checklist for a verified learner."""
-    return await client.get_documents(bearer_token=_require_verified(context))
+async def pending_documents(client: ThirdGearClient, context: RequestContext) -> list[str]:
+    """List the required documents that reception has not checked yet."""
+    checked = await client.get_documents(bearer_token=_require_verified(context))
+    return [kind for kind in ("identity", "address", "photo") if kind not in checked]
