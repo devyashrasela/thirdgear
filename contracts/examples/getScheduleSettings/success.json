@@ -1,0 +1,1 @@
+{"weekly_enabled": true, "weekday": 6, "run_at": "18:00", "horizon_days": 7, "working_days": [0, 1, 2, 3, 4, 5], "book_new_learners": true}

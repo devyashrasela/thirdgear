@@ -17,8 +17,8 @@ from app.modules.scheduling.rules import IST
 
 logger = logging.getLogger(__name__)
 
-# Lesson reminders, licence expiry and broken-down cars; other notices are not emailed.
-REMINDER_PREFIXES = ("reminder:", "licence:", "breakdown:")
+# Reminders, licence expiry, broken-down cars and automatic bookings; others are not emailed.
+REMINDER_PREFIXES = ("reminder:", "licence:", "breakdown:", "schedule:")
 # Older notices stay unsent, so switching email on does not flush a backlog.
 MAX_AGE = timedelta(hours=24)
 # A licence alert stays worth sending while its warning tier still applies, so a

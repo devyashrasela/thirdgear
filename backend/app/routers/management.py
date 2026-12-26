@@ -3,7 +3,7 @@ from hashlib import sha256
 from secrets import randbelow, token_urlsafe
 from uuid import uuid4
 
-from fastapi import APIRouter, Header, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Header, Request, Response
 from sqlalchemy import select, text
 
 from app.core_deps import DbSession
@@ -26,6 +26,7 @@ from app.modules.finance.gst import included_gst
 from app.modules.licences.cases import booked_test_outside, current_case
 from app.modules.licences.rules import compute_licence_dates, merge_licence
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
+from app.modules.scheduling.auto import book_new_learner
 from app.modules.scheduling.preferences import save_preferences
 from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import extra_lesson_paise
@@ -560,14 +561,22 @@ def trial(
 
 
 @router.post("/enquiries/{enquiry_id}/convert")
-def convert(enquiry_id: str, request: Request, db: DbSession, user: Current):
+def convert(
+    enquiry_id: str,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+):
     office(user)
     row = get(db, Enquiry, enquiry_id, True)
     existing = db.scalar(select(Enrollment).where(Enrollment.enquiry_id == row.id))
     if existing:
         return public(existing)
     require(row.stage != "lost", 409, "INVALID_STAGE", "Reopen this enquiry before converting it.")
-    return save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
+    saved = save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
+    background.add_task(book_new_learner, request.app, row.learner_id)
+    return saved
 
 
 def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
@@ -611,7 +620,12 @@ def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
 
 @router.post("/learners/{learner_id}/enrol", status_code=201)
 def enrol_learner(
-    learner_id: str, body: EnrolRequest, request: Request, user: Current, db: DbSession
+    learner_id: str,
+    body: EnrolRequest,
+    request: Request,
+    user: Current,
+    db: DbSession,
+    background: BackgroundTasks,
 ):
     """Enrol someone already on file, for a walk-in or a next course."""
     office(user)
@@ -646,7 +660,9 @@ def enrol_learner(
         row = Enquiry(learner_id=learner_id, course_id=body.course_id, source=DIRECT_SOURCE)
         db.add(row)
         db.flush()
-    return save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
+    saved = save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
+    background.add_task(book_new_learner, request.app, learner_id)
+    return saved
 
 
 @router.post("/learners/{learner_id}/account", status_code=201)

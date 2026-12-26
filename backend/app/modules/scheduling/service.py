@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.modules.finance.gst import included_gst
 from app.modules.fleet.papers import all_papers, due_dates
+from app.modules.scheduling import grace
 from app.modules.scheduling.preferences import wants_woman
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
@@ -431,12 +432,7 @@ def _describe_booking(db: Session, row: Booking, *, clock_now: datetime | None =
         "vehicle_label": get(db, Vehicle, row.vehicle_id).label,
         "learner_name": get(db, Learner, row.learner_id).name,
         "instructor_name": get(db, Instructor, row.instructor_id).name,
-        "credit_cost": cancellation_credit_cost(
-            row.starts_at,
-            at=current,
-            kind=row.kind,
-            status=row.status,
-        ),
+        "credit_cost": grace.credit_cost(db, row, at=current),
     }
 
 
@@ -615,12 +611,7 @@ def cancel_booking_tx(
     )
 
     current = clock_now if clock_now is not None else now()
-    cost = cancellation_credit_cost(
-        row.starts_at,
-        at=current,
-        kind=row.kind,
-        status=row.status,
-    )
+    cost = grace.credit_cost(db, row, at=current)
     require(
         accepted_credit_cost == cost,
         409,
@@ -680,8 +671,10 @@ def move_booking_tx(
         "Ask reception to change your driving test.",
     )
     current = clock_now if clock_now is not None else now()
-    if user.role == "learner" and not can_learner_reschedule(
-        row.starts_at, at=current, status=row.status
+    if (
+        user.role == "learner"
+        and not can_learner_reschedule(row.starts_at, at=current, status=row.status)
+        and grace.credit_cost(db, row, at=current)
     ):
         raise AppError(409, "LATE_MOVE", "Contact reception for a late change.")
 
@@ -702,6 +695,8 @@ def move_booking_tx(
         require_test_date(case, new_start)
         require_practice_car(db, practised, new_veh, new_start, new_end)
         what, note = "driving test", practice_car_note(db, practised, new_veh)
+    if user.role == "learner":
+        grace.end(db, row)
     row.starts_at = new_start
     row.ends_at = new_end
     row.instructor_id = new_inst.id

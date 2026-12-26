@@ -57,6 +57,14 @@ from app.modules.resources.schemas import (
     VehicleUpdate,
 )
 from app.jobs.reminders import enqueue_due_notices
+from app.modules.scheduling.auto import (
+    SchedulerSettings,
+    get_scheduler_settings,
+    recent_runs,
+    run_schedule,
+    save_scheduler_settings,
+    send_run_emails,
+)
 from app.modules.scheduling.preferences import (
     LessonPreferences,
     get_preferences,
@@ -194,6 +202,49 @@ def update_my_preferences(body: LessonPreferences, db: DbSession, user: Current)
 @router.get("/bookings")
 def bookings(db: DbSession, user: Current):
     return {"items": [describe(db, r, viewer=user) for r in db.scalars(roster(db, user))]}
+
+
+@router.get("/schedule/settings", operation_id="getScheduleSettings")
+def schedule_settings(db: DbSession, user: Current):
+    office(user)
+    return get_scheduler_settings(db)
+
+
+@router.put("/schedule/settings", operation_id="updateScheduleSettings")
+def update_schedule_settings(body: SchedulerSettings, db: DbSession, user: Current):
+    office(user)
+    save_scheduler_settings(db, body, author=user.id)
+    db.commit()
+    return body
+
+
+@router.get("/schedule/runs", operation_id="listScheduleRuns")
+def schedule_runs(db: DbSession, user: Current):
+    office(user)
+    return {"items": recent_runs(db)}
+
+
+@router.post("/schedule/preview", operation_id="previewScheduleRun")
+def preview_schedule(db: DbSession, user: Current):
+    office(user)
+    return run_schedule(db, trigger="manual", author=user.id, preview=True)
+
+
+@router.post("/schedule/runs", status_code=201, operation_id="createScheduleRun")
+def create_schedule_run(
+    request: Request, db: DbSession, user: Current, key: Key, background: BackgroundTasks
+):
+    office(user)
+    result = run_idempotent(
+        db,
+        actor_id=user.id,
+        key=key,
+        payload=["schedule-run"],
+        work=lambda: run_schedule(db, trigger="manual", author=user.id),
+    )
+    if email_configured(request.app.state.settings):
+        background.add_task(send_run_emails, request.app)
+    return result
 
 
 @router.get("/bookings/{booking_id}")

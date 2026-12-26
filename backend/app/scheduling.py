@@ -5,7 +5,7 @@ from sqlalchemy import select,func,or_,text
 from sqlalchemy.exc import IntegrityError
 from fastapi.encoders import jsonable_encoder
 from app.core.errors import AppError
-from app.modules.scheduling.rules import cancellation_credit_cost
+from app.modules.scheduling import grace
 from app.modules.scheduling.service import instructor_away
 from app.models import Action,Booking,Course,Enrollment,Entry,Instructor,Notice,Vehicle,now,public
 from app.security import get,require
@@ -104,7 +104,7 @@ def describe(db,row,viewer=None):
     if row.status=="needs_reassignment":
         # Lets the learner screen say whether it is the car or the person being arranged.
         pickup["reassignment_reason"]="instructor" if instructor_away(db,row) else "vehicle"
-    return {**pickup,**public(row),"vehicle_label":get(db,Vehicle,row.vehicle_id).label,"learner_name":learner.name,"instructor_name":get(db,Instructor,row.instructor_id).name,"credit_cost":cancellation_credit_cost(row.starts_at,at=now(),kind=row.kind,status=row.status)}
+    return {**pickup,**public(row),"vehicle_label":get(db,Vehicle,row.vehicle_id).label,"learner_name":learner.name,"instructor_name":get(db,Instructor,row.instructor_id).name,"credit_cost":grace.credit_cost(db,row,at=now())}
 
 def roster(db,user):
     stmt=select(Booking)
