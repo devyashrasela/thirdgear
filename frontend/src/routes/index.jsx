@@ -10,6 +10,7 @@ import { operationsRoutes } from './operations.jsx'
 
 const LearnerAccountPage = lazy(() => import('../features/account/LearnerAccountPage.jsx'))
 const LearnerBillingPage = lazy(() => import('../features/billing/LearnerBillingPage.jsx'))
+const FamilyProgressPage = lazy(() => import('../features/family/FamilyProgressPage.jsx'))
 
 const workspaceRoutes = [...managementRoutes, ...operationsRoutes]
 const learnerRoutes = [
@@ -41,7 +42,13 @@ export function AppRoutes() {
     navigate('/login', { replace: true })
   }
 
-  const home = user ? (user.role === 'learner' ? '/me/account' : '/app') : '/login'
+  const home = user
+    ? user.role === 'learner'
+      ? '/me/account'
+      : user.role === 'parent'
+        ? `/family/${user.learner_id}`
+        : '/app'
+    : '/login'
 
   return useRoutes([
     { path: '/', element: <Navigate to={home} replace /> },
@@ -77,6 +84,15 @@ export function AppRoutes() {
         ...learnerRoutes,
         { path: '*', element: <Feedback title="Page not found" action="Back to account" to="/me/account" /> },
       ],
+    },
+    {
+      path: '/family/:learnerId',
+      element: (
+        <RequireRole user={user} roles={['parent', 'owner', 'receptionist']}>
+          <AppLayout routes={[{ path: ':learnerId', element: <FamilyProgressPage />, handle: { title: 'Family progress' } }]} user={user} basePath="/family" onSignOut={handleSignOut} />
+        </RequireRole>
+      ),
+      children: [{ index: true, element: <FamilyProgressPage /> }],
     },
     { path: '*', element: <main className="entry"><Feedback title="Page not found" action="Back to home" to="/" /></main> },
   ])
