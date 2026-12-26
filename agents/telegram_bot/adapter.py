@@ -2,10 +2,19 @@
 
 from collections.abc import Awaitable, Callable
 from typing import Any
+from uuid import UUID
 
+from shared.channels.context import RequestContext
 from shared.channels.events import DeliveryReceipt, IncomingEvent, Reply
 from shared.client.api import ThirdGearClient
-from shared.tools.catalogue import format_courses_menu, list_courses
+from shared.client.errors import ApiClientError
+from shared.client.schemas import (
+    AgentLinkRequest,
+    AgentSessionRequest,
+    AgentUnlinkRequest,
+)
+from shared.tools.catalogue import format_courses_menu, format_inr, list_courses
+from shared.tools.learner import get_balance
 
 SendCallable = Callable[[str, str, list[tuple[str, str]]], Awaitable[bool]]
 
@@ -75,9 +84,15 @@ class TelegramAdapter:
         return None
 
 
-async def handle_telegram_event(event: IncomingEvent, client: ThirdGearClient) -> Reply:
+async def handle_telegram_event(
+    event: IncomingEvent,
+    client: ThirdGearClient,
+    *,
+    default_enrollment_id: UUID | None = None,
+) -> Reply:
     """Handle deterministic Telegram commands using shared backend tools."""
-    command = event.text.split()[0].lower() if event.text else ""
+    parts = event.text.split()
+    command = parts[0].lower() if parts else ""
 
     if command in ("/start", "/help"):
         return Reply(
@@ -85,6 +100,9 @@ async def handle_telegram_event(event: IncomingEvent, client: ThirdGearClient) -
                 "Welcome to ThirdGear Driving School.\n"
                 "Commands:\n"
                 "/courses - View available courses and fees\n"
+                "/link <code> - Link your learner account\n"
+                "/balance - Check your fee balance\n"
+                "/unlink - Unlink your Telegram account\n"
                 "/help - Show available commands"
             )
         )
@@ -92,6 +110,53 @@ async def handle_telegram_event(event: IncomingEvent, client: ThirdGearClient) -
     if command == "/courses":
         courses = await list_courses(client)
         return Reply(text=f"Available courses:\n{format_courses_menu(courses)}")
+
+    if command == "/link":
+        if len(parts) < 2:
+            return Reply(text="Please send /link <your-6-digit-code> to link your account.")
+        try:
+            await client.link_telegram(
+                AgentLinkRequest(external_user_id=event.external_user_id, code=parts[1])
+            )
+        except ApiClientError as exc:
+            return Reply(text=f"Could not link account: {exc.message}")
+        return Reply(text="Your Telegram account is now linked.")
+
+    if command == "/unlink":
+        await client.unlink_telegram(
+            AgentUnlinkRequest(external_user_id=event.external_user_id)
+        )
+        return Reply(text="Your Telegram account has been unlinked.")
+
+    if command == "/balance":
+        try:
+            session = await client.exchange_agent_session(
+                AgentSessionRequest(
+                    channel="telegram",
+                    external_user_id=event.external_user_id,
+                )
+            )
+        except ApiClientError:
+            return Reply(
+                text="Your account is not linked. Please link it first with /link <code>."
+            )
+
+        enrollment_id = default_enrollment_id or UUID("20dc240a-ab59-47b7-87ef-c1a61507a811")
+        ctx = RequestContext(
+            channel="telegram",
+            conversation_id=event.conversation_id,
+            intent_id=f"tg-{event.event_id}",
+            bearer_token=session.access_token,
+            actor_id=session.actor_id,
+        )
+        summary = await get_balance(client, ctx, enrollment_id=enrollment_id)
+        return Reply(
+            text=(
+                f"Fee summary: Total {format_inr(summary.total_paise)}, "
+                f"Paid {format_inr(summary.paid_paise)}, "
+                f"Due {format_inr(summary.due_paise)}."
+            )
+        )
 
     return Reply(
         text="Sorry, I did not recognize that command. Send /courses to see our courses or /help."
