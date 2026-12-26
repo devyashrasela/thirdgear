@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "77777777-7777-4777-8777-777777777701",
+      "kind": "costs",
+      "learner_id": null,
+      "vehicle_id": "11111111-1111-4111-8111-111111111107",
+      "instructor_id": null,
+      "author": "44444444-4444-4444-8444-444444444401",
+      "data": {
+        "note": "Brake pad replacement",
+        "amount_paise": 250000,
+        "occurred_at": "2026-12-26T08:00:00Z"
+      },
+      "created_at": "2026-12-26T08:00:00Z"
+    }
+  ],
+  "total_paise": 250000
+}

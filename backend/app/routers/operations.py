@@ -14,6 +14,7 @@ from app.models import (
     now,
     public,
 )
+from app.modules.fleet.schemas import FineAttributionUpdate
 from app.modules.notifications.service import (
     ack_notification,
     claim_notifications,
@@ -458,6 +459,49 @@ def resolve(incident_id: str, db: DbSession, user: Current):
         car.status = "available"
     db.commit()
     return public(car)
+
+
+@router.get("/vehicles/{vehicle_id}/costs", operation_id="listVehicleCosts")
+def list_vehicle_costs(vehicle_id: str, db: DbSession, user: Current):
+    office(user)
+    get(db, Vehicle, vehicle_id)
+    rows = list(
+        db.scalars(
+            select(Entry).where(Entry.kind == "costs", Entry.vehicle_id == vehicle_id)
+        )
+    )
+    total_paise = sum(int(row.data.get("amount_paise", 0)) for row in rows)
+    return {"items": [public(row) for row in rows], "total_paise": total_paise}
+
+
+@router.get("/vehicles/{vehicle_id}/fines", operation_id="listVehicleFines")
+def list_vehicle_fines(vehicle_id: str, db: DbSession, user: Current):
+    office(user)
+    get(db, Vehicle, vehicle_id)
+    rows = list(
+        db.scalars(
+            select(Entry).where(Entry.kind == "fines", Entry.vehicle_id == vehicle_id)
+        )
+    )
+    return {"items": [public(row) for row in rows]}
+
+
+@router.patch("/fines/{fine_id}", operation_id="updateFineAttribution")
+def update_fine_attribution(
+    fine_id: str,
+    body: FineAttributionUpdate,
+    db: DbSession,
+    user: Current,
+):
+    office(user)
+    entry = get(db, Entry, fine_id, True)
+    require(entry.kind == "fines", 404, "NOT_FOUND", "Fine record not found.")
+    updates = body.model_dump(exclude_unset=True)
+    entry.data = {**entry.data, **updates, "attribution_reviewed_by": user.id}
+    if "confirmed_learner_id" in updates:
+        entry.learner_id = updates["confirmed_learner_id"]
+    db.commit()
+    return public(entry)
 
 
 @router.post("/vehicles/{vehicle_id}/{category}")
