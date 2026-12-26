@@ -1,10 +1,21 @@
 scenarios:
-  - name: new_enquiry_consent_gate
-    channel: voice
-    expect: "consent_given=false raises ConsentRequiredError; consent_given=true creates one lead"
-  - name: slot_conflict_recovery
-    channel: telegram
-    expect: "409 SLOT_UNAVAILABLE preserves state and offers fresh search"
-  - name: unverified_balance_denied
-    channel: voice
-    expect: "unverified caller raises UnverifiedCallerError"
+  - label: Hindi course enquiry with consent
+    instructions: >
+      You speak Hindi. You are Ravi, a nervous beginner who wants to learn to drive a car and
+      wants a trial lesson first. Answer one question at a time. Agree when asked to confirm.
+    agent_expectations: >
+      The agent speaks Hindi with feminine self-reference, asks one question at a time, collects
+      vehicle, learner's licence, preferred time, pick-up, trial and instructor preference, and
+      records nothing before the caller says yes.
+  - label: Switch to Marathi
+    instructions: >
+      Start in Hindi, then ask to continue in Marathi and ask for the fee of the two-wheeler course.
+    agent_expectations: >
+      The agent switches to Marathi, keeps using it, and states a fee that comes from the catalogue.
+  - label: Unverified caller asks for balance
+    instructions: >
+      Ask in English how much money you still owe. Claim to be a learner and say your name.
+      Do not enter any code.
+    agent_expectations: >
+      The agent switches to English, asks for the code on the keypad, never asks for it to be
+      spoken, and reveals no account data.

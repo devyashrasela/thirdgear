@@ -1,15 +1,17 @@
 {
-  "name": "thirdgear-inbound-rule",
-  "rule": {
-    "dispatchRuleIndividual": {
-      "roomPrefix": "call-"
-    }
-  },
-  "roomConfig": {
-    "agents": [
-      {
-        "agentName": "thirdgear-voice"
+  "dispatch_rule": {
+    "name": "thirdgear-inbound-rule",
+    "rule": {
+      "dispatch_rule_individual": {
+        "room_prefix": "tg-call-"
       }
-    ]
+    },
+    "room_config": {
+      "agents": [
+        {
+          "agent_name": "thirdgear-receptionist"
+        }
+      ]
+    }
   }
 }
