@@ -7,6 +7,7 @@ import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
 const TELEGRAM_BOT_URL = `https://t.me/${import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'thirdgear_bot'}`
@@ -229,6 +230,8 @@ export default function LearnerAccountPage() {
             })}
           </div>
         </Panel>
+
+        <DocumentFiles base="/me" />
 
         <Panel title="My enrollments" description={`${enrollments.length} enrollments`}>
           {enrollments.some((en) => !en.signed_at) && (

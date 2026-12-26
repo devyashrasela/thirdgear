@@ -29,7 +29,7 @@ def once(db,actor,key,payload,work):
         db.rollback()
         if getattr(exc.orig,"sqlstate","")=="23P01":
             raise AppError(409,"SLOT_UNAVAILABLE","That slot was just taken.") from None
-        raise
+        raise AppError(409,"CONFLICT","That clashes with an existing record. Refresh and try again.") from None
 
 def credits(db,en):
     used=db.scalar(select(func.count()).select_from(Booking).where(Booking.enrollment_id==en.id,Booking.kind=="lesson",Booking.status.in_((*ACTIVE,"complete","late_cancelled"))))

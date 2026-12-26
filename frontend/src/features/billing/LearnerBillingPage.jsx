@@ -42,7 +42,7 @@ export default function LearnerBillingPage() {
       <section className="stats" aria-label="My balance summary">
         <div className="stat"><h2>Total charged</h2><strong>{formatInr(billing.charged_paise)}</strong><p>Course & fees</p></div>
         <div className="stat"><h2>Total paid</h2><strong>{formatInr(billing.paid_paise)}</strong><p>Recorded receipts</p></div>
-        <div className="stat"><h2>Balance due</h2><strong>{formatInr(billing.due_paise)}</strong><p>{billing.due_paise === 0 ? 'Settled' : 'Due'}</p></div>
+        <div className="stat"><h2>Balance due</h2><strong>{formatInr(billing.due_paise)}</strong><p>{billing.due_paise < 0 ? 'Credit in your favour' : billing.due_paise === 0 ? 'Settled' : 'Due'}</p></div>
         <div className="stat"><h2>Transactions</h2><strong>{billing.charges.length + billing.payments.length}</strong><p>Charges & payments</p></div>
       </section>
 
@@ -85,7 +85,10 @@ export default function LearnerBillingPage() {
                 .map((entry) => (
                   <tr key={entry.id}>
                     <td><time>{formatIstDateTime(entry.created_at)}</time></td>
-                    <td>{entry.data?.description || '—'}</td>
+                    <td>
+                      {entry.data?.description || '—'}
+                      {entry.kind === 'payment' && entry.data?.method && <small> {entry.data.method.toUpperCase()} {entry.data.reference || ''}</small>}
+                    </td>
                     <td><StatusBadge tone={entry.kind === 'payment' ? 'ok' : 'neutral'}>{entry.kind}</StatusBadge></td>
                     <td><strong>{formatInr(entry.data?.amount_paise)}</strong></td>
                   </tr>

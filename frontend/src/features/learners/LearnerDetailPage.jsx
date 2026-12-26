@@ -8,6 +8,7 @@ import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 import { EnrolAndLogin } from './EnrolAndLogin.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
@@ -125,7 +126,7 @@ export default function LearnerDetailPage() {
                 onClick={() => updateMutation.mutate({ licence_holder: !learner.licence_holder })}
                 disabled={updateMutation.isPending}
               >
-                {learner.licence_holder ? 'Mark as new learner' : 'Mark as licence holder'}
+                {learner.licence_holder ? 'Remove driving licence' : 'Mark as driving licence holder'}
               </Button>
             </div>
           </form>
@@ -193,6 +194,8 @@ export default function LearnerDetailPage() {
             </table>
           )}
         </Panel>
+
+        <DocumentFiles base={`/learners/${learnerId}`} />
 
         <EnrolAndLogin learnerId={learnerId} />
 

@@ -27,6 +27,7 @@ from shared.workflows.graph import LessonProposal, WorkflowError, WorkflowReply
 from voice.language import (
     LANGUAGES,
     PHRASES,
+    VARIANTS,
     confirmation_reply,
     redact_codes,
     rupees,
@@ -74,6 +75,8 @@ class CallController:
         self.identity = self.session.identity
         self.language = language
         self._say = say
+        self._said: dict[tuple[str, str], int] = {}
+        self.facts = ""
         self._on_identity_change = on_identity_change
         self._on_language_change = on_language_change
         self._on_end_call = on_end_call
@@ -106,7 +109,19 @@ class CallController:
         return self.identity.to_context(intent_id=intent_id or uuid4().hex)
 
     def phrase(self, key: str, **values: str) -> str:
-        return PHRASES[self.language][key].format(**values)
+        options = (PHRASES[self.language][key], *VARIANTS.get(self.language, {}).get(key, ()))
+        used = self._said.get((self.language, key), 0)
+        self._said[(self.language, key)] = used + 1
+        return options[used % len(options)].format(**values)
+
+    async def load_facts(self) -> None:
+        """Fetch courses and school details up front, so common questions need no tool call."""
+        try:
+            school, courses = await self.school_info(), await self.list_courses()
+        except (ApiClientError, httpx.HTTPError, ValidationError) as exc:
+            logger.warning("School facts unavailable error=%s", type(exc).__name__)
+            return
+        self.facts = f"School: {school}\nCourses: {courses}"
 
     def say(self, text: str) -> Any:
         if self.ended:
@@ -138,7 +153,7 @@ class CallController:
         code = language.strip().lower()
         code = {name.lower(): key for key, name in LANGUAGES.items()}.get(code, code)
         if code not in LANGUAGES:
-            return "Only Hindi, Marathi and English are supported."
+            return "Only Hinglish, Hindi, Marathi and English are supported."
         self.language = code
         if self._on_language_change:
             self._on_language_change(code)
@@ -496,6 +511,7 @@ class CallController:
         if own:
             last = " ".join(number[-4:])
             return {
+                "mix": f"आपका यही number, last में {last}",
                 "hi": f"जिस नंबर से आप कॉल कर रहे हैं, आखिर में {last}",
                 "mr": f"तुम्ही ज्या नंबरवरून कॉल करत आहात, शेवटी {last}",
                 "en": f"the number you are calling from, ending {last}",
@@ -507,15 +523,21 @@ class CallController:
         lang = self.language
         extras = [a["pickup_area"].strip(), a["preferred_time"].strip()]
         if a["trial_requested"]:
-            extras.append({"hi": "ट्रायल लेसन", "mr": "ट्रायल लेसन", "en": "a trial lesson"}[lang])
+            trial = {"mix": "trial lesson", "hi": "ट्रायल लेसन", "mr": "ट्रायल लेसन", "en": "a trial lesson"}
+            extras.append(trial[lang])
         if a["woman_instructor"]:
-            extras.append(
-                {"hi": "महिला प्रशिक्षक", "mr": "महिला प्रशिक्षक", "en": "a woman instructor"}[lang]
-            )
+            woman = {
+                "mix": "lady instructor",
+                "hi": "महिला प्रशिक्षक",
+                "mr": "महिला प्रशिक्षक",
+                "en": "a woman instructor",
+            }
+            extras.append(woman[lang])
         if a["has_learner_licence"] is not None:
             yes = a["has_learner_licence"]
             extras.append(
                 {
+                    "mix": f"learner licence {'है' if yes else 'नहीं है'}",
                     "hi": f"लर्नर लाइसेंस {'है' if yes else 'नहीं है'}",
                     "mr": f"लर्नर लायसन्स {'आहे' if yes else 'नाही'}",
                     "en": f"{'has a' if yes else 'no'} learner's licence",
@@ -524,6 +546,10 @@ class CallController:
         more = ", ".join(x for x in extras if x)
         more = f", {more}" if more else ""
         return {
+            "mix": (
+                f"तो मैं note कर रही हूँ: {a['name']}, {course} course, {contact}{more}। "
+                "Office ये details रखेगा और आपको call करेगा।"
+            ),
             "hi": (
                 f"मैं यह पूछताछ दर्ज करूँगी: नाम {a['name']}, कोर्स {course}, फ़ोन {contact}{more}। "
                 "आपकी सहमति से ऑफ़िस ये जानकारी रखेगा और आपको कॉल करेगा।"
@@ -553,6 +579,7 @@ class CallController:
         contact = self._contact(number, own)
         self._read_back(
             {
+                "mix": f"मैं office को बोल देती हूँ कि {contact} पर call back करें।",
                 "hi": f"मैं ऑफ़िस से {contact} पर कॉल-बैक की अर्ज़ी दर्ज करूँगी।",
                 "mr": f"मी ऑफिसकडून {contact} वर कॉल-बॅकची विनंती नोंदवणार.",
                 "en": f"I will ask the office to call you back on {contact}.",
@@ -706,11 +733,13 @@ class CallController:
         who = ", ".join(x for x in (p.instructor_name, p.vehicle_label) if x)
         if p.action == "book_lesson":
             pickup = {
+                "mix": ("घर से pick-up के साथ", "pick-up के बिना"),
                 "hi": ("घर से पिक-अप के साथ", "बिना पिक-अप"),
                 "mr": ("घरून पिक-अपसह", "पिक-अपशिवाय"),
                 "en": ("with home pick-up", "without pick-up"),
             }[lang][0 if p.pickup_requested else 1]
             return {
+                "mix": f"तो नया lesson {when}, {who}, {pickup}। इसमें आपका 1 lesson use होगा।",
                 "hi": f"नई लेसन {when}, {who}, {pickup}। इसमें आपकी 1 लेसन लगेगी।",
                 "mr": f"नवीन लेसन {when}, {who}, {pickup}. यात तुमची 1 लेसन वापरली जाईल.",
                 "en": f"New lesson on {when}, {who}, {pickup}. It uses 1 lesson.",
@@ -718,12 +747,19 @@ class CallController:
         if p.action == "move_lesson":
             old = spoken_when(p.previous_starts_at, lang)
             return {
+                "mix": f"आपका {old} वाला lesson shift होकर {when} होगा, {who}। कोई lesson नहीं कटेगा।",
                 "hi": f"आपकी {old} वाली लेसन बदलकर {when} होगी, {who}। कोई लेसन नहीं कटेगी।",
                 "mr": f"तुमची {old} ची लेसन बदलून {when} होईल, {who}. लेसन कापली जाणार नाही.",
                 "en": f"Your lesson moves from {old} to {when}, {who}. No lesson is lost.",
             }[lang]
         cost = p.credit_cost
         return {
+            "mix": f"{when} वाला lesson cancel होगा। "
+            + (
+                f"तीन घंटे से कम बचे हैं, तो आपका {cost} lesson कट जाएगा।"
+                if cost
+                else "आपका कोई lesson नहीं कटेगा।"
+            ),
             "hi": f"{when} की लेसन रद्द होगी। "
             + (
                 f"तीन घंटे से कम बचे हैं, इसलिए आपकी {cost} लेसन कट जाएगी।"

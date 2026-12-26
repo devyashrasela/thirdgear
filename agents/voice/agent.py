@@ -29,6 +29,7 @@ def build_instructions(controller: CallController) -> str:
         f"Current language: {LANGUAGES[controller.language]}.\n"
         f"Now in India: {now:%A %d %B %Y, %H:%M}. Today is {now:%Y-%m-%d}.\n"
         f"{status}"
+        + (f"\n\nSchool facts (already looked up)\n{controller.facts}" if controller.facts else "")
     )
 
 
@@ -50,7 +51,7 @@ def build_tools(controller: CallController) -> list:
         """Switch the spoken language. Use when the caller asks for or starts speaking another.
 
         Args:
-            language: "hi" for Hindi, "mr" for Marathi, "en" for English.
+            language: "mix" for Hinglish, "hi" for Hindi, "mr" for Marathi, "en" for English.
         """
         return await controller.run_tool("set_language", language=language)
 

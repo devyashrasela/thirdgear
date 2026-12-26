@@ -19,6 +19,7 @@ from app.models import (
     Enrollment,
     Entry,
     Instructor,
+    Learner,
     Notice,
     Vehicle,
     now,
@@ -368,7 +369,7 @@ def credit_summary(db: Session, enrollment: Enrollment) -> dict[str, int]:
 
 
 def _describe_booking(db: Session, row: Booking, *, clock_now: datetime | None = None) -> dict[str, object]:
-    from app.models import Learner, public
+    from app.models import public
 
     current = clock_now if clock_now is not None else now()
     return {
@@ -497,6 +498,7 @@ def create_booking_tx(
     db.add(row)
     db.flush()
     if extra:
+        get(db, Learner, enrollment.learner_id, lock=True)
         _, cgst, sgst = included_gst(price, gst_rate_percent)
         db.add(
             Entry(
@@ -743,14 +745,35 @@ def replacement_vehicle(db: Session, row: Booking) -> Vehicle | None:
 
 
 def _void_extra_charge(db: Session, row: Booking) -> None:
-    for entry in db.scalars(select(Entry).where(Entry.kind == "charge")):
-        if entry.data.get("booking_id") == row.id and entry.data.get("amount_paise"):
-            entry.data = {
-                **entry.data,
-                "voided_paise": entry.data["amount_paise"],
-                "amount_paise": 0,
-                "description": entry.data["description"] + " (cancelled, not charged)",
-            }
+    """Credit the charge back. The original stays, so payment history is unchanged."""
+    get(db, Learner, row.learner_id, lock=True)
+    charges = list(
+        db.scalars(
+            select(Entry).where(Entry.kind == "charge", Entry.learner_id == row.learner_id)
+        )
+    )
+    already = {entry.data.get("reverses") for entry in charges}
+    for entry in charges:
+        data = entry.data
+        if data.get("booking_id") != row.id or data.get("amount_paise", 0) <= 0:
+            continue
+        if entry.id in already:
+            continue
+        db.add(
+            Entry(
+                kind="charge",
+                learner_id=row.learner_id,
+                author=entry.author,
+                data={
+                    **data,
+                    "amount_paise": -data["amount_paise"],
+                    "government_paise": -data.get("government_paise", 0),
+                    "gst_paise": -data.get("gst_paise", 0),
+                    "description": "Cancelled: " + data["description"],
+                    "reverses": entry.id,
+                },
+            )
+        )
 
 
 def _release_test_attempt(db: Session, row: Booking) -> None:

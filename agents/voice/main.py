@@ -24,6 +24,7 @@ from shared.providers.groq_llm import PooledGroqLLM
 from shared.settings import AgentSettings
 from voice.agent import ReceptionistAgent
 from voice.controller import CallController
+from voice.language import speech_language
 
 # Use the operating system's certificate store, as the API client already does.
 truststore.inject_into_ssl()
@@ -53,7 +54,7 @@ def build_session(cfg: AgentSettings, vad) -> tuple[AgentSession, cartesia.TTS]:
         api_key=cfg.cartesia_api_key.get_secret_value(),
         model=cfg.cartesia_model,
         voice=cfg.cartesia_voice_id,
-        language=cfg.voice_default_language,
+        language=speech_language(cfg.voice_default_language),
     )
     session = AgentSession(
         vad=vad,
@@ -63,6 +64,8 @@ def build_session(cfg: AgentSettings, vad) -> tuple[AgentSession, cartesia.TTS]:
             language_hint=["hi", "mr", "en"],
             numerals=True,
             mip_opt_out=True,
+            keyterm=["ThirdGear", "learner licence", "lesson", "booking", "pickup", "scooter"],
+            eot_timeout_ms=3000,
         ),
         llm=PooledGroqLLM(cfg.groq_api_keys.get_secret_value(), model=cfg.groq_model),
         tts=tts,
@@ -94,7 +97,7 @@ async def entrypoint(ctx: JobContext) -> None:
         return task
 
     def on_language(code: str) -> None:
-        tts.update_options(language=code)
+        tts.update_options(language=speech_language(code))
         if agent:
             later(agent.refresh())
 
@@ -193,6 +196,12 @@ async def entrypoint(ctx: JobContext) -> None:
         record=False,  # transcripts hold personal details
     )
     controller.speak("greeting")
+
+    async def preload() -> None:
+        await controller.load_facts()
+        await agent.refresh()
+
+    later(preload())
     later(time_limit())
 
 

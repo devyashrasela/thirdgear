@@ -66,7 +66,10 @@ class PooledGroqLLM(llm.LLM):
             ),
         )
         self._openai.append(client)
-        return groq.LLM(model=self._model, api_key=slot.api_key, client=client)
+        options: dict[str, Any] = {"temperature": 0.6}
+        if self._model.startswith("openai/gpt-oss"):
+            options["reasoning_effort"] = "low"  # a phone reply must start quickly
+        return groq.LLM(model=self._model, api_key=slot.api_key, client=client, **options)
 
     def client_for(self, slot: KeySlot) -> llm.LLM:
         if slot.index not in self._clients:

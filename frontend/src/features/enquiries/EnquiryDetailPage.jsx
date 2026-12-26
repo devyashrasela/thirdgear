@@ -75,6 +75,16 @@ export default function EnquiryDetailPage() {
     onError: (err) => setActionError(err.message || 'Could not convert enquiry.'),
   })
 
+  const stageMutation = useMutation({
+    mutationFn: (stage) => apiRequest(`/enquiries/${enquiryId}`, { method: 'PATCH', token, body: { stage } }),
+    onSuccess: (res) => {
+      setActionError('')
+      setActionSuccess(res.stage === 'lost' ? 'Marked as lost.' : 'Enquiry reopened.')
+      queryClient.invalidateQueries({ queryKey: ['enquiries'] })
+    },
+    onError: (err) => setActionError(err.message || 'Could not update the enquiry.'),
+  })
+
   if (enquiryQuery.isPending) return <PageLoading />
   if (enquiryQuery.isError) {
     return <Feedback title="Couldn’t load enquiry" description={enquiryQuery.error.message} action="Back to enquiries" to="/app/enquiries" />
@@ -103,12 +113,22 @@ export default function EnquiryDetailPage() {
           <dl className="detail-list">
             <div><dt>Stage</dt><dd>{enquiry.stage}</dd></div>
             <div><dt>Next follow-up</dt><dd>{formatIstDate(enquiry.follow_up)}</dd></div>
-            <div><dt>Notes</dt><dd>{enquiry.notes || '—'}</dd></div>
+            <div><dt>Notes</dt><dd className="notes-lines">{enquiry.notes || '—'}</dd></div>
           </dl>
-          {enquiry.stage !== 'converted' && (
+          {enquiry.stage === 'lost' && (
+            <div className="panel-footer">
+              <Button variant="secondary" onClick={() => stageMutation.mutate('contacted')} disabled={stageMutation.isPending}>
+                Reopen enquiry
+              </Button>
+            </div>
+          )}
+          {enquiry.stage !== 'converted' && enquiry.stage !== 'lost' && (
             <div className="panel-footer">
               <Button variant="primary" onClick={() => convertMutation.mutate()} disabled={convertMutation.isPending}>
                 {convertMutation.isPending ? 'Converting…' : 'Convert to enrollment'}
+              </Button>
+              <Button variant="secondary" onClick={() => stageMutation.mutate('lost')} disabled={stageMutation.isPending}>
+                Mark as lost
               </Button>
             </div>
           )}
@@ -133,7 +153,7 @@ export default function EnquiryDetailPage() {
           </form>
         </Panel>
 
-        {enquiry.stage !== 'converted' && (
+        {enquiry.stage !== 'converted' && enquiry.stage !== 'lost' && (
           <Panel title="Book trial lesson" description="Pick a free time">
             <div className="stack-form">
               <label className="checkbox-field">

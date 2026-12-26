@@ -7,11 +7,53 @@ The agent is a woman: Hindi and Marathi use feminine first-person forms.
 import re
 from datetime import datetime, timedelta, timezone
 
-LANGUAGES = {"hi": "Hindi", "mr": "Marathi", "en": "English"}
+LANGUAGES = {"mix": "Hinglish", "hi": "Hindi", "mr": "Marathi", "en": "English"}
+
+
+def speech_language(code: str) -> str:
+    """The language code the voice engine understands. Hinglish is spoken by the Hindi voice."""
+    return "hi" if code == "mix" else code
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
 PHRASES: dict[str, dict[str, str]] = {
+    "mix": {
+        "greeting": (
+            "Hello! ThirdGear Driving School से मैं AI assistant बोल रही हूँ। "
+            "Hindi, English, मराठी, जो comfortable लगे। बताइए, क्या चल रहा है?"
+        ),
+        "enter_code": (
+            "Phone के keypad पर अपना 6 digit का code दबाइए, बोलिए मत। "
+            "Code website के account page पर मिलेगा।"
+        ),
+        "code_by_keypad": "Safety के लिए मैं बोला हुआ code नहीं लेती, keypad पर दबा दीजिए।",
+        "verified": "Perfect, पहचान हो गई। बताइए, क्या करना है?",
+        "bad_code": "ये code match नहीं हुआ, या expire हो गया है। एक बार फिर दबाइए।",
+        "locked": "अभी code check नहीं हो पा रहा। थोड़ी देर में call कीजिए, या office से call back के लिए 0 दबाइए।",
+        "verify_down": "अभी system से connect नहीं हो पा रहा, थोड़ी देर में try करते हैं।",
+        "expired": "Session time out हो गया, अपना 6 digit code एक बार फिर दबाइए।",
+        "ask_confirm": "कर दूँ? हाँ बोलिए या 1 दबाइए, नहीं तो 2।",
+        "one_moment": "बस एक second।",
+        "declined": "कोई बात नहीं, मैंने कुछ change नहीं किया।",
+        "too_late": "Confirm करने का time निकल गया। एक बार फिर बता दीजिए क्या करना है।",
+        "uncertain": "मुझे पक्का नहीं पता चला कि हुआ या नहीं। दोबारा try करने के लिए हाँ बोलिए, या 2 दबाइए।",
+        "failed": "Sorry, ये नहीं हो पाया। आपका पुराना record वैसा ही है।",
+        "booked": "हो गया! आपका lesson {when} को book है।",
+        "rescheduled": "हो गया! आपका lesson अब {when} को है।",
+        "cancelled": "आपका {when} वाला lesson cancel कर दिया है।",
+        "late_cancelled": "आपका {when} वाला lesson cancel हो गया, पर वो used count होगा।",
+        "conflict": "Oh, वो time अभी बदल गया, तो मैंने कुछ change नहीं किया। दूसरे slots देखूँ?",
+        "no_credits": "इस course के सारे lessons हो चुके हैं। Extra lesson के लिए office help करेगा।",
+        "rejected": "ये change phone पर नहीं हो सकता, lesson वैसा ही है। Office से call back चाहिए?",
+        "enquiry_done": "Done! आपकी details आ गई हैं, office आपको call करेगा।",
+        "callback_done": "ठीक है, call back की request डाल दी है। Office आपको call करेगा।",
+        "llm_down": "Sorry, मेरी तरफ़ थोड़ी दिक्कत आ गई। एक बार फिर बोलेंगे? या 0 दबाइए, office call करेगा।",
+        "still_there": "Hello, आप line पर हैं?",
+        "idle_bye": "आवाज़ नहीं आ रही, तो मैं call रख रही हूँ। Bye!",
+        "time_warning": "Call का time बस खत्म होने वाला है, कोई last बात?",
+        "time_up": "Call का time पूरा हो गया। Thank you, bye!",
+        "goodbye": "Thank you, bye! Drive safe.",
+    },
     "hi": {
         "greeting": (
             "नमस्ते! थर्डगियर ड्राइविंग स्कूल में आपका स्वागत है। मैं यहाँ की AI सहायक हूँ। "
@@ -152,6 +194,30 @@ PHRASES: dict[str, dict[str, str]] = {
     },
 }
 
+# Said instead of the usual phrase when the same one comes up again in a call.
+VARIANTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "mix": {
+        "ask_confirm": ("तो पक्का कर दूँ? हाँ या ना?", "Confirm करूँ इसे?"),
+        "declined": ("ठीक है, छोड़ देते हैं।", "Sure, वैसा ही रहने देती हूँ।"),
+        "one_moment": ("हाँ, बस हो ही रहा है।", "एक minute, कर रही हूँ।"),
+        "llm_down": ("आवाज़ थोड़ी अटक गई, फिर से बताइए?",),
+    },
+    "hi": {
+        "ask_confirm": ("तो पक्का कर दूँ? हाँ या नहीं?",),
+        "declined": ("ठीक है, इसे रहने देते हैं।",),
+        "one_moment": ("बस हो ही रहा है।",),
+    },
+    "mr": {
+        "ask_confirm": ("मग नक्की करू ना? हो की नाही?",),
+        "declined": ("ठीक आहे, राहू देते.",),
+    },
+    "en": {
+        "ask_confirm": ("So, shall I do it?",),
+        "declined": ("No problem, leaving it as it is.",),
+        "one_moment": ("Nearly there.",),
+    },
+}
+
 _WEEKDAYS = {
     "hi": ("सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"),
     "mr": ("सोमवार", "मंगळवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "रविवार"),
@@ -174,14 +240,16 @@ _MONTHS = {
 def spoken_when(value: datetime, language: str) -> str:
     """Absolute IST date and time, worded for speech."""
     local = value.astimezone(IST)
-    day = _WEEKDAYS[language][local.weekday()]
-    month = _MONTHS[language][local.month - 1]
+    # Hinglish says days and months in English.
+    names = "en" if language == "mix" else language
+    day = _WEEKDAYS[names][local.weekday()]
+    month = _MONTHS[names][local.month - 1]
     hour = local.hour % 12 or 12
     clock = f"{hour}:{local.minute:02d}" if local.minute else str(hour)
     if language == "en":
         return f"{day} {local.day} {month} at {clock} {'AM' if local.hour < 12 else 'PM'}"
     hour24 = local.hour
-    if language == "hi":
+    if language in ("hi", "mix"):
         part = "सुबह" if hour24 < 12 else "दोपहर" if hour24 < 16 else "शाम"
         return f"{day} {local.day} {month}, {part} {clock} बजे"
     part = "सकाळी" if hour24 < 12 else "दुपारी" if hour24 < 16 else "संध्याकाळी"
@@ -225,6 +293,9 @@ def confirmation_reply(text: str, *, cancelling: bool = False) -> str:
     words = [w for w in _SPLIT.split(text.lower().replace("’", "'")) if w]
     if not words:
         return "other"
+    # "कर दो ना" is a yes: a closing "na" after agreement only adds emphasis.
+    if len(words) > 1 and words[-1] in ("na", "ना") and any(w in _YES | _FILLER for w in words[:-1]):
+        words = words[:-1]
     negative = _NO - _CANCEL_WORDS if cancelling else _NO
     filler = _FILLER | (_CANCEL_WORDS if cancelling else set())
     if any(w in negative for w in words):

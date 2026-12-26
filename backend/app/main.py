@@ -18,7 +18,7 @@ from app.core.errors import (
     register_error_handlers,
 )
 from app.core.settings import Settings
-from app.routers import management, operations
+from app.routers import files, management, operations
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +89,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(management.router, prefix="/api/v1")
     app.include_router(operations.router, prefix="/api/v1")
+    app.include_router(files.router, prefix="/api/v1")
     from app.routers import records
     app.include_router(records.router, prefix="/api/v1")
     return app

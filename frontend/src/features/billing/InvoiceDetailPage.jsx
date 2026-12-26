@@ -18,6 +18,12 @@ export default function InvoiceDetailPage() {
     enabled: Boolean(token && invoiceId),
   })
 
+  const schoolQuery = useQuery({
+    queryKey: ['school'],
+    queryFn: () => apiRequest('/school', { token }),
+    enabled: Boolean(token),
+  })
+
   if (invoiceQuery.isPending) return <PageLoading />
   if (invoiceQuery.isError) {
     return (
@@ -39,7 +45,7 @@ export default function InvoiceDetailPage() {
       <div className="page-heading">
         <div>
           <h1>Invoice #{invoice.id.slice(0, 8).toUpperCase()}</h1>
-          <p>FirstGear Driving School · Pune · Issued {formatIstDateTime(invoice.created_at)}</p>
+          <p>{[schoolQuery.data?.name, schoolQuery.data?.city].filter(Boolean).join(' · ')} · Issued {formatIstDateTime(invoice.created_at)}</p>
         </div>
         <div className="dashboard-actions">
           <Button variant="secondary" to={user?.role === 'learner' ? '/me/billing' : '/app/billing'}>
@@ -73,11 +79,16 @@ export default function InvoiceDetailPage() {
             </tr>
           </thead>
           <tbody>
-            {[...(data.charges ?? []), ...(data.payments ?? [])].map((entry) => (
+            {[...(data.charges ?? []), ...(data.payments ?? [])]
+              .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+              .map((entry) => (
               <tr key={entry.id}>
                 <td><time>{formatIstDateTime(entry.created_at)}</time></td>
                 <td>{entry.kind}</td>
-                <td>{entry.data?.description || '—'}</td>
+                <td>
+                  {entry.data?.description || '—'}
+                  {entry.kind === 'payment' && entry.data?.method && <small> {entry.data.method.toUpperCase()} {entry.data.reference || ''}</small>}
+                </td>
                 <td>{formatInr(entry.data?.amount_paise)}</td>
               </tr>
             ))}
