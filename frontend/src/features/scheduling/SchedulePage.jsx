@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CalendarPlus, Sparkles } from 'lucide-react'
+import { CalendarPlus } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -187,7 +187,7 @@ export default function SchedulePage() {
         {office && (
           <div className="dashboard-actions cal-actions">
             <Button onClick={() => setOpen({ absence: true })}>Record absence</Button>
-            <Button onClick={() => setPlanning(!planning)} aria-expanded={planning}><Sparkles size={15} aria-hidden="true" /> Auto-schedule</Button>
+            <Button onClick={() => setPlanning(!planning)} aria-expanded={planning}>Auto-schedule</Button>
             <Button variant="primary" onClick={() => setOpen({ book: { day, instructorId, learnerId } })}><CalendarPlus size={15} aria-hidden="true" /> Book a lesson</Button>
           </div>
         )}
