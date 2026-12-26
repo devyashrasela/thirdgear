@@ -19,6 +19,7 @@ export default function CoursesPage() {
   const [lessons, setLessons] = useState('20')
   const [vehicleClass, setVehicleClass] = useState('car')
   const [description, setDescription] = useState('')
+  const [extraRupees, setExtraRupees] = useState('')
   const [formError, setFormError] = useState('')
 
   const coursesQuery = useQuery({
@@ -32,10 +33,22 @@ export default function CoursesPage() {
     onSuccess: () => {
       setName('')
       setDescription('')
+      setExtraRupees('')
       setFormError('')
       queryClient.invalidateQueries({ queryKey: ['courses'] })
     },
     onError: (err) => setFormError(err.message || 'Could not create course.'),
+  })
+
+  const feeMutation = useMutation({
+    mutationFn: ({ id, paise }) =>
+      apiRequest(`/courses/${id}`, { method: 'PATCH', token, body: { extra_lesson_paise: paise } }),
+    onSuccess: () => {
+      setFormError('')
+      queryClient.invalidateQueries({ queryKey: ['courses'] })
+      queryClient.invalidateQueries({ queryKey: ['enrollments'] })
+    },
+    onError: (err) => setFormError(err.message || 'Could not save the fee.'),
   })
 
   if (coursesQuery.isPending) return <PageLoading />
@@ -68,6 +81,7 @@ export default function CoursesPage() {
                   lessons: Number(lessons),
                   vehicle_class: vehicleClass,
                   description: description.trim(),
+                  extra_lesson_paise: extraRupees ? Math.round(Number(extraRupees) * 100) : null,
                 })
               }}
             >
@@ -88,6 +102,10 @@ export default function CoursesPage() {
                 <span>Included lessons</span>
                 <input required type="number" min="1" max="100" value={lessons} onChange={(e) => setLessons(e.target.value)} />
               </label>
+              <label className="field">
+                <span>Extra lesson fee (INR, blank for the standard fee)</span>
+                <input type="number" min="1" step="0.01" value={extraRupees} onChange={(e) => setExtraRupees(e.target.value)} />
+              </label>
               <SearchSelect label="Vehicle class" value={vehicleClass} onChange={setVehicleClass}>
                 <option value="car">Car</option>
                 <option value="scooter">Scooter</option>
@@ -104,6 +122,7 @@ export default function CoursesPage() {
         )}
 
         <Panel title="Course catalogue" description={`${courses.length} active packages`}>
+          {isOwner && formError && <p className="form-error" role="alert">{formError}</p>}
           {courses.length === 0 ? (
             <Feedback title="No courses configured" />
           ) : (
@@ -114,6 +133,7 @@ export default function CoursesPage() {
                   <th scope="col">Class</th>
                   <th scope="col">Lessons</th>
                   <th scope="col">Fee</th>
+                  <th scope="col">Extra lesson</th>
                 </tr>
               </thead>
               <tbody>
@@ -126,6 +146,33 @@ export default function CoursesPage() {
                     <td><StatusBadge tone="neutral">{course.vehicle_class}</StatusBadge></td>
                     <td>{course.lessons} × {course.lesson_minutes} min</td>
                     <td><strong>{formatInr(course.fee_paise)}</strong></td>
+                    <td>
+                      {isOwner ? (
+                        <form
+                          className="flex flex-wrap items-end gap-2"
+                          onSubmit={(e) => {
+                            e.preventDefault()
+                            const rupees = new FormData(e.currentTarget).get('fee')
+                            feeMutation.mutate({ id: course.id, paise: Math.round(Number(rupees) * 100) })
+                          }}
+                        >
+                          <input
+                            key={course.extra_lesson_paise}
+                            name="fee"
+                            aria-label={`Extra lesson fee for ${course.name} (INR)`}
+                            required
+                            type="number"
+                            min="1"
+                            step="0.01"
+                            className="w-28"
+                            defaultValue={course.extra_lesson_paise / 100}
+                          />
+                          <Button type="submit" disabled={feeMutation.isPending}>Save</Button>
+                        </form>
+                      ) : (
+                        formatInr(course.extra_lesson_paise)
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

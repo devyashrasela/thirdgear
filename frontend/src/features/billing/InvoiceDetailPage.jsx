@@ -39,12 +39,19 @@ export default function InvoiceDetailPage() {
   const invoice = invoiceQuery.data
   const data = invoice.data ?? {}
   const tax = data.tax ?? {}
+  // Without a GSTIN the school cannot issue a tax invoice, so no tax is shown.
+  const registered = Boolean(tax.gstin)
+  const half = typeof tax.rate_percent === 'number' ? ` (${tax.rate_percent / 2}%)` : ''
+  const lines = new Map((tax.lines ?? []).map((line) => [line.charge_id, line]))
+  // Invoices issued before lines were stored show only what each charge recorded.
+  const lineGst = (entry) => lines.get(entry.id)?.gst_paise ?? (entry.data?.gst_paise || null)
+  const money = (paise) => (paise == null ? '—' : formatInr(paise))
 
   return (
     <>
       <div className="page-heading">
         <div>
-          <h1>Invoice #{data.number ?? invoice.id.slice(0, 8).toUpperCase()}</h1>
+          <h1>{registered ? 'Invoice' : 'Bill'} #{data.number ?? invoice.id.slice(0, 8).toUpperCase()}</h1>
           <p>{[schoolQuery.data?.name, schoolQuery.data?.city].filter(Boolean).join(' · ')} · Issued {formatIstDateTime(invoice.created_at)}</p>
         </div>
         <div className="dashboard-actions">
@@ -57,12 +64,17 @@ export default function InvoiceDetailPage() {
         </div>
       </div>
 
-      <Panel title={data.name || 'Learner invoice'} description={`Invoice ID: ${invoice.id}`}>
+      <Panel title={data.name || 'Learner invoice'} description={`${data.course ? `${data.course} only · ` : ''}Invoice ID: ${invoice.id}`}>
+        {!registered && <p>No school GSTIN is configured, so this is not a tax invoice.</p>}
         <dl className="detail-list">
-          <div><dt>School GSTIN</dt><dd>{tax.gstin || 'Not set'}</dd></div>
-          <div><dt>School fees, taxable value</dt><dd>{formatInr(tax.taxable_paise)}</dd></div>
-          <div><dt>CGST ({tax.rate_percent / 2}%)</dt><dd>{formatInr(tax.cgst_paise)}</dd></div>
-          <div><dt>SGST ({tax.rate_percent / 2}%)</dt><dd>{formatInr(tax.sgst_paise)}</dd></div>
+          {registered && (
+            <>
+              <div><dt>School GSTIN</dt><dd>{tax.gstin}</dd></div>
+              <div><dt>School fees, taxable value</dt><dd>{formatInr(tax.taxable_paise)}</dd></div>
+              <div><dt>CGST{half}</dt><dd>{formatInr(tax.cgst_paise)}</dd></div>
+              <div><dt>SGST{half}</dt><dd>{formatInr(tax.sgst_paise)}</dd></div>
+            </>
+          )}
           <div><dt>Government licence fees (no GST)</dt><dd>{formatInr(tax.government_paise)}</dd></div>
           <div><dt>Total charged, GST included</dt><dd><strong>{formatInr(data.charged_paise)}</strong></dd></div>
           <div><dt>Total paid</dt><dd><strong>{formatInr(data.paid_paise)}</strong></dd></div>
@@ -75,6 +87,8 @@ export default function InvoiceDetailPage() {
               <th scope="col">Date</th>
               <th scope="col">Type</th>
               <th scope="col">Description</th>
+              {registered && <th scope="col">GST included</th>}
+              <th scope="col">Government fee</th>
               <th scope="col">Amount</th>
             </tr>
           </thead>
@@ -84,11 +98,13 @@ export default function InvoiceDetailPage() {
               .map((entry) => (
               <tr key={entry.id}>
                 <td><time>{formatIstDateTime(entry.created_at)}</time></td>
-                <td>{entry.kind}</td>
+                <td>{entry.data?.refund ? 'refund' : entry.kind}</td>
                 <td>
                   {entry.data?.description || '—'}
                   {entry.kind === 'payment' && entry.data?.method && <small> {entry.data.method.toUpperCase()} {entry.data.reference || ''}</small>}
                 </td>
+                {registered && <td>{entry.kind === 'charge' ? money(lineGst(entry)) : '—'}</td>}
+                <td>{entry.kind === 'charge' ? money(entry.data?.government_paise ?? 0) : '—'}</td>
                 <td>{formatInr(entry.data?.amount_paise)}</td>
               </tr>
             ))}

@@ -23,12 +23,17 @@ export default function BillingPage() {
   const [chargeRupees, setChargeRupees] = useState('')
   const [govRupees, setGovRupees] = useState('0')
   const [chargeDesc, setChargeDesc] = useState('Extra lesson / fee')
+  const [invoiceCourse, setInvoiceCourse] = useState('')
+  const [refundRupees, setRefundRupees] = useState('')
+  const [refundMethod, setRefundMethod] = useState('cash')
+  const [refundReference, setRefundReference] = useState('')
   const [formError, setFormError] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
 
   const paymentKey = useIntentKey()
   const chargeKey = useIntentKey()
   const invoiceKey = useIntentKey()
+  const refundKey = useIntentKey()
 
   function clearMessages() {
     setFormError('')
@@ -60,6 +65,32 @@ export default function BillingPage() {
     queryKey: ['billing', selectedLearnerId, 'invoices'],
     queryFn: () => apiRequest(`/learners/${selectedLearnerId}/invoices`, { token }),
     enabled: Boolean(token && selectedLearnerId),
+  })
+
+  const enrollmentsQuery = useQuery({
+    queryKey: ['enrollments'],
+    queryFn: () => apiRequest('/enrollments', { token }),
+    enabled: Boolean(token),
+  })
+  const courses = (enrollmentsQuery.data?.items ?? []).filter((en) => en.learner_id === selectedLearnerId)
+
+  const refundMutation = useMutation({
+    onMutate: clearMessages,
+    mutationFn: (payload) =>
+      apiRequest('/refunds', {
+        method: 'POST',
+        token,
+        headers: { 'Idempotency-Key': refundKey.keyFor(payload) },
+        body: payload,
+      }),
+    onSuccess: () => {
+      refundKey.done()
+      setRefundRupees('')
+      setRefundReference('')
+      setStatusMessage('Refund recorded.')
+      refreshMoney()
+    },
+    onError: (err) => setFormError(err.message || 'Could not record refund.'),
   })
 
   const paymentMutation = useMutation({
@@ -103,10 +134,10 @@ export default function BillingPage() {
   const invoiceMutation = useMutation({
     onMutate: clearMessages,
     mutationFn: () =>
-      apiRequest(`/learners/${selectedLearnerId}/invoices`, {
+      apiRequest(`/learners/${selectedLearnerId}/invoices${invoiceCourse ? `?enrollment_id=${invoiceCourse}` : ''}`, {
         method: 'POST',
         token,
-        headers: { 'Idempotency-Key': invoiceKey.keyFor(selectedLearnerId) },
+        headers: { 'Idempotency-Key': invoiceKey.keyFor([selectedLearnerId, invoiceCourse]) },
       }),
     onSuccess: (inv) => {
       invoiceKey.done()
@@ -134,6 +165,9 @@ export default function BillingPage() {
     setChargeRupees('')
     setGovRupees('0')
     setChargeDesc('Extra lesson / fee')
+    setInvoiceCourse('')
+    setRefundRupees('')
+    setRefundReference('')
     setSearchParams({ learnerId: next })
   }
 
@@ -155,6 +189,14 @@ export default function BillingPage() {
               <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
             ))}
           </SearchSelect>
+          {courses.length > 0 && (
+            <SearchSelect label="Invoice for" hideLabel value={invoiceCourse} onChange={setInvoiceCourse}>
+              <option value="">Invoice the whole account</option>
+              {courses.map((en) => (
+                <option key={en.id} value={en.id}>Invoice {en.course} only</option>
+              ))}
+            </SearchSelect>
+          )}
           {selectedLearnerId && (
             <Button variant="primary" onClick={() => invoiceMutation.mutate()} disabled={invoiceMutation.isPending}>
               {invoiceMutation.isPending ? 'Issuing…' : 'Issue invoice'}
@@ -196,7 +238,7 @@ export default function BillingPage() {
               >
                 <label className="field">
                   <span>Amount (INR)</span>
-                  <input required type="number" min="1" step="0.01" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
+                  <input required type="number" min="0.01" step="0.01" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
                 </label>
                 <SearchSelect label="Method" value={method} onChange={setMethod}>
                   <option value="upi">UPI</option>
@@ -216,6 +258,43 @@ export default function BillingPage() {
                 </Button>
               </form>
 
+              {billing.due_paise < 0 && (
+                <form
+                  className="stack-form"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    const paise = Math.round(Number(refundRupees) * 100)
+                    if (!window.confirm(`Record that ${formatInr(paise)} was handed back to the learner?`)) return
+                    refundMutation.mutate({
+                      learner_id: selectedLearnerId,
+                      amount_paise: paise,
+                      description: 'Refund',
+                      method: refundMethod,
+                      reference: refundReference.trim() || null,
+                    })
+                  }}
+                >
+                  <h2>Record refund</h2>
+                  <p>Up to {formatInr(-billing.due_paise)}. Hand the money back first; this only records it.</p>
+                  <label className="field">
+                    <span>Refund amount (INR)</span>
+                    <input required type="number" min="0.01" max={-billing.due_paise / 100} step="0.01" value={refundRupees} onChange={(e) => setRefundRupees(e.target.value)} />
+                  </label>
+                  <SearchSelect label="Refunded by" value={refundMethod} onChange={setRefundMethod}>
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="card">Card</option>
+                  </SearchSelect>
+                  <label className="field">
+                    <span>Reference (optional)</span>
+                    <input value={refundReference} onChange={(e) => setRefundReference(e.target.value)} />
+                  </label>
+                  <Button type="submit" variant="secondary" disabled={refundMutation.isPending}>
+                    {refundMutation.isPending ? 'Recording…' : 'Record refund'}
+                  </Button>
+                </form>
+              )}
+
               <form
                 className="stack-form"
                 onSubmit={(e) => {
@@ -231,7 +310,7 @@ export default function BillingPage() {
                 <h2>Add charge</h2>
                 <label className="field">
                   <span>Charge total (INR)</span>
-                  <input required type="number" min="1" step="0.01" value={chargeRupees} onChange={(e) => setChargeRupees(e.target.value)} placeholder="450" />
+                  <input required type="number" min="0.01" step="0.01" value={chargeRupees} onChange={(e) => setChargeRupees(e.target.value)} placeholder="450" />
                 </label>
                 <label className="field">
                   <span>Government fee included (INR)</span>
@@ -272,7 +351,7 @@ export default function BillingPage() {
                           </td>
                           <td>
                             <StatusBadge tone={entry.kind === 'payment' ? 'ok' : 'neutral'}>
-                              {entry.kind}
+                              {entry.data?.refund ? 'refund' : entry.kind}
                             </StatusBadge>
                           </td>
                           <td><strong>{formatInr(entry.data?.amount_paise)}</strong></td>
@@ -294,7 +373,8 @@ export default function BillingPage() {
                 <div className="attention-row" key={invoice.id}>
                   <div>
                     <strong>Invoice #{invoice.number ?? invoice.id.slice(0, 8).toUpperCase()}</strong>
-                    <p>{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
+                    <p>{invoice.course ? `${invoice.course} · ` : ''}{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
+                    <p>{invoice.due_paise > 0 ? `${formatInr(invoice.due_paise)} due when issued` : invoice.due_paise < 0 ? `${formatInr(-invoice.due_paise)} credit when issued` : 'Paid when issued'}</p>
                   </div>
                   <Button variant="secondary" to={`/app/invoices/${invoice.id}`}>View</Button>
                 </div>
