@@ -1,9 +1,11 @@
+from contextlib import nullcontext
 from datetime import date, datetime, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Header, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core_deps import DbSession
@@ -22,6 +24,7 @@ from app.models import (
     public,
 )
 from app.modules.fleet.papers import FIELDS, all_papers, cost_day, due_dates, save_papers
+from app.modules.fleet.fines import SWAP_KIND
 from app.modules.fleet.schemas import FineAttributionUpdate
 from app.modules.licences.rules import expiry_alert_level
 from app.modules.notifications.email import email_configured, send_due_emails
@@ -42,6 +45,11 @@ from app.modules.resources.schemas import (
 from app.jobs.reminders import enqueue_due_notices
 from app.modules.scheduling.rules import TimeInterval, intervals_overlap
 from app.modules.scheduling.service import (
+    EXCLUSION_SQLSTATE,
+    instructor_away,
+    lock_vehicle_class,
+    practice_car_note,
+    practice_vehicle_id,
     cancel_booking_tx,
     complete_booking_tx,
     course_for_booking,
@@ -272,6 +280,7 @@ def create_vehicle_block(
     background: BackgroundTasks,
 ):
     office(user)
+    lock_vehicle_class(db, get(db, Vehicle, vehicle_id).vehicle_class)
     car = get(db, Vehicle, vehicle_id, True)
     block_interval = TimeInterval(starts_at=body.starts_at, ends_at=body.ends_at)
     entry = Entry(
@@ -296,7 +305,8 @@ def create_vehicle_block(
     affected = [
         b
         for b in candidates
-        if intervals_overlap(
+        if b.ends_at > now()
+        and intervals_overlap(
             block_interval, TimeInterval(starts_at=b.starts_at, ends_at=b.ends_at)
         )
     ]
@@ -381,6 +391,29 @@ def list_absences(instructor_id: str, db: DbSession, user: Current):
     return {"items": [public(entry) for entry in rows]}
 
 
+def _switch_car(db, row) -> Vehicle | None:
+    """Put the booking in a free car, trying the next one if it is taken meanwhile."""
+    away = instructor_away(db, row)
+    taken: set[str] = set()
+    savepoint = getattr(db, "begin_nested", nullcontext)
+    while True:
+        new = replacement_vehicle(db, row, frozenset(taken))
+        if new is None:
+            return None
+        try:
+            with savepoint():
+                row.vehicle_id = new.id
+                # A new car does not bring an absent instructor back.
+                row.status = "needs_reassignment" if away else "scheduled"
+                row.version += 1
+                db.flush()
+            return new
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", "") != EXCLUSION_SQLSTATE:
+                raise
+            taken.add(new.id)
+
+
 def move_to_another_car(db, rows) -> list[dict[str, object]]:
     """Give each affected lesson another free car and tell the learner.
 
@@ -389,24 +422,35 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
     changes = []
     for row in list(rows):
         old = get(db, Vehicle, row.vehicle_id)
-        new = replacement_vehicle(db, row)
-        what = "driving test" if row.kind == "test" else "lesson"
+        what = {"test": "driving test", "trial": "trial lesson"}.get(row.kind, "lesson")
         when = f"{row.starts_at.astimezone(IST):%d %b at %H:%M} IST"
-        row.version += 1
+        new = _switch_car(db, row)
         if new:
-            row.vehicle_id = new.id
-            row.status = "scheduled"
-            db.flush()
-            message = (
-                f"{old.label} is unavailable. Your {when} {what} is now in {new.label}, "
-                "same time and instructor."
+            message = f"{old.label} is unavailable. Your {when} {what} is now in {new.label}, "
+            message += (
+                "at the same time. Reception is still arranging your instructor."
+                if row.status == "needs_reassignment"
+                else "same time and instructor."
             )
+            if row.kind == "test":
+                practised = practice_vehicle_id(db, row.learner_id, old.vehicle_class)
+                message += practice_car_note(db, practised, new)
         else:
             row.status = "needs_reassignment"
+            row.version += 1
             message = (
                 f"{old.label} is unavailable for your {when} {what}. "
                 "Reception is arranging a replacement."
             )
+        # Keeps the car a lesson was in before now, for tracing fines.
+        db.add(
+            Entry(
+                kind=SWAP_KIND,
+                vehicle_id=old.id,
+                author="system",
+                data={"booking_id": row.id, "at": now().isoformat()},
+            )
+        )
         # The prefix is what gets these emailed as well as sent on Telegram.
         db.add(
             Notice(
@@ -686,6 +730,7 @@ def breakdown(
     require(user.role in ("owner", "receptionist", "instructor"))
 
     def work():
+        lock_vehicle_class(db, get(db, Vehicle, vehicle_id).vehicle_class)
         car = get(db, Vehicle, vehicle_id, True)
         # Checked here so a retried report is answered before its lessons have moved away.
         require(

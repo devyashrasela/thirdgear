@@ -13,8 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.modules.finance.gst import included_gst
-from app.modules.fleet.papers import all_papers, due_dates
 from app.models import (
     Action,
     Booking,
@@ -27,6 +25,8 @@ from app.models import (
     Vehicle,
     now,
 )
+from app.modules.finance.gst import included_gst
+from app.modules.fleet.papers import all_papers, due_dates
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
     IST,
@@ -87,6 +87,20 @@ def lock_resources(
         locked_vehicles[veh_id] = get(db, Vehicle, veh_id, lock=True)
 
     return locked_instructors, locked_vehicles
+
+
+def lock_vehicle_class(db: Session, vehicle_class: str) -> None:
+    """Lock every car of a class in ID order, before any one of them is changed.
+
+    Two breakdowns at once would otherwise each hold one car and wait for the other.
+    """
+    ids = [v.id for v in db.scalars(select(Vehicle).where(Vehicle.vehicle_class == vehicle_class))]
+    lock_resources(db, vehicle_ids=ids)
+
+
+def instructor_away(db: Session, row: Booking) -> bool:
+    absent = _load_absences_by_instructor(db).get(row.instructor_id, frozenset())
+    return row.starts_at.astimezone(IST).date() in absent
 
 
 def _load_absences_by_instructor(db: Session) -> dict[str, frozenset[date]]:
@@ -686,7 +700,7 @@ def move_booking_tx(
         case, practised = driving_test_rules(db, row)
         require_test_date(case, new_start)
         require_practice_car(db, practised, new_veh, new_start, new_end)
-        what, note = "driving test", _practice_car_note(db, practised, new_veh)
+        what, note = "driving test", practice_car_note(db, practised, new_veh)
     row.starts_at = new_start
     row.ends_at = new_end
     row.instructor_id = new_inst.id
@@ -754,21 +768,25 @@ def course_for_booking(db: Session, row: Booking) -> Course:
     return course
 
 
-def replacement_vehicle(db: Session, row: Booking) -> Vehicle | None:
+def replacement_vehicle(
+    db: Session, row: Booking, exclude: frozenset[str] = frozenset()
+) -> Vehicle | None:
     """A free, unblocked car of the same class for the booking's exact time."""
     broken = get(db, Vehicle, row.vehicle_id)
     interval = TimeInterval(starts_at=row.starts_at, ends_at=row.ends_at)
     blocks = _load_vehicle_blocks(db)
-    candidates = sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label))
-    for vehicle in candidates:
-        if (
-            vehicle.id == broken.id
-            or vehicle.vehicle_class != broken.vehicle_class
-            or vehicle.status != "available"
-            or any(v == vehicle.id and intervals_overlap(interval, block) for v, block in blocks)
-        ):
-            continue
-        vehicle = get(db, Vehicle, vehicle.id, lock=True)
+    candidates = [
+        v.id
+        for v in sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label))
+        if v.id != broken.id
+        and v.id not in exclude
+        and v.vehicle_class == broken.vehicle_class
+        and v.status == "available"
+        and not any(c == v.id and intervals_overlap(interval, block) for c, block in blocks)
+    ]
+    # Locked in ID order; preference still follows the label.
+    _, locked = lock_resources(db, vehicle_ids=candidates)
+    for vehicle in (locked[i] for i in candidates):
         if not has_active_conflict(
             db,
             starts_at=row.starts_at,
@@ -857,7 +875,7 @@ def require_practice_car(
     require(unavailable, 409, "PRACTICE_CAR", "Choose the learner's practice vehicle.")
 
 
-def _practice_car_note(db: Session, car_id: str | None, vehicle: Vehicle) -> str:
+def practice_car_note(db: Session, car_id: str | None, vehicle: Vehicle) -> str:
     if not car_id or car_id == vehicle.id:
         return ""
     return f" This is not {get(db, Vehicle, car_id).label}, the car you practised in."
@@ -922,7 +940,7 @@ def reserve_test(
         db,
         row,
         f"Your driving test is booked for {start.astimezone(IST):%d %b at %H:%M} IST in {vehicle.label}."
-        + _practice_car_note(db, practice_car_id, vehicle),
+        + practice_car_note(db, practice_car_id, vehicle),
     )
     return row
 

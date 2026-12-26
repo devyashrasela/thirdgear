@@ -38,8 +38,8 @@ function NextLesson({ booking }) {
     <dl className="next-lesson">
       <div><dt>Date</dt><dd>{formatIstDate(booking.starts_at)}</dd></div>
       <div><dt>Time</dt><dd>{formatIstTime(booking.starts_at)} to {formatIstTime(booking.ends_at)} IST</dd></div>
-      <div><dt>Instructor</dt><dd>{booking.status === 'needs_reassignment' ? 'Being arranged' : booking.instructor_name}</dd></div>
-      <div><dt>Vehicle</dt><dd>{booking.vehicle_label}</dd></div>
+      <div><dt>Instructor</dt><dd>{booking.reassignment_reason === 'instructor' ? 'Being arranged' : booking.instructor_name}</dd></div>
+      <div><dt>Vehicle</dt><dd>{booking.reassignment_reason === 'vehicle' ? 'Being arranged' : booking.vehicle_label}</dd></div>
       <div><dt>Type</dt><dd>{KIND[booking.kind] ?? booking.kind}</dd></div>
       <div><dt>Home pick-up</dt><dd>{booking.pickup_requested ? 'Yes' : 'No'}</dd></div>
     </dl>
