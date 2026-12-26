@@ -15,12 +15,17 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    app_env: str = "development"
     jwt_secret: SecretStr | None = None
+    jwt_issuer: str = "thirdgear"
+    jwt_audience: str = "thirdgear-api"
     voice_service_key: SecretStr | None = None
     telegram_service_key: SecretStr | None = None
     database_url: SecretStr | None = None
     direct_database_url: SecretStr | None = None
     web_origin: AnyHttpUrl = AnyHttpUrl("http://localhost:5173")
+    seed_admin_email: str | None = None
+    seed_admin_password: SecretStr | None = None
 
     @field_validator("web_origin")
     @classmethod
