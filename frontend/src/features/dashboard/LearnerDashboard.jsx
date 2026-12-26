@@ -6,6 +6,7 @@ import { formatInr, formatIstDate, formatIstDateTime } from '../../utils/format.
 import { LicenceAlert } from '../licences/LicenceAlert.jsx'
 import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { BookingCard, isActive } from '../scheduling/BookingCard.jsx'
+import '../enrollment/enrollment.css'
 
 export default function LearnerDashboard() {
   const enrollments = useApi(['me', 'enrollments'], '/me/enrollments')
@@ -40,7 +41,7 @@ export default function LearnerDashboard() {
       {action.notices}
       <LicenceAlert licence={licence.data.items[0]} />
       {unsigned && (
-        <Panel title="Sign your enrolment form" description={`${unsigned.course} course`} actions={<Button variant="primary" to={`/me/forms/${unsigned.id}`}>Sign now</Button>} />
+        <Panel className="sign-reminder" title="Sign your enrolment form" description={`${unsigned.course} course`} actions={<Button variant="primary" to={`/me/forms/${unsigned.id}`}>Sign now</Button>} />
       )}
 
       <section className="stats" aria-label="Your summary">
