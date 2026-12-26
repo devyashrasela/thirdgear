@@ -156,7 +156,7 @@ export function AutoScheduler({ onPreview, onBooked, onClose, onOffer }) {
 
   useEffect(() => {
     onPreview(shown ?? null)
-  }, [shown]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shown])
 
   if (outcome) return <Outcome report={outcome} onClose={onClose} onOffer={onOffer} />
   if (settings) return <Settings onBack={() => setSettings(false)} />
