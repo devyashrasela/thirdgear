@@ -1,165 +1,450 @@
 from datetime import timedelta
 from hashlib import sha256
-from secrets import randbelow,token_urlsafe
-from fastapi import APIRouter,Header,Request
-from sqlalchemy import select
-from app.core_deps import DbSession
-from app.models import Code,Course,Enrollment,Enquiry,Entry,Instructor,Learner,Link,Revoked,User,now,public
-from app.schemas import Account,Exchange,Follow,Lead,LinkRequest,Login
-from app.scheduling import credits,once
-from app.security import Current,actor,channel,get,issue,office,passwords,require
+from secrets import randbelow, token_urlsafe
 
-router=APIRouter(tags=["School"])
-def save(db,row):
-    db.add(row);db.commit()
+from fastapi import APIRouter, Header, Request
+from sqlalchemy import select, text
+
+from app.core_deps import DbSession
+from app.models import (
+    Code,
+    Course,
+    Enquiry,
+    Enrollment,
+    Entry,
+    Learner,
+    Link,
+    Revoked,
+    User,
+    now,
+    public,
+)
+from app.scheduling import credits, once
+from app.schemas import (
+    Account,
+    CourseCreate,
+    CourseUpdate,
+    Exchange,
+    Follow,
+    Lead,
+    LearnerCreate,
+    LearnerUpdate,
+    LinkRequest,
+    Login,
+    UserUpdate,
+)
+from app.security import Current, actor, channel, get, issue, office, passwords, require
+
+router = APIRouter(tags=["School"])
+
+
+def save(db, row):
+    db.add(row)
+    db.commit()
     return public(row)
+
 
 @router.get("/school")
 def school():
-    return {"name":"FirstGear Driving School","city":"Pune","hours":"06:00–20:00 IST","platform":"ThirdGear"}
+    return {
+        "name": "FirstGear Driving School",
+        "city": "Pune",
+        "hours": "06:00–20:00 IST",
+        "platform": "ThirdGear",
+    }
+
 
 @router.post("/auth/login")
-def login(body:Login,request:Request,db:DbSession):
-    user=db.scalar(select(User).where(User.email==body.email.strip().lower()))
-    require(user and user.active and passwords.verify(body.password,user.password_hash),401,"INVALID_LOGIN","Check your email and password.")
-    return {"access_token":issue(request,user),"token_type":"bearer","user":public(user)}
+def login(body: Login, request: Request, db: DbSession):
+    user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
+    require(
+        user and user.active and passwords.verify(body.password, user.password_hash),
+        401,
+        "INVALID_LOGIN",
+        "Check your email and password.",
+    )
+    return {
+        "access_token": issue(request, user),
+        "token_type": "bearer",
+        "user": public(user),
+    }
+
 
 @router.get("/auth/me")
-def me(user:Current): return public(user)
+def me(user: Current):
+    return public(user)
+
 
 @router.post("/auth/logout")
-def logout(request:Request,user:Current,db:DbSession):
-    db.add(Revoked(token_id=request.state.claims["jti"]));db.commit()
-    return {"status":"signed_out"}
+def logout(request: Request, user: Current, db: DbSession):
+    db.add(Revoked(token_id=request.state.claims["jti"]))
+    db.commit()
+    return {"status": "signed_out"}
+
 
 @router.get("/users")
-def users(user:Current,db:DbSession):
-    require(user.role=="owner")
-    return {"items":[public(x) for x in db.scalars(select(User))]}
+def users(user: Current, db: DbSession):
+    require(user.role == "owner")
+    return {"items": [public(x) for x in db.scalars(select(User).order_by(User.email))]}
 
-@router.post("/users",status_code=201)
-def new_user(body:Account,user:Current,db:DbSession):
-    require(user.role=="owner")
-    require(not db.scalar(select(User).where(User.email==body.email.lower())),409,"EMAIL_EXISTS","This email already has an account.")
-    if body.role in ("parent","learner"): get(db,Learner,body.learner_id)
-    return save(db,User(email=body.email.lower(),name=body.name,role=body.role,learner_id=body.learner_id if body.role in ("parent","learner") else None,password_hash=passwords.hash(body.password)))
 
-@router.get("/courses",operation_id="listCourses")
-def courses(db:DbSession):
-    rows=[public(x) for x in db.scalars(select(Course).order_by(Course.created_at))]
-    return {"items":rows,"total":len(rows),"page":1,"page_size":20}
+@router.post("/users", status_code=201)
+def new_user(body: Account, user: Current, db: DbSession):
+    require(user.role == "owner")
+    email = body.email.lower()
+    require(
+        not db.scalar(select(User).where(User.email == email)),
+        409,
+        "EMAIL_EXISTS",
+        "This email already has an account.",
+    )
+    learner_id = None
+    if body.role in ("parent", "learner"):
+        require(
+            body.learner_id,
+            422,
+            "INVALID_INPUT",
+            "Select a learner profile.",
+        )
+        get(db, Learner, body.learner_id)
+        learner_id = body.learner_id
+    return save(
+        db,
+        User(
+            email=email,
+            name=body.name,
+            role=body.role,
+            learner_id=learner_id,
+            password_hash=passwords.hash(body.password),
+        ),
+    )
+
+
+@router.patch("/users/{user_id}")
+def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
+    require(user.role == "owner")
+    target = get(db, User, user_id, True)
+    if body.name is not None:
+        target.name = body.name
+    if body.role is not None:
+        target.role = body.role
+    if body.active is not None:
+        target.active = body.active
+    return save(db, target)
+
+
+@router.get("/courses", operation_id="listCourses")
+def courses(db: DbSession):
+    rows = [public(x) for x in db.scalars(select(Course).order_by(Course.created_at))]
+    return {"items": rows, "total": len(rows), "page": 1, "page_size": 20}
+
 
 @router.get("/courses/{course_id}")
-def course(course_id:str,db:DbSession): return public(get(db,Course,course_id))
+def course(course_id: str, db: DbSession):
+    return public(get(db, Course, course_id))
+
+
+@router.post("/courses", status_code=201)
+def create_course(body: CourseCreate, user: Current, db: DbSession):
+    require(user.role == "owner")
+    require(
+        not db.scalar(select(Course).where(Course.name == body.name)),
+        409,
+        "COURSE_EXISTS",
+        "A course with this name already exists.",
+    )
+    return save(db, Course(**body.model_dump()))
+
+
+@router.patch("/courses/{course_id}")
+def update_course(course_id: str, body: CourseUpdate, user: Current, db: DbSession):
+    require(user.role == "owner")
+    row = get(db, Course, course_id, True)
+    for field, value in body.model_dump(exclude_unset=True).items():
+        if field == "name" and value != row.name:
+            require(
+                not db.scalar(select(Course).where(Course.name == value)),
+                409,
+                "COURSE_EXISTS",
+                "A course with this name already exists.",
+            )
+        setattr(row, field, value)
+    return save(db, row)
+
 
 @router.get("/enquiries")
-def enquiries(db:DbSession,user:Current):
+def enquiries(db: DbSession, user: Current):
     office(user)
-    return {"items":[{**public(e),"name":l.name,"phone":l.phone,"course":c.name} for e,l,c in db.execute(select(Enquiry,Learner,Course).join(Learner,Enquiry.learner_id==Learner.id).join(Course,Enquiry.course_id==Course.id).order_by(Enquiry.created_at.desc()))]}
+    rows = db.execute(
+        select(Enquiry, Learner, Course)
+        .join(Learner, Enquiry.learner_id == Learner.id)
+        .join(Course, Enquiry.course_id == Course.id)
+        .order_by(Enquiry.created_at.desc())
+    )
+    return {
+        "items": [
+            {**public(e), "name": learner.name, "phone": learner.phone, "course": c.name}
+            for e, learner, c in rows
+        ]
+    }
 
-@router.post("/enquiries",status_code=201)
-def lead(body:Lead,request:Request,db:DbSession,idempotency_key:str=Header(),authorization:str=Header(default=""),x_agent_key:str=Header(default="")):
-    if x_agent_key: source=channel(request,x_agent_key);author=source
+
+@router.post("/enquiries", status_code=201)
+def lead(
+    body: Lead,
+    request: Request,
+    db: DbSession,
+    idempotency_key: str = Header(),
+    authorization: str = Header(default=""),
+    x_agent_key: str = Header(default=""),
+):
+    if x_agent_key:
+        source = channel(request, x_agent_key)
+        author = source
     else:
-        user=actor(request,db,authorization);office(user);source=body.source;author=user.id
+        user = actor(request, db, authorization)
+        office(user)
+        source = body.source
+        author = user.id
+
     def work():
-        get(db,Course,body.course_id)
-        person=Learner(name=body.name,phone=body.phone,pickup=body.pickup,licence_holder=body.licence_holder)
-        db.add(person);db.flush()
-        row=Enquiry(learner_id=person.id,course_id=body.course_id,source=source,notes=body.notes)
-        db.add(row);db.flush()
-        return {"id":row.id,"stage":row.stage}
-    return once(db,author,idempotency_key,["lead",body.model_dump()],work)
+        get(db, Course, body.course_id)
+        person = Learner(
+            name=body.name,
+            phone=body.phone,
+            pickup=body.pickup,
+            licence_holder=body.licence_holder,
+        )
+        db.add(person)
+        db.flush()
+        row = Enquiry(
+            learner_id=person.id,
+            course_id=body.course_id,
+            source=source,
+            notes=body.notes,
+        )
+        db.add(row)
+        db.flush()
+        return {"id": row.id, "stage": row.stage}
+
+    return once(db, author, idempotency_key, ["lead", body.model_dump()], work)
+
 
 @router.post("/enquiries/{enquiry_id}/follow-ups")
-def follow(enquiry_id:str,body:Follow,db:DbSession,user:Current):
-    office(user);row=get(db,Enquiry,enquiry_id,True)
-    row.notes=body.notes;row.follow_up=body.due
-    if row.stage=="new": row.stage="contacted"
-    return save(db,row)
+def follow(enquiry_id: str, body: Follow, db: DbSession, user: Current):
+    office(user)
+    row = get(db, Enquiry, enquiry_id, True)
+    row.notes = body.notes
+    row.follow_up = body.due
+    if row.stage == "new":
+        row.stage = "contacted"
+    return save(db, row)
+
 
 @router.post("/enquiries/{enquiry_id}/convert")
-def convert(enquiry_id:str,db:DbSession,user:Current):
-    office(user);row=get(db,Enquiry,enquiry_id,True)
-    existing=db.scalar(select(Enrollment).where(Enrollment.enquiry_id==row.id))
-    if existing: return public(existing)
-    course=get(db,Course,row.course_id)
-    require(course.name!="Refresher" or get(db,Learner,row.learner_id).licence_holder,422,"LICENCE_REQUIRED","A refresher learner needs an existing licence.")
-    en=Enrollment(enquiry_id=row.id,learner_id=row.learner_id,course_id=course.id,credits=course.lessons)
-    db.add(en);db.flush()
-    row.stage="converted"
-    db.add(Entry(kind="charge",learner_id=en.learner_id,author=user.id,data={"amount_paise":course.fee_paise,"government_paise":0,"gst_paise":0,"description":course.name,"course_id":course.id,"enrollment_id":en.id}))
-    return save(db,en)
+def convert(enquiry_id: str, db: DbSession, user: Current):
+    office(user)
+    row = get(db, Enquiry, enquiry_id, True)
+    existing = db.scalar(select(Enrollment).where(Enrollment.enquiry_id == row.id))
+    if existing:
+        return public(existing)
+    course_row = get(db, Course, row.course_id)
+    require(
+        course_row.name != "Refresher" or get(db, Learner, row.learner_id).licence_holder,
+        422,
+        "LICENCE_REQUIRED",
+        "A refresher learner needs an existing licence.",
+    )
+    en = Enrollment(
+        enquiry_id=row.id,
+        learner_id=row.learner_id,
+        course_id=course_row.id,
+        credits=course_row.lessons,
+    )
+    db.add(en)
+    db.flush()
+    row.stage = "converted"
+    db.add(
+        Entry(
+            kind="charge",
+            learner_id=en.learner_id,
+            author=user.id,
+            data={
+                "amount_paise": course_row.fee_paise,
+                "government_paise": 0,
+                "gst_paise": 0,
+                "description": course_row.name,
+                "course_id": course_row.id,
+                "enrollment_id": en.id,
+            },
+        )
+    )
+    return save(db, en)
+
 
 @router.get("/learners")
-def learners(db:DbSession,user:Current):
+def learners(db: DbSession, user: Current):
     office(user)
-    return {"items":[public(x) for x in db.scalars(select(Learner).order_by(Learner.name))]}
+    return {
+        "items": [public(x) for x in db.scalars(select(Learner).order_by(Learner.name))]
+    }
+
+
+@router.post("/learners", status_code=201)
+def create_learner(body: LearnerCreate, db: DbSession, user: Current):
+    office(user)
+    return save(db, Learner(**body.model_dump()))
+
+
+@router.get("/learners/{learner_id}")
+def learner_detail(learner_id: str, db: DbSession, user: Current):
+    office(user)
+    return public(get(db, Learner, learner_id))
+
+
+@router.patch("/learners/{learner_id}")
+def update_learner(
+    learner_id: str, body: LearnerUpdate, db: DbSession, user: Current
+):
+    office(user)
+    row = get(db, Learner, learner_id, True)
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(row, field, value)
+    return save(db, row)
+
 
 @router.get("/me/profile")
-def profile(db:DbSession,user:Current):
-    require(user.role=="learner")
-    return public(get(db,Learner,user.learner_id))
+def profile(db: DbSession, user: Current):
+    require(user.role == "learner" and user.learner_id)
+    return public(get(db, Learner, user.learner_id))
+
 
 @router.get("/enrollments")
 @router.get("/me/enrollments")
-def enrollments(db:DbSession,user:Current):
-    q=select(Enrollment)
-    if user.role=="learner":q=q.where(Enrollment.learner_id==user.learner_id)
-    else:office(user)
-    return {"items":[{**public(e),"course":get(db,Course,e.course_id).name,"name":get(db,Learner,e.learner_id).name,"remaining":credits(db,e)} for e in db.scalars(q)]}
+def enrollments(db: DbSession, user: Current):
+    q = select(Enrollment)
+    if user.role == "learner":
+        q = q.where(Enrollment.learner_id == user.learner_id)
+    else:
+        office(user)
+    return {
+        "items": [
+            {
+                **public(e),
+                "course": get(db, Course, e.course_id).name,
+                "name": get(db, Learner, e.learner_id).name,
+                "remaining": credits(db, e),
+            }
+            for e in db.scalars(q)
+        ]
+    }
+
 
 @router.post("/enrollments/{identifier}/acknowledge")
-def sign(identifier:str,db:DbSession,user:Current):
-    en=get(db,Enrollment,identifier)
-    require(user.role=="learner" and en.learner_id==user.learner_id)
-    en.signed_at=en.signed_at or now()
-    return save(db,en)
+def sign(identifier: str, db: DbSession, user: Current):
+    en = get(db, Enrollment, identifier)
+    require(user.role == "learner" and en.learner_id == user.learner_id)
+    en.signed_at = en.signed_at or now()
+    return save(db, en)
+
 
 @router.put("/learners/{identifier}/documents/{kind}")
-def document(identifier:str,kind:str,db:DbSession,user:Current):
-    office(user);require(kind in ("identity","address","photo"))
-    learner=get(db,Learner,identifier,True)
-    learner.documents={**learner.documents,kind:now().isoformat()}
-    return save(db,learner)
+def document(identifier: str, kind: str, db: DbSession, user: Current):
+    office(user)
+    require(kind in ("identity", "address", "photo"))
+    learner = get(db, Learner, identifier, True)
+    learner.documents = {**learner.documents, kind: now().isoformat()}
+    return save(db, learner)
+
 
 @router.get("/me/documents")
-def documents(db:DbSession,user:Current):return profile(db,user)["documents"]
+def documents(db: DbSession, user: Current):
+    return profile(db, user)["documents"]
+
 
 @router.post("/me/link-codes")
-def link_code(body:LinkRequest,db:DbSession,user:Current):
-    require(user.role=="learner")
-    code=str(100000+randbelow(900000)) if body.channel=="voice" else token_urlsafe(24)
-    db.add(Code(channel=body.channel,user_id=user.id,digest=sha256(code.encode()).hexdigest(),expires=now()+timedelta(minutes=5)));db.commit()
-    return {"code":code,"expires_in":300}
+def link_code(body: LinkRequest, db: DbSession, user: Current):
+    require(user.role == "learner")
+    code = (
+        str(100000 + randbelow(900000))
+        if body.channel == "voice"
+        else token_urlsafe(24)
+    )
+    db.add(
+        Code(
+            channel=body.channel,
+            user_id=user.id,
+            digest=sha256(code.encode()).hexdigest(),
+            expires=now() + timedelta(minutes=5),
+        )
+    )
+    db.commit()
+    return {"code": code, "expires_in": 300}
+
 
 @router.post("/agent/link")
 @router.post("/agent/session")
-def exchange(body:Exchange,request:Request,db:DbSession,x_agent_key:str=Header()):
-    ch=channel(request,x_agent_key)
+def exchange(
+    body: Exchange,
+    request: Request,
+    db: DbSession,
+    x_agent_key: str = Header(),
+):
+    ch = channel(request, x_agent_key)
     if body.code:
         # Serialize attempts per external identity, including parallel DTMF deliveries.
-        from sqlalchemy import text
-        db.execute(text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),{"s":ch+body.external})
-        attempts=db.scalars(select(Entry).where(Entry.kind=="auth_attempt",Entry.author==ch+body.external,Entry.created_at>now()-timedelta(minutes=5))).all()
-        require(len(attempts)<3,429,"RATE_LIMITED","Try again in five minutes.")
-        code=db.scalar(select(Code).where(Code.digest==sha256(body.code.encode()).hexdigest(),Code.channel==ch,Code.expires>now()).with_for_update())
+        db.execute(
+            text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),
+            {"s": ch + body.external},
+        )
+        attempts = db.scalars(
+            select(Entry).where(
+                Entry.kind == "auth_attempt",
+                Entry.author == ch + body.external,
+                Entry.created_at > now() - timedelta(minutes=5),
+            )
+        ).all()
+        require(len(attempts) < 3, 429, "RATE_LIMITED", "Try again in five minutes.")
+        code = db.scalar(
+            select(Code)
+            .where(
+                Code.digest == sha256(body.code.encode()).hexdigest(),
+                Code.channel == ch,
+                Code.expires > now(),
+            )
+            .with_for_update()
+        )
         if not code:
-            db.add(Entry(kind="auth_attempt",author=ch+body.external,data={}));db.commit()
-            require(False,401,"INVALID_CODE","Code expired or incorrect.")
-        user=get(db,User,code.user_id);db.delete(code)
-        link=db.scalar(select(Link).where(Link.channel==ch,Link.external==body.external))
-        if link:db.delete(link);db.flush()
-        link=Link(channel=ch,external=body.external,user_id=user.id);db.add(link);db.commit()
+            db.add(Entry(kind="auth_attempt", author=ch + body.external, data={}))
+            db.commit()
+            require(False, 401, "INVALID_CODE", "Code expired or incorrect.")
+        user = get(db, User, code.user_id)
+        db.delete(code)
+        link = db.scalar(
+            select(Link).where(Link.channel == ch, Link.external == body.external)
+        )
+        if link:
+            db.delete(link)
+            db.flush()
+        link = Link(channel=ch, external=body.external, user_id=user.id)
+        db.add(link)
+        db.commit()
     else:
-        require(ch=="telegram")
-        link=db.scalar(select(Link).where(Link.channel==ch,Link.external==body.external))
-        require(link,401,"LINK_REQUIRED","Link your account from the learner portal.")
-        user=get(db,User,link.user_id)
-    require(user.active and user.role=="learner")
-    return {"access_token":issue(request,user,link=link.id,channel=ch)}
+        require(ch == "telegram")
+        link = db.scalar(
+            select(Link).where(Link.channel == ch, Link.external == body.external)
+        )
+        require(link, 401, "LINK_REQUIRED", "Link your account from the learner portal.")
+        user = get(db, User, link.user_id)
+    require(user.active and user.role == "learner")
+    return {"access_token": issue(request, user, link=link.id, channel=ch)}
+
 
 @router.delete("/me/channels/{ch}")
-def unlink(ch:str,user:Current,db:DbSession):
-    for link in db.scalars(select(Link).where(Link.channel==ch,Link.user_id==user.id)):db.delete(link)
-    db.commit();return {"status":"unlinked"}
+def unlink(ch: str, user: Current, db: DbSession):
+    for link in db.scalars(
+        select(Link).where(Link.channel == ch, Link.user_id == user.id)
+    ):
+        db.delete(link)
+    db.commit()
+    return {"status": "unlinked"}
