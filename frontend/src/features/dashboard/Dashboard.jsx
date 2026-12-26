@@ -157,9 +157,13 @@ export default function Dashboard() {
           )}
         </Panel>
 
-        <Panel title="Expiring licences" description="Within 30 / 7 / 1 day window" actions={<span className="attention-count">{expiringLicences.length}</span>}>
-          {expiringLicences.length === 0 ? (
-            <p className="attention-action">No learner licences expiring within 30 days.</p>
+        {['owner', 'receptionist'].includes(user?.role) && <Panel title="Expiring licences" description="Expired, or expiring within 30 days" actions={<span className="attention-count">{expiringLicences.length}</span>}>
+          {expiringLicencesQuery.isPending ? (
+            <Feedback title="Loading licences…" busy />
+          ) : expiringLicencesQuery.isError ? (
+            <Feedback title="Couldn’t load licences" action="Try again" onAction={() => expiringLicencesQuery.refetch()} />
+          ) : expiringLicences.length === 0 ? (
+            <p className="attention-action">No learner licences expired or expiring within 30 days.</p>
           ) : (
             expiringLicences.slice(0, 5).map((item) => (
               <div className="attention-row" key={item.id}>
@@ -173,7 +177,12 @@ export default function Dashboard() {
               </div>
             ))
           )}
-        </Panel>
+          {expiringLicences.length > 5 && (
+            <Link className="attention-action" to="/app/licences">
+              All {expiringLicences.length} on Licences <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          )}
+        </Panel>}
       </div>
 
       {['owner', 'receptionist'].includes(user?.role) && <OfficeAlerts />}

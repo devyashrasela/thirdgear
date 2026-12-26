@@ -459,11 +459,13 @@ def list_incidents(db: DbSession, user: Current):
 
 
 @router.get("/notifications", operation_id="listNotifications")
-def my_notifications(db: DbSession, user: Current):
+def my_notifications(
+    request: Request, db: DbSession, user: Current, background: BackgroundTasks
+):
     if user.role in ("owner", "receptionist"):
         return {"items": list_notifications(db)}
     require(user.role == "learner" and user.learner_id)
-    enqueue_due_notices(db)
+    _queue_reminders(request, db, background)
     return {"items": list_notifications(db, learner_id=user.learner_id)}
 
 
@@ -477,7 +479,17 @@ def _require_telegram_worker(request: Request, agent_key: str) -> None:
     require(name == "telegram", 403, "FORBIDDEN", "Telegram worker credential required.")
 
 
+def _queue_reminders(request: Request, db, background: BackgroundTasks) -> None:
+    """Queue and email what is due. These requests stand in for a separate scheduler."""
+    enqueue_due_notices(db)
+    if email_configured(request.app.state.settings):
+        # After the response, so a slow mail server never delays the caller.
+        background.add_task(_email_reminders, request.app)
+
+
 def _email_reminders(app) -> None:
+    if app.state.session_factory is None:
+        return
     with app.state.session_factory() as db:
         send_due_emails(db, app.state.settings)
 
@@ -491,11 +503,7 @@ def agent_claim_notifications(
     agent_key: AgentKey = "",
 ):
     _require_telegram_worker(request, agent_key)
-    # The worker polls this route, so reminders need no separate scheduler.
-    enqueue_due_notices(db)
-    if email_configured(request.app.state.settings):
-        # After the response, so a slow mail server never delays the worker.
-        background.add_task(_email_reminders, request.app)
+    _queue_reminders(request, db, background)
     recipients = {
         owner.learner_id: link.external
         for link in db.scalars(select(Link).where(Link.channel == "telegram"))
@@ -688,8 +696,12 @@ def absence(instructor_id: str, date: date, db: DbSession, user: Current):
 
 
 @router.get("/licences/expiring", operation_id="listExpiringLicences")
-def list_expiring_licences(db: DbSession, user: Current):
+def list_expiring_licences(
+    request: Request, db: DbSession, user: Current, background: BackgroundTasks
+):
     office(user)
+    # Opening the office dashboard is enough to remind learners, with no worker running.
+    _queue_reminders(request, db, background)
     today = now().astimezone(IST).date()
     items = []
     for entry in db.scalars(select(Entry).where(Entry.kind == "licence")):
@@ -711,7 +723,8 @@ def list_expiring_licences(db: DbSession, user: Current):
                 "alert_level": level,
             }
         )
-    items.sort(key=lambda row: row["days_remaining"])
+    # Still in time first (soonest first), then expired (most recent first).
+    items.sort(key=lambda row: (row["days_remaining"] < 0, abs(row["days_remaining"])))
     return {"items": items}
 
 

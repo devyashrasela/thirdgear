@@ -3,6 +3,7 @@ import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 import { formatInr, formatIstDate, formatIstDateTime } from '../../utils/format.js'
+import { LicenceAlert } from '../licences/LicenceAlert.jsx'
 import { BookingCard, isActive } from '../scheduling/BookingCard.jsx'
 
 export default function LearnerDashboard() {
@@ -35,6 +36,7 @@ export default function LearnerDashboard() {
       </div>
 
       {action.notices}
+      <LicenceAlert licence={licence.data.items[0]} />
 
       <section className="stats" aria-label="Your summary">
         <div className="stat"><h2>Lessons to go</h2><strong>{left}</strong><p>{enrollments.data.items.map((c) => c.course).join(', ') || 'No course yet'}</p></div>

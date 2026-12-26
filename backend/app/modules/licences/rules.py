@@ -42,6 +42,18 @@ def merge_licence(existing: dict | None, dates: dict[str, date]) -> dict:
     return {**(existing or {}), **fresh, "stage": stage}
 
 
+def licence_reminder(data: dict, *, today: date) -> dict[str, object]:
+    """Days left and alert level for a licence case. A passed learner gets no alert."""
+    raw = data.get("expires_on")
+    if not raw or data.get("stage") == "passed":
+        return {"days_remaining": None, "alert_level": None}
+    expires_on = date.fromisoformat(str(raw))
+    return {
+        "days_remaining": (expires_on - today).days,
+        "alert_level": expiry_alert_level(expires_on, today=today),
+    }
+
+
 def expiry_alert_level(expires_on: date, *, today: date) -> str | None:
     """Return 'expired', '1d', '7d', '30d', or None based on days remaining."""
     days_remaining = (expires_on - today).days

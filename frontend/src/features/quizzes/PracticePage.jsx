@@ -1,4 +1,5 @@
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
+import { LicenceAlert } from '../licences/LicenceAlert.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -37,6 +38,7 @@ export default function PracticePage() {
         )}
       </div>
       {action.notices}
+      <LicenceAlert licence={licence.data?.items?.[0]} />
       {result && !testing && (
         <p className="form-success" role="status">You scored {result.score} of {result.total}. {result.ready ? 'Ready.' : 'Practise a bit more.'}</p>
       )}

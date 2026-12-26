@@ -8,7 +8,7 @@ from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learne
 from app.parents import child_ids
 from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
-from app.modules.licences.rules import compute_licence_dates,merge_licence
+from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
 from app.scheduling import ACTIVE,IST,once
 from app.security import Current,get,office,require
@@ -208,7 +208,9 @@ def test_result(identifier:str,result:str,db:DbSession,user:Current):
 
 @router.get("/me/licence")
 def my_licence(db:DbSession,user:Current):
-    require(user.role=="learner" and user.learner_id);return {"items":[public(i) for i in entries(db,"licence",user.learner_id)]}
+    require(user.role=="learner" and user.learner_id)
+    today=now().astimezone(IST).date()
+    return {"items":[{**public(i),**licence_reminder(i.data,today=today)} for i in entries(db,"licence",user.learner_id)]}
 
 @router.get("/learners/{identifier}/progress")
 def progress(identifier:str,db:DbSession,user:Current):
