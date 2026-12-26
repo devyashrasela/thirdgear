@@ -21,6 +21,7 @@ export default function CoursesPage() {
   const [description, setDescription] = useState('')
   const [extraRupees, setExtraRupees] = useState('')
   const [formError, setFormError] = useState('')
+  const minimumFee = name.trim() === 'Car + Licence' ? 1000 : 100
 
   const coursesQuery = useQuery({
     queryKey: ['courses'],
@@ -92,7 +93,8 @@ export default function CoursesPage() {
               </label>
               <label className="field">
                 <span>Fee (INR)</span>
-                <input required type="number" min="100" value={feeRupees} onChange={(e) => setFeeRupees(e.target.value)} />
+                <input required type="number" min={minimumFee} value={feeRupees} onChange={(e) => setFeeRupees(e.target.value)} />
+                {minimumFee === 1000 && <small>The fee must cover the ₹1,000 government charge.</small>}
               </label>
               <label className="field">
                 <span>Minutes per lesson</span>

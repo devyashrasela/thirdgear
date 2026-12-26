@@ -64,6 +64,7 @@ export default function UsersPage() {
   }
 
   const users = usersQuery.data?.items ?? []
+  const activeOwnerCount = users.filter((item) => item.active && item.role === 'owner').length
   const learners = learnersQuery.data?.items ?? []
   const needsLearner = role === 'learner' || role === 'parent'
   const unlinkedInstructors = (instructorsQuery.data?.items ?? []).filter((i) => !i.user_id)
@@ -171,10 +172,11 @@ export default function UsersPage() {
                         if (item.active && !window.confirm(`Disable the account for ${item.name}?`)) return
                         toggleMutation.mutate({ id: item.id, active: !item.active })
                       }}
-                      disabled={toggleMutation.isPending}
+                      disabled={toggleMutation.isPending || (item.active && item.role === 'owner' && activeOwnerCount === 1)}
                     >
                       {item.active ? 'Disable' : 'Enable'}
                     </Button>
+                    {item.active && item.role === 'owner' && activeOwnerCount === 1 && <small>Keep one active owner.</small>}
                   </td>
                 </tr>
               ))}

@@ -1,4 +1,4 @@
-import { apiFetch, apiRequest } from '../../api/client.js'
+import { apiDownload, apiRequest } from '../../api/client.js'
 
 export const DOCUMENTS = [
   { id: 'identity', label: 'ID proof' },
@@ -66,9 +66,8 @@ export async function uploadDocument(base, kind, file, token) {
 }
 
 export async function downloadDocument(base, file, token) {
-  const response = await apiFetch(`${base}/files/${file.id}`, { token })
-  if (!response.ok) throw new Error('Could not download that file.')
-  const url = URL.createObjectURL(await response.blob())
+  const blob = await apiDownload(`${base}/files/${file.id}`, { token })
+  const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = `${file.document}.${file.content_type.split('/')[1].replace('jpeg', 'jpg')}`
