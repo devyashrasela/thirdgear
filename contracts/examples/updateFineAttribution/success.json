@@ -1,0 +1,19 @@
+{
+  "id": "88888888-8888-4888-8888-888888888801",
+  "kind": "fines",
+  "learner_id": "66666666-6666-4666-8666-666666666601",
+  "vehicle_id": "11111111-1111-4111-8111-111111111107",
+  "instructor_id": null,
+  "author": "44444444-4444-4444-8444-444444444401",
+  "data": {
+    "note": "Verified with instructor logbook",
+    "amount_paise": 100000,
+    "occurred_at": "2026-12-26T08:15:00Z",
+    "possible_booking_id": "59ab839f-a7fd-4048-91b0-757ff2880972",
+    "status": "confirmed",
+    "confirmed_learner_id": "66666666-6666-4666-8666-666666666601",
+    "confirmed_booking_id": "59ab839f-a7fd-4048-91b0-757ff2880972",
+    "attribution_reviewed_by": "44444444-4444-4444-8444-444444444401"
+  },
+  "created_at": "2026-12-26T08:30:00Z"
+}
