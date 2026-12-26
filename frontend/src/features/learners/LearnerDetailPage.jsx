@@ -14,6 +14,7 @@ import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { LessonPreferences } from '../scheduling/LessonPreferences.jsx'
 import { EnrolAndLogin } from './EnrolAndLogin.jsx'
 import { InstructorLearnerProfile } from './InstructorViews.jsx'
+import { Toast } from '../../components/Toast.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
 
@@ -136,7 +137,7 @@ function OfficeLearnerProfile() {
       </div>
 
       {errorMessage && <p className="form-error" role="alert">{errorMessage}</p>}
-      {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
+      <Toast message={statusMessage} onClose={() => setStatusMessage('')} />
 
       <div className="management-grid">
         <Panel title="Profile & pickup" description="Update pickup area or licence status">
