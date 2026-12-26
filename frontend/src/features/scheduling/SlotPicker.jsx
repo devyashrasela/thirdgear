@@ -26,6 +26,7 @@ export function SlotPicker({ path, onPick, busy = false, action = 'Book' }) {
           <button key={slot.slot_id} type="button" className="slot" disabled={busy} onClick={() => onPick(slot)}>
             <strong>{formatIstTime(slot.starts_at)}</strong>
             <small>{slot.instructor_name} · {slot.vehicle_label}</small>
+            {slot.usual_instructor && <small>Your usual instructor</small>}
             <span>{action}</span>
           </button>
         ))}

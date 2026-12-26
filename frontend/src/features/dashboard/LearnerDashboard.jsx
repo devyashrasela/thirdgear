@@ -30,7 +30,7 @@ export default function LearnerDashboard() {
           <h1>Dashboard</h1>
           <p>Your lessons, balance and test at a glance.</p>
         </div>
-        <Button variant="primary" to="/me/lessons">Book a lesson</Button>
+        <Button variant="primary" to="/me/lessons?book=1">Book a lesson</Button>
       </div>
 
       <section className="stats" aria-label="Your summary">
