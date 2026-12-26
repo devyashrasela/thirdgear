@@ -1,12 +1,12 @@
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { apiFetch, apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
-import { formatInr, istDate } from '../../utils/format.js'
+import { formatInr, formatIstDate, istDate } from '../../utils/format.js'
 import { MoreReports } from './MoreReports.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 
@@ -26,28 +26,30 @@ export default function ReportsPage() {
   const [end, setEnd] = useState(today)
   const [exportError, setExportError] = useState('')
   const [exporting, setExporting] = useState(false)
+  // No rate is stored, so the owner enters it and every pay figure uses it.
+  const ratePaise = Number(rate) > 0 && Number(rate) <= 5000 ? Math.round(Number(rate) * 100) : null
+  const period = `start=${start}&end=${end}&hourly_rate_paise=${ratePaise}`
 
   const reportQuery = useQuery({
-    queryKey: ['reports', 'summary', start, end],
-    queryFn: () => apiRequest(`/reports/summary?start=${start}&end=${end}`, { token }),
-    enabled: Boolean(token && start && end),
+    queryKey: ['reports', 'summary', start, end, ratePaise],
+    queryFn: () => apiRequest(`/reports/summary?${period}`, { token }),
+    enabled: Boolean(token && start && end && ratePaise),
+    // Keeps the page, and the rate field being typed in, on screen while reloading.
+    placeholderData: keepPreviousData,
   })
 
   const payQuery = useQuery({
-    queryKey: ['reports', 'instructor-pay', start, end, rate],
-    // The pay report excludes its end date, so ask for the day after.
-    queryFn: () => {
-      const after = new Date(Date.parse(`${end}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
-      return apiRequest(`/reports/instructor-pay?start=${start}&end=${after}&hourly_rate_paise=${Math.round(Number(rate) * 100)}`, { token })
-    },
-    enabled: Boolean(token && start && end && Number(rate) > 0),
+    queryKey: ['reports', 'instructor-pay', start, end, ratePaise],
+    queryFn: () => apiRequest(`/reports/instructor-pay?${period}`, { token }),
+    enabled: Boolean(token && start && end && ratePaise),
+    placeholderData: keepPreviousData,
   })
 
   async function handleExport() {
     setExportError('')
     setExporting(true)
     try {
-      const response = await apiFetch(`/reports/export?start=${start}&end=${end}`, { token })
+      const response = await apiFetch(`/reports/export?${period}`, { token })
       if (!response.ok) throw new Error('Could not export CSV.')
       const blob = await response.blob()
       const url = URL.createObjectURL(blob)
@@ -76,7 +78,7 @@ export default function ReportsPage() {
       <div className="page-heading">
         <div>
           <h1>Reports & reconciliation</h1>
-          <p>School receipts, government collections, outstanding dues, and operational ratios.</p>
+          <p>Cash basis: money counts on the day it is received, including advances for lessons not yet taught.</p>
         </div>
         <div className="dashboard-actions">
           {ranges.map(([label, from]) => (
@@ -84,7 +86,7 @@ export default function ReportsPage() {
           ))}
           <CalendarField label="Start date" value={start} onChange={setStart} />
           <CalendarField label="End date" value={end} onChange={setEnd} />
-          <Button variant="primary" onClick={handleExport} disabled={exporting}>
+          <Button variant="primary" onClick={handleExport} disabled={exporting || !ratePaise}>
             <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
           </Button>
         </div>
@@ -92,15 +94,41 @@ export default function ReportsPage() {
 
       {exportError && <p className="form-error" role="alert">{exportError}</p>}
 
+      {reportQuery.isPlaceholderData && <p role="status">{ratePaise ? 'Updating figures…' : 'Enter an hourly rate from ₹1 to ₹5,000 to update the figures.'}</p>}
+
       <section className="stats" aria-label="Financial summary">
-        <div className="stat"><h2>School receipts</h2><strong>{formatInr(data.school_receipts_paise)}</strong><p>Net of government fees</p></div>
-        <div className="stat"><h2>Government fees</h2><strong>{formatInr(data.government_paise)}</strong><p>Allocated collections</p></div>
+        <div className="stat"><h2>Gross collections</h2><strong>{formatInr(data.gross_collections_paise)}</strong><p>All money received</p></div>
+        <div className="stat"><h2>Government fees</h2><strong>{formatInr(data.government_paise)}</strong><p>Passed on, not earnings</p></div>
+        <div className="stat"><h2>School receipts</h2><strong>{formatInr(data.school_receipts_paise)}</strong><p>Includes GST, no government fees</p></div>
+        <div className="stat"><h2>Net earnings</h2><strong>{formatInr(data.net_earnings_paise)}</strong><p>After GST, vehicle costs and pay</p></div>
+      </section>
+      <section className="stats" aria-label="Tax, balances and ratios">
+        <div className="stat"><h2>GST in receipts</h2><strong>{formatInr(data.gst_paise)}</strong><p>Taxable value {formatInr(data.taxable_paise)}</p></div>
         <div className="stat"><h2>Outstanding dues</h2><strong>{formatInr(data.outstanding_paise)}</strong><p>As of {end}</p></div>
+        <div className="stat"><h2>Learner credit</h2><strong>{formatInr(data.credit_paise)}</strong><p>Owed back to learners as of {end}</p></div>
         <div className="stat"><h2>Lead conversion</h2><strong>{formatRatio(data.converted, data.enquiries)}</strong><p>First-time pass: {formatRatio(data.first_passes, data.first_attempts)}</p></div>
       </section>
 
+      <Panel title="How net earnings is worked out" description={`${formatIstDate(data.period_start)} to ${formatIstDate(data.period_end)}, both days included`}>
+        <table className="lesson-table">
+          <tbody>
+            <tr><th scope="row">Gross collections</th><td>{formatInr(data.gross_collections_paise)}</td></tr>
+            <tr><th scope="row">Less government fees</th><td>{formatInr(-data.government_paise)}</td></tr>
+            <tr><th scope="row">Less GST included in school receipts</th><td>{formatInr(-data.gst_paise)}</td></tr>
+            <tr><th scope="row">Less vehicle costs</th><td>{formatInr(-data.vehicle_costs_total_paise)}</td></tr>
+            <tr><th scope="row">Less instructor pay (estimate at {formatInr(data.hourly_rate_paise)}/hr)</th><td>{formatInr(-data.instructor_pay_paise)}</td></tr>
+            <tr><th scope="row">Net earnings</th><td><strong>{formatInr(data.net_earnings_paise)}</strong></td></tr>
+          </tbody>
+        </table>
+        <div className="detail-list">
+          <p>Instructor pay is completed lesson time at the hourly rate entered under Instructor pay. It is not a record of money paid out.</p>
+          <p>Traffic fines are not deducted, because who pays them is not recorded.</p>
+          <p>Learner credit is not deducted. It is a balance to date, held as advances or reversed charges.</p>
+        </div>
+      </Panel>
+
       <div className="management-grid">
-        <Panel title="Income by course" description="School receipts in INR">
+        <Panel title="Income by course" description="School receipts in INR, GST included">
           {Object.keys(data.income_by_course ?? {}).length === 0 ? (
             <Feedback title="No course receipts in range" />
           ) : (
