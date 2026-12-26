@@ -110,6 +110,14 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
         active=True,
         learner_id=str(uuid4()),
     )
+    owner = User(
+        id=str(uuid4()),
+        email="owner@firstgear.test",
+        name="Owner",
+        password_hash=passwords.hash("owner-pass-1234"),
+        role="owner",
+        active=True,
+    )
     car = Vehicle(id=str(uuid4()), label="Car 7", vehicle_class="car", status="available")
     start = datetime.now(IST) - timedelta(hours=2)
     booking = Booking(
@@ -122,19 +130,20 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
         status="complete",
         version=2,
     )
-    for obj in (desk, learner, car, booking):
+    for obj in (desk, owner, learner, car, booking):
         db.add(obj)
     db.commit()
 
     desk_hdr = auth_headers(app, desk)
     learner_hdr = auth_headers(app, learner)
+    owner_hdr = auth_headers(app, owner)
 
     # Record and list vehicle costs
     assert (
         client.post(
             f"/api/v1/vehicles/{car.id}/costs",
             json={"note": "Brake pads", "amount_paise": 250000},
-            headers=desk_hdr,
+            headers=owner_hdr,
         ).status_code
         == 200
     )
@@ -142,7 +151,7 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
         client.post(
             f"/api/v1/vehicles/{car.id}/costs",
             json={"note": "Fuel", "amount_paise": 150000},
-            headers=desk_hdr,
+            headers=owner_hdr,
         ).status_code
         == 200
     )
@@ -150,10 +159,16 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
         client.get(f"/api/v1/vehicles/{car.id}/costs", headers=learner_hdr).status_code
         == 403
     )
-    costs = client.get(f"/api/v1/vehicles/{car.id}/costs", headers=desk_hdr)
+    costs = client.get(f"/api/v1/vehicles/{car.id}/costs", headers=owner_hdr)
     assert costs.status_code == 200
     assert costs.json()["total_paise"] == 400000
     assert len(costs.json()["items"]) == 2
+
+    # Expenses are owner-only; the desk keeps access to fines below.
+    costs_url = f"/api/v1/vehicles/{car.id}/costs"
+    assert client.get(costs_url, headers=desk_hdr).status_code == 403
+    denied = client.post(costs_url, json={"note": "Fuel", "amount_paise": 1}, headers=desk_hdr)
+    assert denied.status_code == 403
 
     # Fine matches booking as a suggestion only (no auto-attribution)
     fine_res = client.post(
