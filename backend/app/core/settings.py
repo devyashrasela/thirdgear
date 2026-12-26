@@ -15,6 +15,9 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    jwt_secret: SecretStr | None = None
+    voice_service_key: SecretStr | None = None
+    telegram_service_key: SecretStr | None = None
     database_url: SecretStr | None = None
     direct_database_url: SecretStr | None = None
     web_origin: AnyHttpUrl = AnyHttpUrl("http://localhost:5173")
