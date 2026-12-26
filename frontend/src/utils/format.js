@@ -39,3 +39,8 @@ export function formatIstDate(iso) {
     year: 'numeric',
   }).format(new Date(iso))
 }
+
+// Calendar date in India, optionally some days from today, as YYYY-MM-DD.
+export function istDate(offsetDays = 0) {
+  return new Date(Date.now() + offsetDays * 86400000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+}

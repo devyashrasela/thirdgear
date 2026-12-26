@@ -24,7 +24,7 @@ class NotificationDeliveryWorker:
 
         for item in claimed.items:
             if item.external is None:
-                logger.warning("telegram_recipient_missing id=%s", item.id)
+                logger.debug("telegram_recipient_missing id=%s", item.id)
                 continue
             dedupe_key = item.dedupe or f"notif:{item.id}"
             if dedupe_key in self._delivered_dedupe_keys:

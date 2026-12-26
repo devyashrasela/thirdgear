@@ -17,6 +17,7 @@ export default function LearnerAccountPage() {
   const [generatedCode, setGeneratedCode] = useState(null)
   const [errorMessage, setErrorMessage] = useState('')
   const [telegramLink, setTelegramLink] = useState('')
+  const [signature, setSignature] = useState('')
 
   const profileQuery = useQuery({
     queryKey: ['me', 'profile'],
@@ -81,7 +82,7 @@ export default function LearnerAccountPage() {
 
   const acknowledgeMutation = useMutation({
     mutationFn: (enrollmentId) =>
-      apiRequest(`/enrollments/${enrollmentId}/acknowledge`, { method: 'POST', token }),
+      apiRequest(`/enrollments/${enrollmentId}/acknowledge`, { method: 'POST', token, body: { name: signature.trim() } }),
     onSuccess: () => {
       setErrorMessage('')
       queryClient.invalidateQueries({ queryKey: ['me', 'enrollments'] })
@@ -177,6 +178,15 @@ export default function LearnerAccountPage() {
         </Panel>
 
         <Panel title="My enrollments" description={`${enrollments.length} enrollments`}>
+          {enrollments.some((en) => !en.signed_at) && (
+            <div className="stack-form">
+              <p>Enrolment form: I, {profile.name} ({profile.phone}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons cost ₹450 each. My documents are true.</p>
+              <label className="field">
+                <span>Type your full name to sign</span>
+                <input value={signature} onChange={(e) => setSignature(e.target.value)} autoComplete="name" />
+              </label>
+            </div>
+          )}
           {enrollments.length === 0 ? (
             <Feedback title="No enrollments yet" />
           ) : (
@@ -197,8 +207,8 @@ export default function LearnerAccountPage() {
                       {en.signed_at ? (
                         <StatusBadge tone="ok">Acknowledged</StatusBadge>
                       ) : (
-                        <Button variant="primary" onClick={() => acknowledgeMutation.mutate(en.id)} disabled={acknowledgeMutation.isPending}>
-                          Acknowledge terms
+                        <Button variant="primary" onClick={() => acknowledgeMutation.mutate(en.id)} disabled={acknowledgeMutation.isPending || !signature.trim()}>
+                          Sign form
                         </Button>
                       )}
                     </td>

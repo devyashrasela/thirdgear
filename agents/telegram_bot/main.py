@@ -14,10 +14,12 @@ from shared.client.api import ThirdGearClient
 from shared.client.errors import ApiClientError
 from shared.settings import AgentSettings
 from telegram_bot.adapter import TelegramAdapter, handle_telegram_event
+from telegram_bot.notifications import NotificationDeliveryWorker
 
 logger = logging.getLogger(__name__)
 
 
+_NOTIFY_EVERY_SECONDS = 30.0
 _FAILURE_TEXT = "Sorry, I couldn't get that just now. Please try again in a few minutes."
 
 
@@ -48,6 +50,16 @@ async def process_event(
     except httpx.HTTPError as exc:
         # The exception message can contain the bot token, so log the type only.
         logger.warning("Reply not sent event_id=%s error=%s", event.event_id, type(exc).__name__)
+
+
+async def deliver_notifications(worker: NotificationDeliveryWorker) -> None:
+    """Send lesson notices and reminders. One failed round never stops the next."""
+    while True:
+        try:
+            await worker.process_once()
+        except Exception as exc:
+            logger.warning("Notification delivery error=%s", type(exc).__name__)
+        await asyncio.sleep(_NOTIFY_EVERY_SECONDS)
 
 
 async def run_polling(settings: AgentSettings | None = None) -> None:
@@ -81,6 +93,11 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
 
         adapter = TelegramAdapter(send_fn=_send)
         logger.info("Starting Telegram polling worker (api_mode=%s).", cfg.api_mode)
+        # Keep a reference so the task is not garbage collected.
+        delivery = asyncio.create_task(
+            deliver_notifications(NotificationDeliveryWorker(api_client, adapter))
+        )
+        logger.debug("Notification delivery task %s", delivery.get_name())
 
         while True:
             try:

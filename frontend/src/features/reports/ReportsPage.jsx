@@ -5,7 +5,8 @@ import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
-import { formatInr } from '../../utils/format.js'
+import { formatInr, istDate } from '../../utils/format.js'
+import { MoreReports } from './MoreReports.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 
 const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1').replace(/\/$/, '')
@@ -17,8 +18,10 @@ function formatRatio(numerator, denominator) {
 
 export default function ReportsPage() {
   const { token } = useAuth()
-  const today = new Date().toISOString().slice(0, 10)
+  const today = istDate()
   const monthStart = `${today.slice(0, 7)}-01`
+  const ranges = [['Week', istDate(-6)], ['Month', monthStart], ['Year', `${today.slice(0, 4)}-01-01`]]
+  const [rate, setRate] = useState('300')
   const [start, setStart] = useState(monthStart)
   const [end, setEnd] = useState(today)
   const [exportError, setExportError] = useState('')
@@ -31,9 +34,13 @@ export default function ReportsPage() {
   })
 
   const payQuery = useQuery({
-    queryKey: ['reports', 'instructor-pay', start, end],
-    queryFn: () => apiRequest(`/reports/instructor-pay?start=${start}&end=${end}`, { token }),
-    enabled: Boolean(token && start && end),
+    queryKey: ['reports', 'instructor-pay', start, end, rate],
+    // The pay report excludes its end date, so ask for the day after.
+    queryFn: () => {
+      const after = new Date(Date.parse(`${end}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+      return apiRequest(`/reports/instructor-pay?start=${start}&end=${after}&hourly_rate_paise=${Math.round(Number(rate) * 100)}`, { token })
+    },
+    enabled: Boolean(token && start && end && Number(rate) > 0),
   })
 
   async function handleExport() {
@@ -74,6 +81,9 @@ export default function ReportsPage() {
           <p>School receipts, government collections, outstanding dues, and operational ratios.</p>
         </div>
         <div className="dashboard-actions">
+          {ranges.map(([label, from]) => (
+            <Button key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</Button>
+          ))}
           <label className="field">
             <span className="skip-link">Start date</span>
             <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
@@ -130,11 +140,16 @@ export default function ReportsPage() {
           </table>
         </Panel>
 
+        <MoreReports data={data} />
+
         <Panel
           title="Instructor pay"
           description={payReport ? `Rate: ${formatInr(payReport.hourly_rate_paise)}/hr` : 'Completed lesson earnings'}
           actions={payReport && <span className="chart-total"><strong>{formatInr(payReport.total_earnings_paise)}</strong> total</span>}
         >
+          <div className="stack-form">
+            <label className="field"><span>Hourly rate (INR)</span><input type="number" min="1" max="5000" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+          </div>
           {!payReport || (payReport.items ?? []).length === 0 ? (
             <Feedback title="No completed lessons in period" />
           ) : (

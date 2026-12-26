@@ -94,6 +94,25 @@
         }
       }
     },
+    "/api/v1/auth/session": {
+      "get": {
+        "tags": [
+          "School"
+        ],
+        "summary": "Browser Session",
+        "operationId": "getBrowserSession",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/me": {
       "get": {
         "tags": [
@@ -669,6 +688,45 @@
             }
           }
         }
+      },
+      "get": {
+        "tags": [
+          "School"
+        ],
+        "summary": "Callbacks",
+        "operationId": "listAssistance",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/enquiries/{enquiry_id}": {
@@ -938,6 +996,128 @@
         ],
         "responses": {
           "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/learners/{learner_id}/enrol": {
+      "post": {
+        "tags": [
+          "School"
+        ],
+        "summary": "Enrol Learner",
+        "description": "Enrol someone already on file, for a walk-in or a next course.",
+        "operationId": "enrol_learner_api_v1_learners__learner_id__enrol_post",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrolRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/learners/{learner_id}/account": {
+      "post": {
+        "tags": [
+          "School"
+        ],
+        "summary": "Learner Login",
+        "description": "Reception gives a learner their own sign-in.",
+        "operationId": "learner_login_api_v1_learners__learner_id__account_post",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LearnerAccount"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -1467,6 +1647,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Signature"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2975,10 +3172,10 @@
     "/api/v1/incidents": {
       "get": {
         "tags": [
-          "School records"
+          "Operations"
         ],
-        "summary": "Incidents",
-        "operationId": "incidents_api_v1_incidents_get",
+        "summary": "List Incidents",
+        "operationId": "listIncidents",
         "parameters": [
           {
             "name": "authorization",
@@ -3016,10 +3213,10 @@
     "/api/v1/notifications": {
       "get": {
         "tags": [
-          "School records"
+          "Operations"
         ],
-        "summary": "Notices",
-        "operationId": "notices_api_v1_notifications_get",
+        "summary": "My Notifications",
+        "operationId": "listNotifications",
         "parameters": [
           {
             "name": "authorization",
@@ -3107,21 +3304,32 @@
     "/api/v1/agent/notifications/claim": {
       "post": {
         "tags": [
-          "School records"
+          "Operations"
         ],
-        "summary": "Claim",
-        "operationId": "claim_api_v1_agent_notifications_claim_post",
+        "summary": "Agent Claim Notifications",
+        "operationId": "claimAgentNotifications",
         "parameters": [
           {
-            "name": "x-agent-key",
+            "name": "X-Agent-Key",
             "in": "header",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
+              "default": "",
               "title": "X-Agent-Key"
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimNotificationsRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3763,6 +3971,209 @@
         }
       }
     },
+    "/api/v1/bookings/{booking_id}/slots": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Replacement Slots",
+        "operationId": "listReplacementSlots",
+        "parameters": [
+          {
+            "name": "booking_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Booking Id"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Date"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/enquiries/{enquiry_id}/slots": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Trial Slots",
+        "operationId": "listTrialSlots",
+        "parameters": [
+          {
+            "name": "enquiry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Enquiry Id"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Date"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fleet/summary": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Fleet Summary",
+        "description": "Papers due, breakdown frequency and running cost for every vehicle.",
+        "operationId": "getFleetSummary",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reviews": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "List Reviews",
+        "operationId": "listReviews",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/learners/{learner_id}/billing": {
       "get": {
         "tags": [
@@ -4151,6 +4562,75 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/licences/{identifier}/slots": {
+      "get": {
+        "tags": [
+          "School records"
+        ],
+        "summary": "Test Slots",
+        "operationId": "test_slots_api_v1_licences__identifier__slots_get",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          },
+          {
+            "name": "enrollment_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Enrollment Id"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "title": "Date"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4719,55 +5199,6 @@
           }
         }
       }
-    },
-    "/api/v1/agent/notifications/{identifier}/ack": {
-      "post": {
-        "tags": [
-          "School records"
-        ],
-        "summary": "Ack",
-        "operationId": "ack_api_v1_agent_notifications__identifier__ack_post",
-        "parameters": [
-          {
-            "name": "identifier",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Identifier"
-            }
-          },
-          {
-            "name": "x-agent-key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "X-Agent-Key"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -4813,6 +5244,17 @@
               }
             ],
             "title": "Learner Id"
+          },
+          "instructor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructor Id"
           }
         },
         "type": "object",
@@ -4969,6 +5411,11 @@
             "type": "boolean",
             "title": "Pickup Requested",
             "default": false
+          },
+          "accept_extra_paise": {
+            "type": "integer",
+            "title": "Accept Extra Paise",
+            "default": 0
           }
         },
         "type": "object",
@@ -5239,6 +5686,19 @@
         },
         "type": "object",
         "title": "EnquiryUpdate"
+      },
+      "EnrolRequest": {
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "title": "Course Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "course_id"
+        ],
+        "title": "EnrolRequest"
       },
       "ErrorDetail": {
         "properties": {
@@ -5582,6 +6042,18 @@
             "title": "Licence Holder",
             "default": false
           },
+          "learner_licence_issued_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learner Licence Issued On"
+          },
           "consent": {
             "type": "boolean",
             "const": true,
@@ -5596,6 +6068,28 @@
           "consent"
         ],
         "title": "Lead"
+      },
+      "LearnerAccount": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 1,
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 10,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LearnerAccount"
       },
       "LearnerCreate": {
         "properties": {
@@ -5899,6 +6393,21 @@
         "title": "ShiftWindowInput",
         "description": "One IST working shift window as HH:MM strings."
       },
+      "Signature": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 250,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "Signature"
+      },
       "Teacher": {
         "properties": {
           "name": {
@@ -6003,6 +6512,28 @@
               }
             ],
             "title": "Active"
+          },
+          "learner_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learner Id"
+          },
+          "instructor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructor Id"
           }
         },
         "type": "object",

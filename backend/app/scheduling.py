@@ -5,6 +5,7 @@ from sqlalchemy import select,func,or_,text
 from sqlalchemy.exc import IntegrityError
 from fastapi.encoders import jsonable_encoder
 from app.core.errors import AppError
+from app.modules.scheduling.rules import cancellation_credit_cost
 from app.models import Action,Booking,Course,Enrollment,Entry,Instructor,Notice,Vehicle,now,public
 from app.security import get,require
 
@@ -94,7 +95,7 @@ def notify(db,row,message):
 
 def describe(db,row):
     from app.models import Learner
-    return {**public(row),"vehicle_label":get(db,Vehicle,row.vehicle_id).label,"learner_name":get(db,Learner,row.learner_id).name,"instructor_name":get(db,Instructor,row.instructor_id).name,"credit_cost":int(row.kind=="lesson" and row.starts_at-now()<timedelta(hours=3))}
+    return {**public(row),"vehicle_label":get(db,Vehicle,row.vehicle_id).label,"learner_name":get(db,Learner,row.learner_id).name,"instructor_name":get(db,Instructor,row.instructor_id).name,"credit_cost":cancellation_credit_cost(row.starts_at,at=now(),kind=row.kind,status=row.status)}
 
 def roster(db,user):
     stmt=select(Booking)

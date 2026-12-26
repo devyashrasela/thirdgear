@@ -86,7 +86,7 @@ export function AppLayout({ onSignOut, routes, user, basePath = '/app' }) {
     <div className="shell">
       <a href="#main-content" className="skip-link">Skip to content</a>
       <aside className="sidebar">
-        <Link className="sidebar-brand" to="/app"><Brand /></Link>
+        <Link className="sidebar-brand" to="/"><Brand /></Link>
         <div className="nav-label">Workspace</div>
         <WorkspaceNav items={navigation} />
         <div className="sidebar-account">
@@ -102,7 +102,7 @@ export function AppLayout({ onSignOut, routes, user, basePath = '/app' }) {
           <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => menu.current?.showModal()}>
             <Menu size={22} />
           </button>
-          <Link className="mobile-brand" to="/app"><Brand /></Link>
+          <Link className="mobile-brand" to="/"><Brand /></Link>
           <span className="breadcrumb">Workspace {title && <><span>/</span> {title}</>}</span>
           <div className="topbar-actions">
             <ThemeToggle />

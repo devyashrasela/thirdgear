@@ -77,7 +77,21 @@ class Lead(BaseModel):
     notes: str = Field(default="", max_length=1000)
     source: Literal["phone", "telegram", "walk-in", "whatsapp", "web"] = "walk-in"
     licence_holder: bool = False
+    learner_licence_issued_on: date | None = None
     consent: Literal[True]
+
+
+class LearnerAccount(BaseModel):
+    email: Text
+    password: str = Field(min_length=10, max_length=200)
+
+
+class EnrolRequest(BaseModel):
+    course_id: str
+
+
+class Signature(BaseModel):
+    name: Text
 
 
 class Follow(BaseModel):
@@ -107,6 +121,7 @@ class Book(BaseModel):
     enrollment_id: str
     slot_id: str
     pickup_requested: bool = False
+    accept_extra_paise: int = 0
 
 
 class Change(BaseModel):

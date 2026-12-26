@@ -20,6 +20,7 @@ from app.models import (
     now,
     public,
 )
+from app.modules.licences.rules import compute_licence_dates
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
 from app.schemas import (
     Account,
@@ -27,14 +28,17 @@ from app.schemas import (
     CourseCreate,
     CourseUpdate,
     EnquiryUpdate,
+    EnrolRequest,
     Exchange,
     Follow,
     Lead,
+    LearnerAccount,
     LearnerCreate,
     LearnerUpdate,
     LinkRequest,
     Login,
     ParentGrant,
+    Signature,
     TrialReserve,
     UserUpdate,
 )
@@ -51,6 +55,8 @@ from app.security import (
 )
 
 router = APIRouter(tags=["School"])
+# Government licence and test fees included inside a course fee (demo figure).
+GOVERNMENT_FEE_PAISE = {"Car + Licence": 100_000}
 SESSION_COOKIE = "thirdgear_session"
 SESSION_COOKIE_PATH = "/api/v1/auth"
 
@@ -276,14 +282,37 @@ def lead(
 
     def work():
         get(db, Course, body.course_id)
-        person = Learner(
-            name=body.name,
-            phone=body.phone,
-            pickup=body.pickup,
-            licence_holder=body.licence_holder,
+        # A returning caller keeps one record; family members share phones, so match the name too.
+        person = next(
+            (
+                p
+                for p in db.scalars(select(Learner).where(Learner.phone == body.phone))
+                if p.name.strip().lower() == body.name.lower()
+            ),
+            None,
         )
-        db.add(person)
+        if person:
+            person.pickup = body.pickup or person.pickup
+            person.licence_holder = person.licence_holder or body.licence_holder
+        else:
+            person = Learner(
+                name=body.name,
+                phone=body.phone,
+                pickup=body.pickup,
+                licence_holder=body.licence_holder,
+            )
+            db.add(person)
         db.flush()
+        if body.learner_licence_issued_on:
+            dates = compute_licence_dates(body.learner_licence_issued_on)
+            db.add(
+                Entry(
+                    kind="licence",
+                    learner_id=person.id,
+                    author=author,
+                    data={**{k: str(v) for k, v in dates.items()}, "stage": "learner_licence"},
+                )
+            )
         row = Enquiry(
             learner_id=person.id,
             course_id=body.course_id,
@@ -342,6 +371,15 @@ def assistance(
         payload=["assistance", body.model_dump()],
         work=work,
     )
+
+
+@router.get("/assistance", operation_id="listAssistance")
+def callbacks(db: DbSession, user: Current):
+    office(user)
+    rows = db.scalars(
+        select(Entry).where(Entry.kind == "assistance").order_by(Entry.created_at.desc())
+    )
+    return {"items": [public(x) for x in rows]}
 
 
 @router.get("/enquiries/{enquiry_id}")
@@ -433,6 +471,11 @@ def convert(enquiry_id: str, db: DbSession, user: Current):
     existing = db.scalar(select(Enrollment).where(Enrollment.enquiry_id == row.id))
     if existing:
         return public(existing)
+    return save(db, enrol(db, user, row))
+
+
+def enrol(db, user, row) -> Enrollment:
+    """Turn an enquiry into an enrollment and raise its course bill, without committing."""
     course_row = get(db, Course, row.course_id)
     require(
         course_row.name != "Refresher" or get(db, Learner, row.learner_id).licence_holder,
@@ -456,7 +499,7 @@ def convert(enquiry_id: str, db: DbSession, user: Current):
             author=user.id,
             data={
                 "amount_paise": course_row.fee_paise,
-                "government_paise": 0,
+                "government_paise": GOVERNMENT_FEE_PAISE.get(course_row.name, 0),
                 "gst_paise": 0,
                 "description": course_row.name,
                 "course_id": course_row.id,
@@ -464,7 +507,62 @@ def convert(enquiry_id: str, db: DbSession, user: Current):
             },
         )
     )
-    return save(db, en)
+    return en
+
+
+@router.post("/learners/{learner_id}/enrol", status_code=201)
+def enrol_learner(learner_id: str, body: EnrolRequest, user: Current, db: DbSession):
+    """Enrol someone already on file, for a walk-in or a next course."""
+    office(user)
+    get(db, Learner, learner_id, True)
+    get(db, Course, body.course_id)
+    running = db.scalars(
+        select(Enrollment).where(
+            Enrollment.learner_id == learner_id, Enrollment.course_id == body.course_id
+        )
+    )
+    require(
+        not any(credit_summary(db, e)["remaining_unreserved"] > 0 for e in running),
+        409,
+        "ALREADY_ENROLLED",
+        "This learner still has lessons left on that course.",
+    )
+    row = Enquiry(learner_id=learner_id, course_id=body.course_id, source="walk-in")
+    db.add(row)
+    db.flush()
+    return save(db, enrol(db, user, row))
+
+
+@router.post("/learners/{learner_id}/account", status_code=201)
+def learner_login(learner_id: str, body: LearnerAccount, user: Current, db: DbSession):
+    """Reception gives a learner their own sign-in."""
+    office(user)
+    learner = get(db, Learner, learner_id, True)
+    email = body.email.strip().lower()
+    require(
+        not db.scalar(select(User).where(User.email == email)),
+        409,
+        "EMAIL_EXISTS",
+        "This email already has an account.",
+    )
+    require(
+        not db.scalar(
+            select(User).where(User.learner_id == learner_id, User.role == "learner")
+        ),
+        409,
+        "ACCOUNT_EXISTS",
+        "This learner already has a sign-in.",
+    )
+    return save(
+        db,
+        User(
+            email=email,
+            name=learner.name,
+            role="learner",
+            learner_id=learner_id,
+            password_hash=passwords.hash(body.password),
+        ),
+    )
 
 
 @router.get("/learners")
@@ -592,9 +690,18 @@ def enrollment_balance(identifier: str, db: DbSession, user: Current):
 
 
 @router.post("/enrollments/{identifier}/acknowledge")
-def sign(identifier: str, db: DbSession, user: Current):
+def sign(identifier: str, db: DbSession, user: Current, body: Signature | None = None):
     en = get(db, Enrollment, identifier)
     require(user.role == "learner" and en.learner_id == user.learner_id)
+    if body and not en.signed_at:
+        db.add(
+            Entry(
+                kind="signature",
+                learner_id=en.learner_id,
+                author=user.id,
+                data={"enrollment_id": en.id, "signed_name": body.name},
+            )
+        )
     en.signed_at = en.signed_at or now()
     return save(db, en)
 

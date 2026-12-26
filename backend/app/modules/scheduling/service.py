@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
+    EXTRA_LESSON_PAISE,
     IST,
     OPERATING_END,
     OPERATING_START,
@@ -159,6 +160,7 @@ def search_availability(
     ignore_booking_id: str | None = None,
     clock_now: datetime | None = None,
     limit: int = 60,
+    vehicle_id: str | None = None,
 ) -> list[dict[str, object]]:
     """Search bookable IST slots including B02 vehicle blocks and absences.
 
@@ -172,6 +174,7 @@ def search_availability(
     vehicles = [
         _to_vehicle_candidate(row)
         for row in db.scalars(select(Vehicle).order_by(Vehicle.label))
+        if vehicle_id is None or row.id == vehicle_id
     ]
     blocked_intervals = _load_vehicle_blocks(db)
 
@@ -445,6 +448,7 @@ def create_booking_tx(
     enrollment_id: str,
     slot_id: str,
     pickup_requested: bool = False,
+    accept_extra_paise: int = 0,
     clock_now: datetime | None = None,
 ) -> dict[str, object]:
     """Create a lesson booking after locking enrollment and resources."""
@@ -454,12 +458,14 @@ def create_booking_tx(
         or (user.role == "learner" and user.learner_id == enrollment.learner_id)
     )
     summary = credit_summary(db, enrollment)
-    require(
-        summary["remaining_unreserved"] > 0,
-        409,
-        "NO_CREDITS",
-        "Course credits are exhausted.",
-    )
+    extra = summary["remaining_unreserved"] <= 0
+    if extra:
+        require(
+            user.role in ("owner", "receptionist") and accept_extra_paise == EXTRA_LESSON_PAISE,
+            409,
+            "NO_CREDITS",
+            f"All course lessons are used. Reception can book an extra lesson for ₹{EXTRA_LESSON_PAISE // 100}.",
+        )
     course = get(db, Course, enrollment.course_id)
     start, end, instructor, vehicle = _validate_and_assign_slot(
         db,
@@ -475,13 +481,30 @@ def create_booking_tx(
         vehicle_id=vehicle.id,
         starts_at=start,
         ends_at=end,
-        kind="lesson",
+        kind="extra" if extra else "lesson",
         status="scheduled",
         version=1,
         pickup_requested=pickup_requested,
     )
     db.add(row)
     db.flush()
+    if extra:
+        db.add(
+            Entry(
+                kind="charge",
+                learner_id=enrollment.learner_id,
+                author=user.id,
+                data={
+                    "amount_paise": EXTRA_LESSON_PAISE,
+                    "government_paise": 0,
+                    "gst_paise": 0,
+                    "description": "Extra lesson on " + start.astimezone(IST).strftime("%d %b %H:%M"),
+                    "course_id": course.id,
+                    "enrollment_id": enrollment.id,
+                    "booking_id": row.id,
+                },
+            )
+        )
     _queue_notice(
         db,
         row,
@@ -517,6 +540,12 @@ def cancel_booking_tx(
         or (user.role == "learner" and user.learner_id == row.learner_id)
     )
     require(row.version == expected_version, 409, "STALE_VERSION", "Refresh the booking.")
+    require(
+        row.kind != "test" or user.role in ("owner", "receptionist"),
+        403,
+        "FORBIDDEN",
+        "Ask reception to change your driving test.",
+    )
 
     current = clock_now if clock_now is not None else now()
     cost = cancellation_credit_cost(
@@ -531,13 +560,21 @@ def cancel_booking_tx(
         "CONFIRMATION_CHANGED",
         "Confirm the current cancellation cost.",
     )
-    row.status = "late_cancelled" if cost else "cancelled"
+    late_extra = row.kind == "extra" and cancellation_credit_cost(
+        row.starts_at, at=current, kind="lesson", status=row.status
+    )
+    if row.kind == "extra" and not late_extra:
+        _void_extra_charge(db, row)
+    if row.kind == "test":
+        _release_test_attempt(db, row)
+    row.status = "late_cancelled" if cost or late_extra else "cancelled"
     row.version += 1
     db.flush()
     _queue_notice(
         db,
         row,
-        f"Lesson update: cancel for {row.starts_at.astimezone(IST):%d %b %H:%M}.",
+        f"Your lesson on {row.starts_at.astimezone(IST):%d %b at %H:%M} IST is cancelled."
+        + (" It was inside 3 hours, so it still counts." if row.status == "late_cancelled" else ""),
     )
     return _describe_booking(db, row, clock_now=current)
 
@@ -569,22 +606,19 @@ def move_booking_tx(
         )
     require(row.version == expected_version, 409, "STALE_VERSION", "Refresh the booking.")
 
+    require(
+        row.kind != "test" or user.role in ("owner", "receptionist"),
+        403,
+        "FORBIDDEN",
+        "Ask reception to change your driving test.",
+    )
     current = clock_now if clock_now is not None else now()
     if user.role == "learner" and not can_learner_reschedule(
         row.starts_at, at=current, status=row.status
     ):
         raise AppError(409, "LATE_MOVE", "Contact reception for a late change.")
 
-    if row.enrollment_id:
-        course = get(db, Course, get(db, Enrollment, row.enrollment_id).course_id)
-    else:
-        current_vehicle = get(db, Vehicle, row.vehicle_id)
-        course = db.scalar(
-            select(Course)
-            .where(Course.vehicle_class == current_vehicle.vehicle_class)
-            .order_by(Course.lesson_minutes)
-        )
-        require(course is not None, 409, "SLOT_UNAVAILABLE", "Course unavailable for vehicle class.")
+    course = course_for_booking(db, row)
 
     # Validate replacement BEFORE mutating row so failed moves keep original intact.
     new_start, new_end, new_inst, new_veh = _validate_and_assign_slot(
@@ -605,7 +639,8 @@ def move_booking_tx(
     _queue_notice(
         db,
         row,
-        f"Lesson update: {action} for {row.starts_at.astimezone(IST):%d %b %H:%M}.",
+        f"Your lesson is now on {row.starts_at.astimezone(IST):%d %b at %H:%M} IST "
+        f"in {new_veh.label} with {new_inst.name}.",
     )
     return _describe_booking(db, row, clock_now=current)
 
@@ -642,6 +677,107 @@ def complete_booking_tx(
     _queue_notice(
         db,
         row,
-        f"Lesson update: complete for {row.starts_at.astimezone(IST):%d %b %H:%M}.",
+        f"Your instructor added notes for the {row.starts_at.astimezone(IST):%d %b %H:%M} lesson.",
     )
     return _describe_booking(db, row, clock_now=current)
+
+
+def course_for_booking(db: Session, row: Booking) -> Course:
+    """The course that sets duration and vehicle class for an existing booking."""
+    if row.enrollment_id:
+        return get(db, Course, get(db, Enrollment, row.enrollment_id).course_id)
+    vehicle_class = get(db, Vehicle, row.vehicle_id).vehicle_class
+    course = db.scalar(
+        select(Course)
+        .where(Course.vehicle_class == vehicle_class)
+        .order_by(Course.lesson_minutes)
+    )
+    require(course is not None, 409, "SLOT_UNAVAILABLE", "Course unavailable for vehicle class.")
+    return course
+
+
+def replacement_vehicle(db: Session, row: Booking) -> Vehicle | None:
+    """A free, unblocked car of the same class for the booking's exact time."""
+    broken = get(db, Vehicle, row.vehicle_id)
+    interval = TimeInterval(starts_at=row.starts_at, ends_at=row.ends_at)
+    blocks = _load_vehicle_blocks(db)
+    candidates = sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label))
+    for vehicle in candidates:
+        if (
+            vehicle.id == broken.id
+            or vehicle.vehicle_class != broken.vehicle_class
+            or vehicle.status != "available"
+            or any(v == vehicle.id and intervals_overlap(interval, block) for v, block in blocks)
+        ):
+            continue
+        vehicle = get(db, Vehicle, vehicle.id, lock=True)
+        if not has_active_conflict(
+            db,
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            learner_id="",
+            instructor_id="",
+            vehicle_id=vehicle.id,
+            ignore_booking_id=row.id,
+        ):
+            return vehicle
+    return None
+
+
+def _void_extra_charge(db: Session, row: Booking) -> None:
+    for entry in db.scalars(select(Entry).where(Entry.kind == "charge")):
+        if entry.data.get("booking_id") == row.id and entry.data.get("amount_paise"):
+            entry.data = {
+                **entry.data,
+                "voided_paise": entry.data["amount_paise"],
+                "amount_paise": 0,
+                "description": entry.data["description"] + " (cancelled, not charged)",
+            }
+
+
+def _release_test_attempt(db: Session, row: Booking) -> None:
+    """Cancelling a test lets reception book another date."""
+    for attempt in db.scalars(select(Entry).where(Entry.kind == "attempt")):
+        if attempt.data.get("booking_id") == row.id and attempt.data.get("result") == "pending":
+            attempt.data = {**attempt.data, "result": "cancelled"}
+            case = get(db, Entry, attempt.data["licence_id"])
+            case.data = {**case.data, "stage": "learner_licence"}
+
+
+def reserve_test(
+    db: Session,
+    *,
+    enrollment: Enrollment,
+    course: Course,
+    slot_id: str,
+    practice_vehicle_id: str | None,
+) -> Booking:
+    """Book the driving test slot with the same checks as a lesson."""
+    start, end, instructor, vehicle = _validate_and_assign_slot(
+        db, learner_id=enrollment.learner_id, course=course, slot_id=slot_id
+    )
+    require(
+        not practice_vehicle_id or practice_vehicle_id == vehicle.id,
+        409,
+        "PRACTICE_CAR",
+        "Choose the learner's practice vehicle.",
+    )
+    row = Booking(
+        enrollment_id=enrollment.id,
+        learner_id=enrollment.learner_id,
+        instructor_id=instructor.id,
+        vehicle_id=vehicle.id,
+        starts_at=start,
+        ends_at=end,
+        kind="test",
+        status="scheduled",
+        version=1,
+    )
+    db.add(row)
+    db.flush()
+    _queue_notice(
+        db,
+        row,
+        f"Your driving test is booked for {start.astimezone(IST):%d %b at %H:%M} IST in {vehicle.label}.",
+    )
+    return row

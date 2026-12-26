@@ -180,6 +180,10 @@ def has_resource_conflict(
     return False
 
 
+# Charged for every lesson booked beyond the course entitlement.
+EXTRA_LESSON_PAISE = 45_000
+
+
 def cancellation_credit_cost(
     starts_at: datetime,
     *,

@@ -1,0 +1,42 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { apiRequest } from '../api/client.js'
+import { useAuth } from '../features/auth/authContext.jsx'
+
+// One write at a time: sends an idempotency key, refreshes every list and reports the outcome.
+export function useAction() {
+  const { token } = useAuth()
+  const queryClient = useQueryClient()
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  const mutation = useMutation({
+    mutationFn: ({ path, method = 'POST', body }) =>
+      apiRequest(path, { method, token, body, headers: { 'Idempotency-Key': crypto.randomUUID() } }),
+    onMutate: () => {
+      setError('')
+      setMessage('')
+    },
+    onSuccess: (data, { done, then }) => {
+      if (done) setMessage(done)
+      then?.(data)
+    },
+    onError: (err) => setError(err.message || 'That did not work. Please try again.'),
+    // Refresh even after a conflict so stale slots and versions disappear.
+    onSettled: () => queryClient.invalidateQueries(),
+  })
+
+  const notices = (
+    <>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {message && <p className="form-success" role="status">{message}</p>}
+    </>
+  )
+
+  return { run: mutation.mutate, busy: mutation.isPending, notices }
+}
+
+export function useApi(key, path, enabled = true) {
+  const { token } = useAuth()
+  return useQuery({ queryKey: key, queryFn: () => apiRequest(path, { token }), enabled: Boolean(token) && enabled })
+}

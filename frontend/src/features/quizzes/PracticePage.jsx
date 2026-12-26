@@ -1,0 +1,100 @@
+import { useState } from 'react'
+import { Button } from '../../components/Button.jsx'
+import { Feedback, PageLoading } from '../../components/Feedback.jsx'
+import { Panel } from '../../components/Panel.jsx'
+import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { useAction, useApi } from '../../components/useAction.jsx'
+import { formatIstDate, formatIstDateTime } from '../../utils/format.js'
+
+export default function PracticePage() {
+  const quiz = useApi(['quiz'], '/quizzes/current')
+  const attempts = useApi(['me', 'quiz-attempts'], '/me/quiz-attempts')
+  const licence = useApi(['me', 'licence'], '/me/licence')
+  const courses = useApi(['courses'], '/courses')
+  const action = useAction()
+  const [answers, setAnswers] = useState({})
+  const [result, setResult] = useState(null)
+  const [rating, setRating] = useState('5')
+  const [comment, setComment] = useState('')
+
+  if (quiz.isPending) return <PageLoading />
+  if (quiz.isError) return <Feedback title="Couldn’t load the practice test" action="Try again" onAction={() => quiz.refetch()}>{quiz.error.message}</Feedback>
+
+  const questions = quiz.data.questions
+  const card = licence.data?.items[0]?.data
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <h1>Practice and test</h1>
+          <p>Road signs practice, your licence dates and your test.</p>
+        </div>
+      </div>
+      {action.notices}
+
+      <Panel title="My licence">
+        {card ? (
+          <div className="booking">
+            <p>Test allowed from <strong>{formatIstDate(card.eligible_on)}</strong> · Licence expires <strong>{formatIstDate(card.expires_on)}</strong></p>
+            <p>Stage: {card.stage.replace('_', ' ')}</p>
+          </div>
+        ) : (
+          <Feedback title="No learner's licence on file yet" />
+        )}
+      </Panel>
+
+      {card?.stage === 'passed' && (
+        <Panel title="You passed. How was it?" description="Leave a review and see what to learn next">
+          <form
+            className="stack-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              action.run({ path: '/me/reviews', body: { rating: Number(rating), comment }, done: 'Thank you for the review.', then: () => setComment('') })
+            }}
+          >
+            <label className="field"><span>Rating</span><select value={rating} onChange={(e) => setRating(e.target.value)}>{[5, 4, 3, 2, 1].map((n) => <option key={n}>{n}</option>)}</select></label>
+            <label className="field"><span>Comment</span><textarea rows={2} maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+            <Button type="submit" variant="primary" disabled={action.busy}>Send review</Button>
+            <p>Next courses: {(courses.data?.items ?? []).map((c) => c.name).join(', ')}. Ask reception to enrol you.</p>
+          </form>
+        </Panel>
+      )}
+
+      <div className="management-grid">
+        <Panel title="Road signs practice test" description={`${questions.length} questions`}>
+          <form
+            className="stack-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              action.run({ path: '/quizzes/road-signs/attempts', body: questions.map((_, i) => answers[i]), then: (row) => setResult(row.data) })
+            }}
+          >
+            {questions.map((q, i) => (
+              <fieldset className="question" key={q.text}>
+                <legend>{i + 1}. {q.text}</legend>
+                {q.options.map((option, n) => (
+                  <label className="checkbox-field" key={option}>
+                    <input type="radio" required name={`q${i}`} checked={answers[i] === n} onChange={() => { setAnswers({ ...answers, [i]: n }); setResult(null) }} />
+                    <span>{option}</span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+            {result && <p className="form-success" role="status">You scored {result.score} of {result.total}. {result.ready ? 'Ready.' : 'Practise a bit more.'}</p>}
+            <Button type="submit" variant="primary" disabled={action.busy}>Check my score</Button>
+          </form>
+        </Panel>
+        <Panel title="Earlier scores">
+          {(attempts.data?.items ?? []).map((a) => (
+            <div className="booking booking-head" key={a.id}>
+              <p>{formatIstDateTime(a.created_at)} · {a.data.score}/{a.data.total}</p>
+              <StatusBadge tone={a.data.ready ? 'ok' : 'warn'}>{a.data.ready ? 'Ready' : 'Needs practice'}</StatusBadge>
+            </div>
+          ))}
+          {attempts.data?.items.length === 0 && <Feedback title="No attempts yet" />}
+        </Panel>
+      </div>
+    </>
+  )
+}

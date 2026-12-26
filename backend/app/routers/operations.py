@@ -8,8 +8,14 @@ from sqlalchemy import select
 from app.core_deps import DbSession
 from app.models import (
     Booking,
+    Course,
+    Enquiry,
     Entry,
     Instructor,
+    Learner,
+    Link,
+    Notice,
+    User,
     Vehicle,
     now,
     public,
@@ -29,12 +35,15 @@ from app.modules.resources.schemas import (
     VehicleBlockCreate,
     VehicleUpdate,
 )
+from app.jobs.reminders import enqueue_due_notices
 from app.modules.scheduling.rules import TimeInterval, intervals_overlap
 from app.modules.scheduling.service import (
     cancel_booking_tx,
     complete_booking_tx,
+    course_for_booking,
     create_booking_tx,
     move_booking_tx,
+    replacement_vehicle,
     run_idempotent,
     search_availability,
 )
@@ -137,6 +146,7 @@ def reserve(body: Book, db: DbSession, user: Current, key: Key):
             enrollment_id=body.enrollment_id,
             slot_id=body.slot_id,
             pickup_requested=body.pickup_requested,
+            accept_extra_paise=body.accept_extra_paise,
         ),
     )
 
@@ -269,11 +279,8 @@ def create_vehicle_block(
             block_interval, TimeInterval(starts_at=b.starts_at, ends_at=b.ends_at)
         )
     ]
-    disrupt(
-        db,
-        affected,
-        "Your vehicle is unavailable during this time. Reception is arranging a replacement.",
-    )
+    db.flush()
+    move_to_another_car(db, affected)
     db.commit()
     return public(entry)
 
@@ -343,6 +350,51 @@ def list_absences(instructor_id: str, db: DbSession, user: Current):
     return {"items": [public(entry) for entry in rows]}
 
 
+def move_to_another_car(db, rows) -> list[dict[str, object]]:
+    """Give each affected lesson another free car and tell the learner.
+
+    Instructor and time stay the same. Lessons with no free car are flagged for reception.
+    """
+    changes = []
+    for row in list(rows):
+        old = get(db, Vehicle, row.vehicle_id)
+        new = replacement_vehicle(db, row)
+        when = f"{row.starts_at.astimezone(IST):%d %b at %H:%M} IST"
+        row.version += 1
+        if new:
+            row.vehicle_id = new.id
+            row.status = "scheduled"
+            db.flush()
+            notify(
+                db,
+                row,
+                f"{old.label} is unavailable. Your {when} lesson is now in {new.label}, "
+                "same time and instructor.",
+            )
+        else:
+            row.status = "needs_reassignment"
+            notify(
+                db,
+                row,
+                f"{old.label} is unavailable for your {when} lesson. Reception is arranging a replacement.",
+            )
+        learner = db.get(Learner, row.learner_id)
+        teacher = db.get(Instructor, row.instructor_id)
+        changes.append(
+            {
+                "booking_id": row.id,
+                "learner_name": learner.name if learner else "Learner",
+                "learner_phone": learner.phone if learner else "",
+                "instructor_id": row.instructor_id,
+                "instructor_name": teacher.name if teacher else "Instructor",
+                "starts_at": row.starts_at.isoformat(),
+                "from_vehicle": old.label,
+                "to_vehicle": new.label if new else None,
+            }
+        )
+    return changes
+
+
 def disrupt(db, rows, message):
     for row in rows:
         row.status = "needs_reassignment"
@@ -371,6 +423,7 @@ def my_notifications(db: DbSession, user: Current):
     if user.role in ("owner", "receptionist"):
         return {"items": list_notifications(db)}
     require(user.role == "learner" and user.learner_id)
+    enqueue_due_notices(db)
     return {"items": list_notifications(db, learner_id=user.learner_id)}
 
 
@@ -392,11 +445,19 @@ def agent_claim_notifications(
     agent_key: AgentKey = "",
 ):
     _require_telegram_worker(request, agent_key)
+    # The worker polls this route, so reminders need no separate scheduler.
+    enqueue_due_notices(db)
+    recipients = {
+        owner.learner_id: link.external
+        for link in db.scalars(select(Link).where(Link.channel == "telegram"))
+        if (owner := db.get(User, link.user_id)) and owner.role == "learner"
+    }
     return {
         "items": claim_notifications(
             db,
             limit=body.limit,
             lease_seconds=body.lease_seconds,
+            recipients=recipients,
         )
     }
 
@@ -432,19 +493,21 @@ def breakdown(vehicle_id: str, body: Incident, db: DbSession, user: Current):
         data={"reason": body.reason, "status": "open"},
     )
     db.add(incident)
-    disrupt(
+    db.flush()
+    changes = move_to_another_car(
         db,
         db.scalars(
             select(Booking)
             .where(
                 Booking.vehicle_id == car.id,
                 Booking.ends_at > now(),
-                Booking.status.in_(("scheduled", "in_progress")),
+                Booking.status.in_(("scheduled", "in_progress", "needs_reassignment")),
             )
+            .order_by(Booking.starts_at)
             .with_for_update()
         ),
-        "Your vehicle is unavailable. Reception is arranging a replacement.",
     )
+    incident.data = {**incident.data, "changes": changes}
     db.commit()
     return public(incident)
 
@@ -587,9 +650,13 @@ def list_expiring_licences(db: DbSession, user: Current):
         level = expiry_alert_level(expires_on, today=today)
         if level is None:
             continue
+        if entry.data.get("stage") == "passed":
+            continue
+        learner = db.get(Learner, entry.learner_id)
         items.append(
             {
                 **public(entry),
+                "learner_name": learner.name if learner else "Learner",
                 "days_remaining": (expires_on - today).days,
                 "alert_level": level,
             }
@@ -650,3 +717,78 @@ def get_instructor_pay_report(
         end=period_end,
         hourly_rate_paise=hourly_rate_paise,
     )
+
+
+@router.get("/bookings/{booking_id}/slots", operation_id="listReplacementSlots")
+def replacement_slots(booking_id: str, date: date, db: DbSession, user: Current):
+    row = db.scalar(roster(db, user).where(Booking.id == booking_id))
+    require(row, 404, "NOT_FOUND", "Booking not found.")
+    return {
+        "slots": search_availability(
+            db,
+            learner_id=row.learner_id,
+            course=course_for_booking(db, row),
+            day=date,
+            ignore_booking_id=row.id,
+        )
+    }
+
+
+@router.get("/enquiries/{enquiry_id}/slots", operation_id="listTrialSlots")
+def trial_slots(enquiry_id: str, date: date, db: DbSession, user: Current):
+    office(user)
+    enquiry = get(db, Enquiry, enquiry_id)
+    return {
+        "slots": search_availability(
+            db,
+            learner_id=enquiry.learner_id,
+            course=get(db, Course, enquiry.course_id),
+            day=date,
+        )
+    }
+
+
+@router.get("/fleet/summary", operation_id="getFleetSummary")
+def fleet_summary(db: DbSession, user: Current):
+    """Papers due, breakdown frequency and running cost for every vehicle."""
+    require(user.role in ("owner", "receptionist", "instructor"))
+    today = now().astimezone(IST).date()
+    entries = list(
+        db.scalars(select(Entry).where(Entry.kind.in_(("incident", "costs", "fines"))))
+    )
+    items = []
+    for car in sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label)):
+        mine = [e for e in entries if e.vehicle_id == car.id]
+        incidents = [e for e in mine if e.kind == "incident"]
+        item = {
+            **public(car),
+            "due": [
+                {"what": what, "date": str(due), "days": (due - today).days}
+                for what, due in (("Insurance", car.insurance_due), ("Service", car.service_due))
+                if due and (due - today).days <= 30
+            ],
+            "breakdowns": len(incidents),
+            "breakdowns_90d": sum((now() - e.created_at).days <= 90 for e in incidents),
+            "open_incident_id": next(
+                (e.id for e in incidents if e.data.get("status") == "open"), None
+            ),
+        }
+        if user.role == "owner":
+            item["cost_paise"] = sum(
+                int(e.data.get("amount_paise", 0)) for e in mine if e.kind == "costs"
+            )
+        items.append(item)
+    return {"items": items}
+
+
+@router.get("/reviews", operation_id="listReviews")
+def list_reviews(db: DbSession, user: Current):
+    office(user)
+    rows = db.scalars(
+        select(Entry).where(Entry.kind == "review").order_by(Entry.created_at.desc())
+    )
+    return {
+        "items": [
+            {**public(e), "learner_name": get(db, Learner, e.learner_id).name} for e in rows
+        ]
+    }

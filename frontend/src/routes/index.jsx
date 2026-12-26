@@ -1,5 +1,5 @@
 import { lazy } from 'react'
-import { Link2, Receipt } from 'lucide-react'
+import { CalendarDays, GraduationCap, Link2, Receipt } from 'lucide-react'
 import { Navigate, Outlet, useNavigate, useRoutes } from 'react-router-dom'
 import { Feedback } from '../components/Feedback.jsx'
 import { useAuth } from '../features/auth/authContext.jsx'
@@ -10,11 +10,23 @@ import { operationsRoutes } from './operations.jsx'
 
 const LearnerAccountPage = lazy(() => import('../features/account/LearnerAccountPage.jsx'))
 const LearnerBillingPage = lazy(() => import('../features/billing/LearnerBillingPage.jsx'))
+const LearnerLessonsPage = lazy(() => import('../features/scheduling/LearnerLessonsPage.jsx'))
+const PracticePage = lazy(() => import('../features/quizzes/PracticePage.jsx'))
 const FamilyProgressPage = lazy(() => import('../features/family/FamilyProgressPage.jsx'))
 
 const workspaceRoutes = [...managementRoutes, ...operationsRoutes]
 const learnerRoutes = [
-  { index: true, element: <Navigate to="/me/account" replace /> },
+  { index: true, element: <Navigate to="/me/lessons" replace /> },
+  {
+    path: 'lessons',
+    element: <LearnerLessonsPage />,
+    handle: { title: 'Lessons', navigation: { label: 'My lessons', icon: CalendarDays } },
+  },
+  {
+    path: 'practice',
+    element: <PracticePage />,
+    handle: { title: 'Practice and test', navigation: { label: 'Practice & test', icon: GraduationCap } },
+  },
   {
     path: 'account',
     element: <LearnerAccountPage />,
@@ -34,7 +46,7 @@ export function RequireRole({ user, roles, children }) {
 }
 
 export function AppRoutes() {
-  const { user, logout, restoringSession, sessionRestoreFailed, retryRestore } = useAuth()
+  const { user, logout } = useAuth()
   const navigate = useNavigate()
 
   async function handleSignOut() {
@@ -44,13 +56,13 @@ export function AppRoutes() {
 
   const home = user
     ? user.role === 'learner'
-      ? '/me/account'
+      ? '/me/lessons'
       : user.role === 'parent'
         ? `/family/${user.learner_id}`
         : '/app'
     : '/login'
 
-  const routes = useRoutes([
+  return useRoutes([
     { path: '/', element: <Navigate to={home} replace /> },
     { path: '/login', element: <LoginPage /> },
     {
@@ -96,14 +108,4 @@ export function AppRoutes() {
     },
     { path: '*', element: <main className="entry"><Feedback title="Page not found" action="Back to home" to="/" /></main> },
   ])
-
-  if (restoringSession) {
-    return <main className="entry"><Feedback title="Checking your session…" busy /></main>
-  }
-
-  if (sessionRestoreFailed) {
-    return <main className="entry"><Feedback title="Couldn’t check your session" action="Try again" onAction={retryRestore}>Check your connection and try again.</Feedback></main>
-  }
-
-  return routes
 }

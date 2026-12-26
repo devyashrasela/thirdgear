@@ -10,6 +10,8 @@ import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime, formatIstTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { OfficeAlerts } from './OfficeAlerts.jsx'
+import { isActive } from '../scheduling/BookingCard.jsx'
 
 function BookingStatus({ status }) {
   const tone = status === 'scheduled' || status === 'complete' ? 'ok' : 'warn'
@@ -77,15 +79,15 @@ export default function Dashboard() {
 
   const lessons = scheduleQuery.data?.items ?? []
   const flagged = lessons.filter((lesson) => lesson.status === 'needs_reassignment')
-  const scheduled = lessons.filter((lesson) => lesson.status === 'scheduled')
   const openEnquiries = (enquiriesQuery.data?.items ?? []).filter(
     (e) => e.stage !== 'converted' && e.stage !== 'lost',
   )
   const expiringLicences = expiringLicencesQuery.data?.items ?? []
-  const visible = onlyAttention ? flagged : lessons
+  const upcoming = lessons.filter((lesson) => isActive(lesson) && new Date(lesson.ends_at) > new Date())
+  const visible = onlyAttention ? flagged : upcoming
 
   const stats = [
-    { label: 'Scheduled lessons', value: scheduled.length, note: 'Active bookings' },
+    { label: 'Upcoming lessons', value: upcoming.length, note: 'Active bookings' },
     { label: 'Needs attention', value: flagged.length, note: 'Pending reassignment' },
     { label: 'Open enquiries', value: openEnquiries.length, note: 'Follow-up queue' },
     { label: 'Total roster', value: lessons.length, note: 'All visible bookings' },
@@ -141,7 +143,7 @@ export default function Dashboard() {
             <div className="attention-row" key={lesson.id}>
               <span className="attention-icon"><CarFront size={18} aria-hidden="true" /></span>
               <div>
-                <strong>{lesson.vehicle_label || 'Vehicle'} unavailable</strong>
+                <strong><Link to="/app/schedule">{lesson.vehicle_label || 'Vehicle'} · reassign</Link></strong>
                 <p>{lesson.learner_name || lesson.learner_id} · {formatIstTime(lesson.starts_at)} IST</p>
               </div>
             </div>
@@ -162,8 +164,8 @@ export default function Dashboard() {
             expiringLicences.slice(0, 5).map((item) => (
               <div className="attention-row" key={item.id}>
                 <div>
-                  <strong><Link to={`/app/learners/${item.learner_id}`}>Learner {item.learner_id.slice(0, 8)}</Link></strong>
-                  <p>Expires {item.data?.expires_on} · {item.days_remaining} days left</p>
+                  <strong><Link to={`/app/learners/${item.learner_id}`}>{item.learner_name}</Link></strong>
+                  <p>Expires {item.data?.expires_on} · {item.days_remaining < 0 ? 'expired' : `${item.days_remaining} days left`}</p>
                 </div>
                 <StatusBadge tone={item.days_remaining <= 7 ? 'warn' : 'neutral'}>
                   {item.alert_level}
@@ -173,6 +175,8 @@ export default function Dashboard() {
           )}
         </Panel>
       </div>
+
+      {['owner', 'receptionist'].includes(user?.role) && <OfficeAlerts />}
 
       <section id="lessons" className="schedule" tabIndex={-1} aria-labelledby="lesson-heading">
         <div className="schedule-header">

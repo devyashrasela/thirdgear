@@ -1,6 +1,7 @@
 """Telegram Bot API adapter, per-conversation serialization, and button-driven UX."""
 
 import asyncio
+import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
@@ -10,12 +11,14 @@ from shared.channels.context import RequestContext
 from shared.channels.events import DeliveryReceipt, IncomingEvent, Reply
 from shared.client.api import ThirdGearClient
 from shared.client.errors import ApiClientError
-from shared.client.schemas import AgentSessionRequest, LicenceStatus
+from shared.client.schemas import AgentSessionRequest, AssistanceRequest, LicenceStatus
 from shared.tools.catalogue import format_courses_menu, format_inr, list_courses
 from shared.tools.learner import get_balance, licence_status, progress
 from shared.tools.lessons import format_ist, my_lessons
 from shared.workflows.confirmation import ConfirmationError
 from shared.workflows.graph import ConversationWorkflow
+
+_PHONE_PATTERN = re.compile(r"\+?\d[\d\s-]{8,14}\d")
 
 SendCallable = Callable[[str, str, list[tuple[str, str]]], Awaitable[bool]]
 
@@ -189,6 +192,16 @@ async def handle_telegram_event(
         parts = event.text.split()
         command = parts[0].lower() if parts else ""
 
+    if not event.action_token and _PHONE_PATTERN.fullmatch(event.text):
+        await client.request_assistance(
+            AssistanceRequest(contact=event.text, reason="Callback requested on Telegram"),
+            idempotency_key=f"tg-{event.event_id}",
+        )
+        return Reply(
+            text="Thank you. Our office will call you back on that number.",
+            choices=_GUEST_MENU_CHOICES,
+        )
+
     if command == "/start" and len(parts) >= 2:
         reply = await _link_with_code(event, client, parts[1])
         # An old or reused link must not show an error to someone already linked.
@@ -245,7 +258,7 @@ async def handle_telegram_event(
 
     if command == "/human":
         return Reply(
-            text="Please reply with your phone number and consent so our office can call you back.",
+            text="Reply with your phone number if you agree to our office calling you back.",
             choices=_GUEST_MENU_CHOICES,
         )
 

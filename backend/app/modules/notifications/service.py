@@ -46,23 +46,27 @@ def claim_notifications(
     limit: int = 20,
     lease_seconds: int = 60,
     clock_now: datetime | None = None,
+    recipients: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
     """Lease pending or expired-lease notifications for Telegram delivery."""
     current = clock_now if clock_now is not None else now()
     lease_until = current + timedelta(seconds=lease_seconds)
 
-    candidates = [
+    recipients = recipients or {}
+    waiting = [
         row
         for row in db.scalars(select(Notice).order_by(Notice.created_at))
         if row.status == "pending"
         or (row.status == "leased" and row.lease_until is not None and row.lease_until <= current)
-    ][:limit]
+    ]
+    # Linked learners first so unlinked ones never crowd them out of a batch.
+    candidates = sorted(waiting, key=lambda row: row.learner_id not in recipients)[:limit]
 
     leased: list[dict[str, object]] = []
     for row in candidates:
         row.status = "leased"
         row.lease_until = lease_until
-        leased.append(public(row))
+        leased.append({**public(row), "external": recipients.get(row.learner_id)})
     db.commit()
     return leased
 
