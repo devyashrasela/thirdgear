@@ -6,7 +6,7 @@ import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
-import { formatInr, formatIstDate, formatIstDateTime, istDate } from '../../utils/format.js'
+import { formatInr, formatIstDate, formatIstDateTime, istClock, istDate } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 import { VEHICLE_DOCUMENTS } from '../documents/upload.js'
@@ -24,7 +24,9 @@ function Manage({ car, office, owner, run, busy }) {
   return (
     <div className="column">
       <Panel title={`Report a breakdown: ${car.label}`} description="Upcoming lessons move to a free car and learners are told">
-        {car.can_report === false ? (
+        {car.status === 'inactive' && !car.open_incident_id ? (
+          <p className="attention-action">This vehicle is inactive, so it has no lessons to move.</p>
+        ) : car.can_report === false ? (
           <p className="attention-action">You can report a breakdown only for a vehicle you have a lesson in.</p>
         ) : <form
           className="stack-form"
@@ -39,9 +41,9 @@ function Manage({ car, office, owner, run, busy }) {
             <p>Already reported off the road.</p>
           ) : (
             <>
-              <label className="field"><span>What happened</span><input required value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+              <label className="field"><span>What happened</span><input required maxLength={250} pattern=".*\S.*" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
               <CalendarField label="Date it happened (if earlier)" max={istDate()} value={day} onChange={setDay} />
-              {day && <label className="field"><span>Time it happened (IST)</span><input required type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>}
+              {day && <label className="field"><span>Time it happened (IST)</span><input required type="time" max={day === istDate() ? istClock() : undefined} value={time} onChange={(e) => setTime(e.target.value)} /></label>}
               <Button type="submit" variant="primary" disabled={busy}>Report breakdown</Button>
             </>
           )}
@@ -96,8 +98,14 @@ export default function FleetPage() {
           <p>Status, papers, breakdowns and running costs.</p>
         </div>
       </div>
-      {action.notices}
-      {office && <VehicleEditor car={car} />}
+      {/* Fixed, so the outcome is seen from any panel on this long page. */}
+      {action.hasNotice && (
+        <div className="fixed bottom-20 right-4 z-50 flex max-w-sm flex-col items-end gap-2 md:bottom-4">
+          {action.notices}
+          <Button onClick={action.clear}>Dismiss</Button>
+        </div>
+      )}
+      {office && <VehicleEditor car={car} run={action.run} busy={action.busy} />}
 
       {incidents.isPending && <Feedback title="Loading breakdowns…" busy />}
       {incidents.isError && (

@@ -27,6 +27,7 @@ export function DocumentFiles({ base, title = 'ID, address proof and photo', doc
   return (
     <Panel title={title} description="JPG, PNG or PDF. A new upload replaces the old file">
       {error && <p className="form-error" role="alert">{error}</p>}
+      {upload.isSuccess && <p className="form-success" role="status">File uploaded.</p>}
       {files.isError ? (
         <Feedback title="Couldn’t load documents" action="Retry" onAction={() => files.refetch()}>{files.error.message}</Feedback>
       ) : (
@@ -36,7 +37,7 @@ export function DocumentFiles({ base, title = 'ID, address proof and photo', doc
             <div className="attention-row" key={id}>
               <div>
                 <strong>{label}</strong>
-                <p>{saved ? `Uploaded ${formatIstDateTime(saved.created_at)}` : 'Not uploaded yet'}</p>
+                <p>{saved ? `Uploaded ${formatIstDateTime(saved.created_at)}` : files.isPending ? 'Loading…' : 'Not uploaded yet'}</p>
                 <label className="field">
                   <span>{saved ? `Replace ${label}` : `Upload ${label}`}</span>
                   <input

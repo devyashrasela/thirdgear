@@ -32,24 +32,27 @@ class Upload(BaseModel):
     data_base64: str = Field(min_length=1, max_length=(MAX_BYTES * 4) // 3 + 4)
 
 
+def owner_column(kind: str):
+    return Entry.vehicle_id if kind == VEHICLE_KIND else Entry.learner_id
+
+
 def rows(db, owner_id: str, kind: str = KIND):
-    column = Entry.vehicle_id if kind == VEHICLE_KIND else Entry.learner_id
-    return list(db.scalars(select(Entry).where(Entry.kind == kind, column == owner_id)))
+    query = select(Entry).where(Entry.kind == kind, owner_column(kind) == owner_id)
+    return list(db.scalars(query))
 
 
 def listing(db, owner_id: str, kind: str = KIND):
-    return {
-        "items": [
-            {
-                "id": row.id,
-                "document": row.data["document"],
-                "content_type": row.data["content_type"],
-                "size": row.data["size"],
-                "created_at": row.created_at,
-            }
-            for row in rows(db, owner_id, kind)
-        ]
-    }
+    # Only the details: the file itself stays in the database until downloaded.
+    found = db.execute(
+        select(
+            Entry.id,
+            Entry.data["document"].astext.label("document"),
+            Entry.data["content_type"].astext.label("content_type"),
+            Entry.data["size"].as_integer().label("size"),
+            Entry.created_at,
+        ).where(Entry.kind == kind, owner_column(kind) == owner_id)
+    )
+    return {"items": [dict(row._mapping) for row in found]}
 
 
 def store(db, user, owner_id: str, document: str, body: Upload, kind: str = KIND):
@@ -92,7 +95,7 @@ def download(db, owner_id: str, file_id: str, kind: str = KIND) -> Response:
     row = get(db, Entry, file_id)
     owner = row.vehicle_id if kind == VEHICLE_KIND else row.learner_id
     require(row.kind == kind and owner == owner_id, 404, "NOT_FOUND", "File not found.")
-    extension = row.data["content_type"].split("/")[1]
+    extension = row.data["content_type"].split("/")[1].replace("jpeg", "jpg")
     return Response(
         base64.b64decode(row.data["content"]),
         media_type=row.data["content_type"],
@@ -112,6 +115,7 @@ def own(user) -> str:
 @router.get("/learners/{learner_id}/files", operation_id="listLearnerFiles")
 def learner_files(learner_id: str, db: DbSession, user: Current):
     office(user)
+    get(db, Learner, learner_id)
     return listing(db, learner_id)
 
 
@@ -147,6 +151,7 @@ def my_file(file_id: str, db: DbSession, user: Current):
 @router.get("/vehicles/{vehicle_id}/files", operation_id="listVehicleFiles")
 def vehicle_files(vehicle_id: str, db: DbSession, user: Current):
     office(user)
+    get(db, Vehicle, vehicle_id)
     return listing(db, vehicle_id, VEHICLE_KIND)
 
 

@@ -30,15 +30,19 @@ class ShiftWindowInput(BaseModel):
         return [self.start, self.end]
 
 
+# Catches a mistyped year.
+PaperDate = Annotated[date | None, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
+
+
 class VehicleUpdate(BaseModel):
     label: Text | None = None
     vehicle_class: VehicleClass | None = None
     status: VehicleStatus | None = None
-    insurance_due: date | None = None
-    service_due: date | None = None
-    puc_due: date | None = None
-    fitness_due: date | None = None
-    permit_due: date | None = None
+    insurance_due: PaperDate = None
+    service_due: PaperDate = None
+    puc_due: PaperDate = None
+    fitness_due: PaperDate = None
+    permit_due: PaperDate = None
     policy_number: str | None = Field(default=None, max_length=60)
     registration_number: str | None = Field(default=None, max_length=30)
     dual_controls: bool | None = None

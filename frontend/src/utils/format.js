@@ -52,3 +52,8 @@ export function istDate(offsetDays = 0) {
 export function formatPhone(phone) {
   return (phone || '').replace(/^\+91(?=\d{10}$)/, '+91 ')
 }
+
+// The time now in India, as HH:MM, for limiting time inputs.
+export function istClock() {
+  return new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })
+}

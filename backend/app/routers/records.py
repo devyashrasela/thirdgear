@@ -369,7 +369,7 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
     costs={};income={};hours={}
     for e in entries(db,"costs"):
-        if start<=entry_day(e)<=end:
+        if not e.data.get("voided_at") and start<=entry_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;costs[label]=costs.get(label,0)+e.data["amount_paise"]
     for e in pays:
         for a in e.data.get("allocations",[]):

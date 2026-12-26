@@ -36,7 +36,12 @@ export function useAction() {
     </>
   )
 
-  return { run: mutation.mutate, busy: mutation.isPending, notices }
+  const clear = () => {
+    setError('')
+    setMessage('')
+  }
+
+  return { run: mutation.mutate, busy: mutation.isPending, notices, hasNotice: Boolean(error || message), clear }
 }
 
 export function useApi(key, path, enabled = true) {

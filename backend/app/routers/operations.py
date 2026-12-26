@@ -74,6 +74,7 @@ from app.modules.scheduling.preferences import (
 from app.modules.scheduling.rules import TimeInterval, intervals_overlap
 from app.modules.scheduling.service import (
     EXCLUSION_SQLSTATE,
+    _lapsed_intervals,
     instructor_away,
     lock_vehicle_class,
     practice_car_note,
@@ -405,32 +406,120 @@ def vehicle_detail(vehicle_id: str, db: DbSession, user: Current):
     return {**row, "papers": all_papers(db).get(vehicle_id, {})}
 
 
+def _require_new_label(db, label: str, vehicle_id: str | None = None) -> None:
+    """Names differing only in capitals are the same car to the office."""
+    taken = any(
+        v.id != vehicle_id and v.label.casefold() == label.casefold()
+        for v in db.scalars(select(Vehicle))
+    )
+    require(not taken, 409, "DUPLICATE_VEHICLE", "Vehicle label already exists.")
+
+
+def _commit_vehicle(db) -> None:
+    # A second submit of the same name can pass the check above before either is saved.
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        require(False, 409, "DUPLICATE_VEHICLE", "Vehicle label already exists.")
+
+
+def _require_new_registration(db, number: str, vehicle_id: str) -> None:
+    def plain(value) -> str:
+        return "".join(c for c in (value or "") if c.isalnum()).casefold()
+
+    taken = plain(number) and any(
+        other != vehicle_id and plain(data.get("registration_number")) == plain(number)
+        for other, data in all_papers(db).items()
+    )
+    require(
+        not taken,
+        409,
+        "DUPLICATE_REGISTRATION",
+        "Another vehicle already has that registration number.",
+    )
+
+
+def _lessons_to_flag(db, car: Vehicle, *, all_of_them: bool) -> list[Booking]:
+    """Booked future lessons this car can no longer take."""
+    current = now()
+    lapsed = [
+        block
+        for vehicle_id, block in _lapsed_intervals(db, today=current.astimezone(IST).date())
+        # Only dates already past: a date still ahead is normally renewed in time.
+        if vehicle_id == car.id and block.starts_at <= current
+    ]
+    rows = db.scalars(
+        select(Booking)
+        .where(Booking.vehicle_id == car.id, Booking.status == "scheduled")
+        .order_by(Booking.starts_at)
+        .with_for_update()
+    )
+    return [
+        b
+        for b in rows
+        if b.starts_at > current
+        and (
+            all_of_them
+            or any(
+                intervals_overlap(TimeInterval(starts_at=b.starts_at, ends_at=b.ends_at), block)
+                for block in lapsed
+            )
+        )
+    ]
+
+
 @router.post("/vehicles", status_code=201, operation_id="createVehicle")
 def vehicle(body: Asset, db: DbSession, user: Current):
     office(user)
-    existing = db.scalar(select(Vehicle).where(Vehicle.label == body.label))
-    require(existing is None, 409, "DUPLICATE_VEHICLE", "Vehicle label already exists.")
+    _require_new_label(db, body.label)
     row = Vehicle(**body.model_dump())
     db.add(row)
-    db.commit()
+    _commit_vehicle(db)
     return public(row)
 
 
 @router.patch("/vehicles/{vehicle_id}", operation_id="updateVehicle")
-def update_vehicle(vehicle_id: str, body: VehicleUpdate, db: DbSession, user: Current):
+def update_vehicle(
+    vehicle_id: str,
+    body: VehicleUpdate,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+):
     office(user)
+    lock_vehicle_class(db, get(db, Vehicle, vehicle_id).vehicle_class)
     row = get(db, Vehicle, vehicle_id, True)
     updates = body.model_dump(exclude_unset=True)
-    if "label" in updates and updates["label"] != row.label:
-        existing = db.scalar(select(Vehicle).where(Vehicle.label == updates["label"]))
-        require(existing is None, 409, "DUPLICATE_VEHICLE", "Vehicle label already exists.")
+    if updates.get("label") and updates["label"].casefold() != row.label.casefold():
+        _require_new_label(db, updates["label"], row.id)
+    require(
+        updates.get("status") != "available" or not _open_incidents(db, row.id),
+        409,
+        "BREAKDOWN_OPEN",
+        "A breakdown is open. Mark it repaired first.",
+    )
+    off_road = updates.get("status") not in (None, "available", row.status)
+    reclassed = updates.get("vehicle_class") not in (None, row.vehicle_class)
+    redated = any(field.endswith("_due") for field in updates)
     papers = {k: updates.pop(k) for k in FIELDS if k in updates}
+    if papers.get("registration_number"):
+        _require_new_registration(db, papers["registration_number"], row.id)
     for field, value in updates.items():
-        setattr(row, field, value)
+        if value is not None or field not in ("label", "vehicle_class", "status"):
+            setattr(row, field, value)
     if papers:
         save_papers(db, row.id, papers, user.id)
-    db.commit()
-    return {**public(row), "papers": all_papers(db).get(row.id, {})}
+    flagged = []
+    if off_road or reclassed or redated:
+        db.flush()
+        flagged = _lessons_to_flag(db, row, all_of_them=off_road or reclassed)
+        flag_for_reassignment(db, user, row, flagged)
+    _commit_vehicle(db)
+    if flagged:
+        _email_later(request, background)
+    return {**public(row), "papers": all_papers(db).get(row.id, {}), "flagged": len(flagged)}
 
 
 @router.get("/vehicles/{vehicle_id}/blocks", operation_id="listVehicleBlocks")
@@ -440,7 +529,10 @@ def list_vehicle_blocks(vehicle_id: str, db: DbSession, user: Current):
     rows = db.scalars(
         select(Entry).where(Entry.kind == "vehicle_block", Entry.vehicle_id == vehicle_id)
     )
-    ordered = sorted(rows, key=lambda row: (row.data["starts_at"], row.id))
+    ordered = sorted(
+        (row for row in rows if not row.data.get("cancelled_at")),
+        key=lambda row: (row.data["starts_at"], row.id),
+    )
     return {"items": [public(row) for row in ordered]}
 
 
@@ -452,51 +544,106 @@ def create_vehicle_block(
     db: DbSession,
     user: Current,
     background: BackgroundTasks,
+    key: OptionalKey = None,
 ):
     office(user)
-    lock_vehicle_class(db, get(db, Vehicle, vehicle_id).vehicle_class)
-    car = get(db, Vehicle, vehicle_id, True)
-    block_interval = TimeInterval(starts_at=body.starts_at, ends_at=body.ends_at)
-    entry = Entry(
-        kind="vehicle_block",
-        vehicle_id=car.id,
-        author=user.id,
-        data={
-            "starts_at": body.starts_at.isoformat(),
-            "ends_at": body.ends_at.isoformat(),
-            "reason": body.reason,
-        },
-    )
-    db.add(entry)
-    candidates = db.scalars(
-        select(Booking)
-        .where(
-            Booking.vehicle_id == car.id,
-            Booking.status.in_(("scheduled", "in_progress")),
+
+    def work():
+        lock_vehicle_class(db, get(db, Vehicle, vehicle_id).vehicle_class)
+        car = get(db, Vehicle, vehicle_id, True)
+        require(body.ends_at > now(), 422, "INVALID_DATE", "That time has already passed.")
+        block_interval = TimeInterval(starts_at=body.starts_at, ends_at=body.ends_at)
+        existing = db.scalars(
+            select(Entry).where(Entry.kind == "vehicle_block", Entry.vehicle_id == car.id)
         )
-        .with_for_update()
-    )
-    affected = [
-        b
-        for b in candidates
-        if b.ends_at > now()
-        and intervals_overlap(
-            block_interval, TimeInterval(starts_at=b.starts_at, ends_at=b.ends_at)
+        require(
+            not any(
+                intervals_overlap(
+                    block_interval,
+                    TimeInterval(
+                        starts_at=datetime.fromisoformat(e.data["starts_at"]),
+                        ends_at=datetime.fromisoformat(e.data["ends_at"]),
+                    ),
+                )
+                for e in existing
+                if not e.data.get("cancelled_at")
+            ),
+            409,
+            "BLOCK_OVERLAP",
+            "This vehicle is already blocked for part of that time.",
         )
-    ]
-    db.flush()
-    changes = move_to_another_car(db, affected)
-    tell_staff(
-        db,
-        user,
-        car,
-        changes,
-        dedupe=f"block:{entry.id}",
-        headline=f"{car.label} is booked for maintenance from "
-        f"{body.starts_at.astimezone(IST):%d %b %H:%M}: {body.reason}.",
-    )
-    db.commit()
+        entry = Entry(
+            kind="vehicle_block",
+            vehicle_id=car.id,
+            author=user.id,
+            data={
+                "starts_at": body.starts_at.isoformat(),
+                "ends_at": body.ends_at.isoformat(),
+                "reason": body.reason,
+            },
+        )
+        db.add(entry)
+        candidates = db.scalars(
+            select(Booking)
+            .where(
+                Booking.vehicle_id == car.id,
+                Booking.status.in_(("scheduled", "in_progress")),
+            )
+            .with_for_update()
+        )
+        affected = [
+            b
+            for b in candidates
+            if b.ends_at > now()
+            and intervals_overlap(
+                block_interval, TimeInterval(starts_at=b.starts_at, ends_at=b.ends_at)
+            )
+        ]
+        db.flush()
+        changes = move_to_another_car(db, affected)
+        tell_staff(
+            db,
+            user,
+            car,
+            changes,
+            dedupe=f"block:{entry.id}",
+            headline=f"{car.label} is booked for maintenance from "
+            f"{body.starts_at.astimezone(IST):%d %b %H:%M}: {body.reason}.",
+        )
+        db.flush()
+        return public(entry)
+
+    if key:
+        result = run_idempotent(
+            db,
+            actor_id=user.id,
+            key=key,
+            payload=["block", vehicle_id, body.model_dump()],
+            work=work,
+        )
+    else:
+        result = work()
+        db.commit()
     _email_later(request, background)
+    return result
+
+
+@router.post(
+    "/vehicles/{vehicle_id}/blocks/{block_id}/cancel", operation_id="cancelVehicleBlock"
+)
+def cancel_vehicle_block(vehicle_id: str, block_id: str, db: DbSession, user: Current):
+    """Free the time again. Lessons already moved or flagged stay as they are."""
+    office(user)
+    entry = get(db, Entry, block_id, True)
+    require(
+        entry.kind == "vehicle_block" and entry.vehicle_id == vehicle_id,
+        404,
+        "NOT_FOUND",
+        "Block not found.",
+    )
+    if not entry.data.get("cancelled_at"):
+        entry.data = {**entry.data, "cancelled_at": now().isoformat(), "cancelled_by": user.id}
+        db.commit()
     return public(entry)
 
 
@@ -604,13 +751,62 @@ def _switch_car(db, row) -> Vehicle | None:
             taken.add(new.id)
 
 
-def move_to_another_car(db, rows) -> list[dict[str, object]]:
+def _change(db, row, from_label: str, to_label: str | None) -> dict[str, object]:
+    learner = db.get(Learner, row.learner_id)
+    teacher = db.get(Instructor, row.instructor_id)
+    return {
+        "booking_id": row.id,
+        "learner_name": learner.name if learner else "Learner",
+        "learner_phone": learner.phone if learner else "",
+        "instructor_id": row.instructor_id,
+        "instructor_name": teacher.name if teacher else "Instructor",
+        "starts_at": row.starts_at.isoformat(),
+        "from_vehicle": from_label,
+        "to_vehicle": to_label,
+    }
+
+
+def flag_for_reassignment(db, user, car, rows) -> None:
+    """Leave each lesson for reception or the scheduler to re-place, at no cost to the learner."""
+    changes = []
+    for row in rows:
+        row.status = "needs_reassignment"
+        row.version += 1
+        what = {"test": "driving test", "trial": "trial lesson"}.get(row.kind, "lesson")
+        db.add(
+            Notice(
+                learner_id=row.learner_id,
+                dedupe=f"breakdown:{row.id}:{row.version}",
+                message=f"{car.label} is unavailable for your "
+                f"{row.starts_at.astimezone(IST):%d %b at %H:%M} IST {what}. "
+                "Reception is arranging a replacement.",
+                status="pending",
+            )
+        )
+        changes.append(_change(db, row, car.label, None))
+    if changes:
+        tell_staff(
+            db,
+            user,
+            car,
+            changes,
+            dedupe=f"vehicle:{rows[0].id}:{rows[0].version}",
+            headline=f"{car.label} can no longer take some booked lessons.",
+        )
+
+
+def move_to_another_car(db, rows, *, at: datetime | None = None) -> list[dict[str, object]]:
     """Give each affected lesson another free car and tell the learner.
 
     Instructor and time stay the same. Lessons with no free car are flagged for reception.
     """
     changes = []
+    swaps = swaps_by_booking(db)
     for row in list(rows):
+        left_at = at or now()
+        # Never earlier than a previous swap, which would reorder the lesson's history.
+        if swaps.get(row.id):
+            left_at = max(left_at, swaps[row.id][-1][0])
         old = get(db, Vehicle, row.vehicle_id)
         what = {"test": "driving test", "trial": "trial lesson"}.get(row.kind, "lesson")
         when = f"{row.starts_at.astimezone(IST):%d %b at %H:%M} IST"
@@ -638,7 +834,7 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
                 kind=SWAP_KIND,
                 vehicle_id=old.id,
                 author="system",
-                data={"booking_id": row.id, "at": now().isoformat()},
+                data={"booking_id": row.id, "at": left_at.isoformat()},
             )
         )
         # The prefix is what gets these emailed as well as sent on Telegram.
@@ -650,20 +846,7 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
                 status="pending",
             )
         )
-        learner = db.get(Learner, row.learner_id)
-        teacher = db.get(Instructor, row.instructor_id)
-        changes.append(
-            {
-                "booking_id": row.id,
-                "learner_name": learner.name if learner else "Learner",
-                "learner_phone": learner.phone if learner else "",
-                "instructor_id": row.instructor_id,
-                "instructor_name": teacher.name if teacher else "Instructor",
-                "starts_at": row.starts_at.isoformat(),
-                "from_vehicle": old.label,
-                "to_vehicle": new.label if new else None,
-            }
-        )
+        changes.append(_change(db, row, old.label, new.label if new else None))
     return changes
 
 
@@ -943,6 +1126,12 @@ def breakdown(
             "You can only report a vehicle you have a lesson in.",
         )
         require(
+            car.status != "inactive",
+            409,
+            "VEHICLE_INACTIVE",
+            f"{car.label} is inactive, so it has no lessons to move.",
+        )
+        require(
             not _open_incidents(db, car.id),
             409,
             "BREAKDOWN_OPEN",
@@ -973,6 +1162,7 @@ def breakdown(
                 .order_by(Booking.starts_at)
                 .with_for_update()
             ),
+            at=body.occurred_at,
         )
         incident.data = {**incident.data, "changes": changes}
         tell_staff(
@@ -1010,7 +1200,9 @@ def resolve(incident_id: str, db: DbSession, user: Current):
     # One repair closes every report on the car, including older duplicates.
     for row in {entry.id: entry, **{e.id: e for e in _open_incidents(db, car.id)}}.values():
         row.data = {**row.data, "status": "resolved", "resolved_at": now().isoformat()}
-    car.status = "available"
+    # A car retired while it was off the road stays retired.
+    if car.status != "inactive":
+        car.status = "available"
     db.commit()
     return public(car)
 
@@ -1032,11 +1224,30 @@ def list_vehicle_costs(
         for row in db.scalars(
             select(Entry).where(Entry.kind == "costs", Entry.vehicle_id == vehicle_id)
         )
-        if (start is None or entry_day(row) >= start) and (end is None or entry_day(row) <= end)
+        if not row.data.get("voided_at")
+        and (start is None or entry_day(row) >= start)
+        and (end is None or entry_day(row) <= end)
     ]
     rows.sort(key=lambda row: (entry_day(row), row.created_at, row.id), reverse=True)
     total_paise = sum(int(row.data.get("amount_paise", 0)) for row in rows)
     return {"items": [public(row) for row in rows], "total_paise": total_paise}
+
+
+@router.post("/vehicles/{vehicle_id}/costs/{cost_id}/void", operation_id="voidVehicleCost")
+def void_vehicle_cost(vehicle_id: str, cost_id: str, db: DbSession, user: Current):
+    """Take a wrong entry out of the totals. The row is kept."""
+    require(user.role == "owner")
+    entry = get(db, Entry, cost_id, True)
+    require(
+        entry.kind == "costs" and entry.vehicle_id == vehicle_id,
+        404,
+        "NOT_FOUND",
+        "Cost not found.",
+    )
+    if not entry.data.get("voided_at"):
+        entry.data = {**entry.data, "voided_at": now().isoformat(), "voided_by": user.id}
+        db.commit()
+    return public(entry)
 
 
 @router.get("/vehicles/{vehicle_id}/fines", operation_id="listVehicleFines")
@@ -1113,6 +1324,11 @@ def update_fine_attribution(
             confirmed_instructor_id=instructor_id,
             confirmed_booking_id=booking_id,
         )
+    elif "confirmed_learner_id" in updates or "confirmed_instructor_id" in updates:
+        # Sent empty on purpose: nobody is attributed.
+        data.update(
+            confirmed_learner_id=None, confirmed_instructor_id=None, confirmed_booking_id=None
+        )
     elif booking_id:
         data["confirmed_booking_id"] = booking_id
     require(
@@ -1148,6 +1364,21 @@ def fleet_entry(
         422,
         "OFFENCE_TIME",
         "Enter when the offence happened.",
+    )
+    require(
+        category != "fines" or body.occurred_at <= now(),
+        422,
+        "INVALID_DATE",
+        "An offence cannot be in the future.",
+    )
+    # By day, as a cost is recorded at noon.
+    require(
+        category != "costs"
+        or body.occurred_at is None
+        or body.occurred_at.astimezone(IST).date() <= now().astimezone(IST).date(),
+        422,
+        "INVALID_DATE",
+        "A cost cannot be dated in the future.",
     )
 
     def work():
@@ -1446,7 +1677,9 @@ def fleet_summary(db: DbSession, user: Current):
             )
         if user.role == "owner":
             item["cost_paise"] = sum(
-                int(e.data.get("amount_paise", 0)) for e in mine if e.kind == "costs"
+                int(e.data.get("amount_paise", 0))
+                for e in mine
+                if e.kind == "costs" and not e.data.get("voided_at")
             )
         items.append(item)
     return {"items": items}

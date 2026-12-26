@@ -132,7 +132,7 @@ def running_costs(db: Session, *, start: date, end: date) -> dict[str, object]:
     rows: dict[str, Counter] = {}
     for kind in ("costs", "fines"):
         for entry in db.scalars(select(Entry).where(Entry.kind == kind)):
-            if not start <= entry_day(entry) <= end:
+            if entry.data.get("voided_at") or not start <= entry_day(entry) <= end:
                 continue
             category = "fines"
             if kind == "costs":
