@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     # Course prices include GST; these only control how invoices show it.
     gst_rate_percent: int = Field(default=18, ge=0, le=100)
     school_gstin: str = ""
+    # Reminder emails are sent only when both a host and a sender are set.
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from: str = ""
 
     @field_validator("web_origin")
     @classmethod

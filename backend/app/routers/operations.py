@@ -1,9 +1,10 @@
 from datetime import date, time, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Header, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core_deps import DbSession
 from app.models import (
@@ -22,6 +23,7 @@ from app.models import (
 )
 from app.modules.fleet.schemas import FineAttributionUpdate
 from app.modules.licences.rules import expiry_alert_level
+from app.modules.notifications.email import email_configured, send_due_emails
 from app.modules.notifications.service import (
     ack_notification,
     claim_notifications,
@@ -475,16 +477,25 @@ def _require_telegram_worker(request: Request, agent_key: str) -> None:
     require(name == "telegram", 403, "FORBIDDEN", "Telegram worker credential required.")
 
 
+def _email_reminders(app) -> None:
+    with app.state.session_factory() as db:
+        send_due_emails(db, app.state.settings)
+
+
 @router.post("/agent/notifications/claim", operation_id="claimAgentNotifications")
 def agent_claim_notifications(
     request: Request,
     db: DbSession,
     body: ClaimNotificationsRequest,
+    background: BackgroundTasks,
     agent_key: AgentKey = "",
 ):
     _require_telegram_worker(request, agent_key)
     # The worker polls this route, so reminders need no separate scheduler.
     enqueue_due_notices(db)
+    if email_configured(request.app.state.settings):
+        # After the response, so a slow mail server never delays the worker.
+        background.add_task(_email_reminders, request.app)
     recipients = {
         owner.learner_id: link.external
         for link in db.scalars(select(Link).where(Link.channel == "telegram"))
