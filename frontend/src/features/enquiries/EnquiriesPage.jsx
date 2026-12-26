@@ -27,6 +27,7 @@ export default function EnquiriesPage() {
   const [notes, setNotes] = useState('')
   const [source, setSource] = useState('walk-in')
   const [licenceHolder, setLicenceHolder] = useState(false)
+  const [learnerLicence, setLearnerLicence] = useState('')
   const [consent, setConsent] = useState(true)
   const [formError, setFormError] = useState('')
 
@@ -55,6 +56,8 @@ export default function EnquiriesPage() {
       setPhone('+91')
       setPickup('')
       setNotes('')
+      setLearnerLicence('')
+      setLicenceHolder(false)
       setFormError('')
       queryClient.invalidateQueries({ queryKey: ['enquiries'] })
     },
@@ -84,6 +87,7 @@ export default function EnquiriesPage() {
       notes: notes.trim(),
       source,
       licence_holder: licenceHolder,
+      learner_licence_issued_on: learnerLicence || null,
       consent,
     })
   }
@@ -110,10 +114,10 @@ export default function EnquiriesPage() {
               <input required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+919820055443" />
             </label>
             <label className="field">
-              <span>Course</span>
+              <span>Course and vehicle they want to drive</span>
               <select value={selectedCourse} onChange={(e) => setCourseId(e.target.value)}>
                 {courses.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
+                  <option key={c.id} value={c.id}>{c.name} ({c.vehicle_class})</option>
                 ))}
               </select>
             </label>
@@ -127,8 +131,12 @@ export default function EnquiriesPage() {
               </select>
             </label>
             <label className="field">
-              <span>Pickup area</span>
+              <span>Where to pick them up</span>
               <input value={pickup} onChange={(e) => setPickup(e.target.value)} placeholder="Kothrud, Pune" />
+            </label>
+            <label className="field">
+              <span>Already has a learner&apos;s licence? Issue date (optional)</span>
+              <input type="date" value={learnerLicence} onChange={(e) => setLearnerLicence(e.target.value)} />
             </label>
             <label className="field">
               <span>Notes</span>

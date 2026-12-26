@@ -8,6 +8,7 @@ import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { EnrolAndLogin } from './EnrolAndLogin.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
 
@@ -90,6 +91,7 @@ export default function LearnerDetailPage() {
           <Button variant="secondary" to={`/app/billing?learnerId=${learner.id}`}>
             Billing & invoices
           </Button>
+          <Button to={`/family/${learner.id}`}>Lesson notes</Button>
           <Button to="/app/learners">All learners</Button>
         </div>
       </div>
@@ -191,6 +193,8 @@ export default function LearnerDetailPage() {
             </table>
           )}
         </Panel>
+
+        <EnrolAndLogin learnerId={learnerId} />
 
         <Panel title="Parent progress access" description="Grant read-only progress access to a parent">
           <form

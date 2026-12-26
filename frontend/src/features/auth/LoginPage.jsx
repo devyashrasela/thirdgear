@@ -6,7 +6,7 @@ import { Button } from '../../components/Button.jsx'
 import { useAuth } from './authContext.jsx'
 
 function homeForRole(user) {
-  if (user.role === 'learner') return '/me/account'
+  if (user.role === 'learner') return '/me/lessons'
   if (user.role === 'parent') return `/family/${user.learner_id}`
   return '/app'
 }

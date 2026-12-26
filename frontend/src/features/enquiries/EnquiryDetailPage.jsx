@@ -6,7 +6,8 @@ import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
-import { formatIstDate, formatIstDateTime } from '../../utils/format.js'
+import { formatIstDate, formatIstDateTime, istDate } from '../../utils/format.js'
+import { SlotPicker } from '../scheduling/SlotPicker.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 
 export default function EnquiryDetailPage() {
@@ -14,8 +15,7 @@ export default function EnquiryDetailPage() {
   const { token } = useAuth()
   const queryClient = useQueryClient()
   const [followNotes, setFollowNotes] = useState('')
-  const [followDue, setFollowDue] = useState(() => new Date().toISOString().slice(0, 10))
-  const [slotId, setSlotId] = useState('')
+  const [followDue, setFollowDue] = useState(() => istDate(1))
   const [pickupRequested, setPickupRequested] = useState(false)
   const [actionError, setActionError] = useState('')
   const [actionSuccess, setActionSuccess] = useState('')
@@ -43,15 +43,14 @@ export default function EnquiryDetailPage() {
   })
 
   const trialMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (slotId) =>
       apiRequest(`/enquiries/${enquiryId}/trial`, {
         method: 'POST',
         token,
         headers: { 'Idempotency-Key': crypto.randomUUID() },
-        body: { slot_id: slotId.trim(), pickup_requested: pickupRequested },
+        body: { slot_id: slotId, pickup_requested: pickupRequested },
       }),
     onSuccess: (res) => {
-      setSlotId('')
       setActionError('')
       setActionSuccess(`Trial booked for ${formatIstDateTime(res.starts_at)}.`)
       queryClient.invalidateQueries({ queryKey: ['enquiries'] })
@@ -137,26 +136,14 @@ export default function EnquiryDetailPage() {
         </Panel>
 
         {enquiry.stage !== 'converted' && (
-          <Panel title="Book trial lesson" description="Enter a slot ID from availability search">
-            <form
-              className="stack-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                trialMutation.mutate()
-              }}
-            >
-              <label className="field">
-                <span>Slot ID</span>
-                <input required value={slotId} onChange={(e) => setSlotId(e.target.value)} placeholder="timestamp.instructor_id.vehicle_id" />
-              </label>
+          <Panel title="Book trial lesson" description="Pick a free time">
+            <div className="stack-form">
               <label className="checkbox-field">
                 <input type="checkbox" checked={pickupRequested} onChange={(e) => setPickupRequested(e.target.checked)} />
                 <span>Pickup requested</span>
               </label>
-              <Button type="submit" variant="primary" disabled={trialMutation.isPending}>
-                {trialMutation.isPending ? 'Booking trial…' : 'Reserve trial'}
-              </Button>
-            </form>
+            </div>
+            <SlotPicker path={`/enquiries/${enquiryId}/slots`} busy={trialMutation.isPending} action="Book trial" onPick={(slot) => trialMutation.mutate(slot.slot_id)} />
           </Panel>
         )}
       </div>
