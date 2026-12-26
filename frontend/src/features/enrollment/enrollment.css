@@ -1,0 +1,17 @@
+.signing-entry .signing-panel { width: min(100%, 560px); }
+.signing-entry .signing-panel .stack-form { margin-top: 20px; padding: 0; }
+.entry-panel.signing-panel .button { margin-top: 0; }
+.signing-form { max-width: 620px; }
+.signing-terms { margin: 0; line-height: 1.6; }
+.signature-pad { display: grid; gap: 8px; justify-items: start; }
+.signature-pad canvas { width: 100%; aspect-ratio: 3 / 1; border: 1px solid var(--border); border-radius: 10px; background: #fff; touch-action: none; cursor: crosshair; }
+.signed-copy { display: grid; gap: 14px; padding: 0 16px 16px; }
+.signature-image { width: min(100%, 420px); border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.signing-link { display: grid; gap: 8px; margin-top: 6px; max-width: 420px; }
+.signing-link input { width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); color: var(--text); font-size: 12px; }
+.signing-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Black on paper even when the screen theme is dark. */
+@media print {
+  .page-heading, .page-heading p, .dashboard-panel:has(.signed-copy), .dashboard-panel:has(.signed-copy) * { background: #fff !important; color: #000 !important; }
+  .signature-image { border-color: #999; }
+}

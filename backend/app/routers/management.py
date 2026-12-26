@@ -22,6 +22,7 @@ from app.models import (
     now,
     public,
 )
+from app.modules.enrollment import signing
 from app.modules.finance.gst import included_gst
 from app.modules.licences.cases import booked_test_outside, current_case
 from app.modules.licences.rules import compute_licence_dates, merge_licence
@@ -56,9 +57,11 @@ from app.schemas import (
     LearnerCreate,
     LearnerUpdate,
     LinkRequest,
+    LinkSignature,
     Login,
     ParentGrant,
     Signature,
+    SigningToken,
     TrialReserve,
     UserUpdate,
 )
@@ -980,17 +983,82 @@ def enrollment_balance(identifier: str, db: DbSession, user: Current):
 def sign(identifier: str, db: DbSession, user: Current, body: Signature):
     en = get(db, Enrollment, identifier, True)
     require(user.role == "learner" and en.learner_id == user.learner_id)
-    if not en.signed_at:
-        db.add(
-            Entry(
-                kind="signature",
-                learner_id=en.learner_id,
-                author=user.id,
-                data={"enrollment_id": en.id, "signed_name": body.name},
-            )
-        )
-    en.signed_at = en.signed_at or now()
+    signing.sign(
+        db,
+        en,
+        name=body.name,
+        image=body.signature,
+        version=body.version,
+        author=user.id,
+        via="account",
+    )
     return save(db, en)
+
+
+@router.get("/enrollments/{identifier}/form")
+def enrollment_form(identifier: str, db: DbSession, user: Current):
+    """The form to sign, or the signed copy to view and print."""
+    en = get(db, Enrollment, identifier)
+    if user.role == "learner":
+        require(en.learner_id == user.learner_id)
+    else:
+        office(user)
+    form = signing.agreement(db, en)
+    entry = signing.signature_entry(db, en.id) if en.signed_at else None
+    if en.signed_at:
+        # Show what was agreed to, not today's wording. Older signatures kept none.
+        data = entry.data if entry else {}
+        form.update(terms=data.get("terms"), course=data.get("course") or form["course"])
+    else:
+        data = {}
+    return {
+        **form,
+        "enrollment_id": en.id,
+        "learner_id": en.learner_id,
+        "phone": get(db, Learner, en.learner_id).phone,
+        "signed_at": en.signed_at,
+        "signed_name": data.get("signed_name"),
+        "signature": data.get("image"),
+        "via": data.get("via"),
+    }
+
+
+@router.post("/enrollments/{identifier}/signing-link")
+def signing_link(identifier: str, request: Request, db: DbSession, user: Current):
+    office(user)
+    en = get(db, Enrollment, identifier)
+    require(not en.signed_at, 409, "ALREADY_SIGNED", "This form is already signed.")
+    learner = get(db, Learner, en.learner_id)
+    return {**signing.issue_link(request, en, user.id), "phone": learner.phone}
+
+
+# Public: the signed link is the only credential. The token travels in the body so it
+# stays out of server logs.
+@router.post("/signing/view")
+def signing_view(body: SigningToken, request: Request, db: DbSession):
+    link = signing.read_link(request, body.token)
+    en = get(db, Enrollment, link["sub"])
+    form = signing.agreement(db, en)
+    if en.signed_at:
+        return {"signed_at": en.signed_at, "course": form["course"]}
+    return {**form, "signed_at": None}
+
+
+@router.post("/signing/sign")
+def signing_sign(body: LinkSignature, request: Request, db: DbSession):
+    link = signing.read_link(request, body.token)
+    en = get(db, Enrollment, link["sub"], True)
+    signing.sign(
+        db,
+        en,
+        name=body.name,
+        image=body.signature,
+        version=body.version,
+        author=link["by"],
+        via="link",
+    )
+    save(db, en)
+    return {"signed_at": en.signed_at}
 
 
 @router.put("/learners/{identifier}/documents/{kind}")
