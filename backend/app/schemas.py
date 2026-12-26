@@ -82,6 +82,11 @@ class EnquiryUpdate(BaseModel):
     follow_up: date | None = None
 
 
+class TrialReserve(BaseModel):
+    slot_id: str
+    pickup_requested: bool = False
+
+
 class AssistanceRequest(BaseModel):
     contact: Text
     reason: Text

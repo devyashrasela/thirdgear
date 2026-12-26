@@ -19,7 +19,7 @@ from app.models import (
     now,
     public,
 )
-from app.scheduling import credits, once
+from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
 from app.schemas import (
     Account,
     AssistanceRequest,
@@ -33,6 +33,7 @@ from app.schemas import (
     LearnerUpdate,
     LinkRequest,
     Login,
+    TrialReserve,
     UserUpdate,
 )
 from app.security import Current, actor, channel, get, issue, office, passwords, require
@@ -229,7 +230,13 @@ def lead(
         db.flush()
         return {"id": row.id, "stage": row.stage}
 
-    return once(db, author, idempotency_key, ["lead", body.model_dump()], work)
+    return run_idempotent(
+        db,
+        actor_id=author,
+        key=idempotency_key,
+        payload=["lead", body.model_dump()],
+        work=work,
+    )
 
 
 @router.post("/assistance", status_code=201)
@@ -264,7 +271,13 @@ def assistance(
         db.flush()
         return {"id": row.id, "status": "queued"}
 
-    return once(db, author, idempotency_key, ["assistance", body.model_dump()], work)
+    return run_idempotent(
+        db,
+        actor_id=author,
+        key=idempotency_key,
+        payload=["assistance", body.model_dump()],
+        work=work,
+    )
 
 
 @router.get("/enquiries/{enquiry_id}")
@@ -301,6 +314,52 @@ def follow(enquiry_id: str, body: Follow, db: DbSession, user: Current):
     if row.stage == "new":
         row.stage = "contacted"
     return save(db, row)
+
+
+@router.post("/enquiries/{enquiry_id}/trial", status_code=201)
+def trial(
+    enquiry_id: str,
+    body: TrialReserve,
+    db: DbSession,
+    user: Current,
+    idempotency_key: str = Header(),
+):
+    office(user)
+
+    def work():
+        row = get(db, Enquiry, enquiry_id, True)
+        require(
+            row.stage not in ("converted", "lost"),
+            409,
+            "INVALID_STAGE",
+            "Only active enquiries can book a trial.",
+        )
+        course_row = get(db, Course, row.course_id)
+        booking = reserve_trial(
+            db,
+            learner_id=row.learner_id,
+            course=course_row,
+            slot_id=body.slot_id,
+            pickup_requested=body.pickup_requested,
+        )
+        row.stage = "trial"
+        db.flush()
+        return {
+            "enquiry_id": row.id,
+            "stage": row.stage,
+            "booking_id": booking.id,
+            "starts_at": booking.starts_at,
+            "ends_at": booking.ends_at,
+            "status": booking.status,
+        }
+
+    return run_idempotent(
+        db,
+        actor_id=user.id,
+        key=idempotency_key,
+        payload=["trial", enquiry_id, body.model_dump()],
+        work=work,
+    )
 
 
 @router.post("/enquiries/{enquiry_id}/convert")
@@ -389,17 +448,19 @@ def enrollments(db: DbSession, user: Current):
         q = q.where(Enrollment.learner_id == user.learner_id)
     else:
         office(user)
-    return {
-        "items": [
+    items = []
+    for e in db.scalars(q):
+        summary = credit_summary(db, e)
+        items.append(
             {
                 **public(e),
                 "course": get(db, Course, e.course_id).name,
                 "name": get(db, Learner, e.learner_id).name,
-                "remaining": credits(db, e),
+                "remaining": summary["remaining_unreserved"],
+                "credit_summary": summary,
             }
-            for e in db.scalars(q)
-        ]
-    }
+        )
+    return {"items": items}
 
 
 @router.get("/enrollments/{identifier}")
@@ -409,11 +470,13 @@ def enrollment_detail(identifier: str, db: DbSession, user: Current):
         require(en.learner_id == user.learner_id)
     else:
         office(user)
+    summary = credit_summary(db, en)
     return {
         **public(en),
         "course": get(db, Course, en.course_id).name,
         "name": get(db, Learner, en.learner_id).name,
-        "remaining": credits(db, en),
+        "remaining": summary["remaining_unreserved"],
+        "credit_summary": summary,
     }
 
 
