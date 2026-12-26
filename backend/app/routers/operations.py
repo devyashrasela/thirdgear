@@ -6,9 +6,9 @@ from fastapi import APIRouter, BackgroundTasks, Header, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
 
 from app.core_deps import DbSession
+from app.jobs.reminders import enqueue_due_notices
 from app.models import (
     Booking,
     Course,
@@ -23,14 +23,6 @@ from app.models import (
     now,
     public,
 )
-from app.modules.fleet.papers import (
-    FIELDS,
-    REPEAT_BREAKDOWNS,
-    all_papers,
-    due_dates,
-    entry_day,
-    save_papers,
-)
 from app.modules.fleet.fines import (
     SWAP_KIND,
     drove,
@@ -38,6 +30,14 @@ from app.modules.fleet.fines import (
     fine_view,
     lesson_in_car,
     swaps_by_booking,
+)
+from app.modules.fleet.papers import (
+    FIELDS,
+    REPEAT_BREAKDOWNS,
+    all_papers,
+    due_dates,
+    entry_day,
+    save_papers,
 )
 from app.modules.fleet.schemas import FineAttributionUpdate
 from app.modules.licences.rules import expiry_alert_level
@@ -56,7 +56,6 @@ from app.modules.resources.schemas import (
     VehicleBlockCreate,
     VehicleUpdate,
 )
-from app.jobs.reminders import enqueue_due_notices
 from app.modules.scheduling.auto import (
     SchedulerSettings,
     book_new_learner,
@@ -75,16 +74,16 @@ from app.modules.scheduling.rules import TimeInterval, intervals_overlap
 from app.modules.scheduling.service import (
     EXCLUSION_SQLSTATE,
     _lapsed_intervals,
-    instructor_away,
-    lock_vehicle_class,
-    practice_car_note,
-    practice_vehicle_id,
     cancel_booking_tx,
     complete_booking_tx,
     course_for_booking,
     create_booking_tx,
     driving_test_rules,
+    instructor_away,
+    lock_vehicle_class,
     move_booking_tx,
+    practice_car_note,
+    practice_vehicle_id,
     replacement_instructor,
     replacement_vehicle,
     require_test_date,

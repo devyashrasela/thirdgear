@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -28,6 +28,7 @@ from app.models import (
     Action,
     Booking,
     Course,
+    Enquiry,
     Enrollment,
     Entry,
     Instructor,
@@ -399,6 +400,7 @@ def test_failed_move_and_exact_180_minute_boundary() -> None:
 def test_concurrent_postgresql_sessions_prevent_double_booking() -> None:
     engine = create_engine(os.environ["TEST_DATABASE_URL"], pool_pre_ping=True)
     factory = sessionmaker(bind=engine, expire_on_commit=False)
+    cleanup = []
     try:
         with factory() as setup:
             course = Course(
@@ -411,6 +413,8 @@ def test_concurrent_postgresql_sessions_prevent_double_booking() -> None:
             )
             l1 = Learner(name="L1", phone="+919820011101")
             l2 = Learner(name="L2", phone="+919820011102")
+            setup.add_all([course, l1, l2])
+            setup.flush()
             u1 = User(
                 email=f"l1-{uuid4().hex[:6]}@test.local",
                 name="L1",
@@ -431,21 +435,34 @@ def test_concurrent_postgresql_sessions_prevent_double_booking() -> None:
                 shifts=[["06:00", "20:00"]],
             )
             car = Vehicle(label=f"Car-{uuid4().hex[:6]}", vehicle_class="car")
-            setup.add_all([course, l1, l2, u1, u2, inst, car])
+            enquiry1 = Enquiry(learner_id=l1.id, course_id=course.id, source="walk-in")
+            enquiry2 = Enquiry(learner_id=l2.id, course_id=course.id, source="walk-in")
+            setup.add_all([u1, u2, inst, car, enquiry1, enquiry2])
             setup.flush()
             e1 = Enrollment(
-                enquiry_id=str(uuid4()),
+                enquiry_id=enquiry1.id,
                 learner_id=l1.id,
                 course_id=course.id,
                 credits=5,
             )
             e2 = Enrollment(
-                enquiry_id=str(uuid4()),
+                enquiry_id=enquiry2.id,
                 learner_id=l2.id,
                 course_id=course.id,
                 credits=5,
             )
             setup.add_all([e1, e2])
+            setup.flush()
+            cleanup = [
+                (Booking, Booking.enrollment_id.in_([e1.id, e2.id])),
+                (Enrollment, Enrollment.id.in_([e1.id, e2.id])),
+                (Enquiry, Enquiry.id.in_([enquiry1.id, enquiry2.id])),
+                (User, User.id.in_([u1.id, u2.id])),
+                (Learner, Learner.id.in_([l1.id, l2.id])),
+                (Course, Course.id == course.id),
+                (Instructor, Instructor.id == inst.id),
+                (Vehicle, Vehicle.id == car.id),
+            ]
             setup.commit()
 
             day = datetime.now(IST).date() + timedelta(days=7)
@@ -481,7 +498,13 @@ def test_concurrent_postgresql_sessions_prevent_double_booking() -> None:
             )
         assert outcomes == ["SLOT_UNAVAILABLE", "created"]
     finally:
-        engine.dispose()
+        try:
+            if cleanup:
+                with factory.begin() as db:
+                    for model, condition in cleanup:
+                        db.execute(delete(model).where(condition))
+        finally:
+            engine.dispose()
 
 
 def test_car_swap_keeps_absence_flag_retries_a_taken_car_and_names_the_test(monkeypatch) -> None:

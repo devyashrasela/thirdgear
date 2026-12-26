@@ -30,7 +30,6 @@ from app.modules.scheduling.auto import book_new_learner
 from app.modules.scheduling.preferences import save_preferences
 from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import extra_lesson_paise, set_extra_lesson_paise
-from app.scheduling import ACTIVE
 from app.parents import (
     child_ids,
     drop_links,
@@ -38,6 +37,7 @@ from app.parents import (
     parents_of,
     unlink_child,
 )
+from app.scheduling import ACTIVE
 from app.schemas import (
     Account,
     AssistanceRequest,
