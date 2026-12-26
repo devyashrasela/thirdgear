@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../api/client.js'
 import { useAuth } from '../features/auth/authContext.jsx'
+import { useIntentKey } from './useIntentKey.js'
 
 // One write at a time: sends an idempotency key, refreshes every list and reports the outcome.
 export function useAction() {
@@ -9,15 +10,17 @@ export function useAction() {
   const queryClient = useQueryClient()
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const intent = useIntentKey()
 
   const mutation = useMutation({
     mutationFn: ({ path, method = 'POST', body }) =>
-      apiRequest(path, { method, token, body, headers: { 'Idempotency-Key': crypto.randomUUID() } }),
+      apiRequest(path, { method, token, body, headers: { 'Idempotency-Key': intent.keyFor([method, path, body]) } }),
     onMutate: () => {
       setError('')
       setMessage('')
     },
     onSuccess: (data, { done, then }) => {
+      intent.done()
       if (done) setMessage(done)
       then?.(data)
     },

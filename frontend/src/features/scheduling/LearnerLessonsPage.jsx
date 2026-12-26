@@ -89,6 +89,7 @@ export default function LearnerLessonsPage() {
   const action = useAction()
   const [chosen, setChosen] = useState('')
   const [pickup, setPickup] = useState(false)
+  const [wantsExtra, setWantsExtra] = useState(false)
   // ?book=1 lets the dashboard's button land straight on the booking form.
   const [params, setParams] = useSearchParams()
   const booking = params.has('book')
@@ -103,6 +104,9 @@ export default function LearnerLessonsPage() {
   const upcoming = schedule.data.items.filter(isActive)
   const past = schedule.data.items.filter((b) => !isActive(b)).reverse()
   const opened = past.find((b) => b.id === openId)
+  // With no lessons left every booking is an extra one.
+  const extra = Boolean(current) && (wantsExtra || current.remaining <= 0)
+  const fee = current && formatInr(current.extra_lesson_paise)
   const messages = [...(notices.data?.items ?? [])].reverse().slice(0, 5)
 
   return (
@@ -176,8 +180,6 @@ export default function LearnerLessonsPage() {
         {booking && action.notices}
         {!current ? (
           <Feedback title="No course yet">Ask reception to enrol you.</Feedback>
-        ) : current.remaining <= 0 && courses.length === 1 ? (
-          <Feedback title="All lessons booked">Reception can add an extra lesson for {formatInr(current.extra_lesson_paise)}.</Feedback>
         ) : (
           <div className="book-form">
             <div className="stack-form">
@@ -188,19 +190,28 @@ export default function LearnerLessonsPage() {
                 <input type="checkbox" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
                 <span>Pick me up</span>
               </label>
+              {current.remaining > 0 && (
+                <label className="checkbox-field">
+                  <input type="checkbox" checked={wantsExtra} onChange={(e) => setWantsExtra(e.target.checked)} />
+                  <span>Extra class for {fee}, keeping my course lessons</span>
+                </label>
+              )}
+              {extra && <p>{current.remaining <= 0 && 'All course lessons are booked. '}This extra class adds {fee} to your bill.</p>}
             </div>
-            {current.remaining <= 0 ? (
-              <Feedback title="All lessons booked">Reception can add an extra lesson for {formatInr(current.extra_lesson_paise)}.</Feedback>
-            ) : booking && (
+            {booking && (
               <SlotPicker
                 path={`/availability?enrollment_id=${current.id}`}
                 busy={action.busy}
-                onPick={(slot) => action.run({
-                  path: '/bookings',
-                  body: { enrollment_id: current.id, slot_id: slot.slot_id, pickup_requested: pickup },
-                  done: `Booked ${formatIstDateTime(slot.starts_at)}.`,
-                  then: () => setBooking(false),
-                })}
+                action={extra ? `Book for ${fee}` : 'Book'}
+                onPick={(slot) => {
+                  if (extra && !window.confirm(`${formatIstDateTime(slot.starts_at)}\n\nAdd ${fee} to your bill for this extra class?`)) return
+                  action.run({
+                    path: '/bookings',
+                    body: { enrollment_id: current.id, slot_id: slot.slot_id, pickup_requested: pickup, accept_extra_paise: extra ? current.extra_lesson_paise : 0 },
+                    done: `Booked ${formatIstDateTime(slot.starts_at)}.${extra ? ` ${fee} added to your bill.` : ''}`,
+                    then: () => { setWantsExtra(false); setBooking(false) },
+                  })
+                }}
               />
             )}
           </div>
