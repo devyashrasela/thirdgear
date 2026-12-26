@@ -3415,6 +3415,47 @@
         }
       }
     },
+    "/api/v1/staff-alerts": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Staff Alerts",
+        "operationId": "listStaffAlerts",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "tags": [
@@ -3635,6 +3676,22 @@
             }
           },
           {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -3733,6 +3790,7 @@
           "Operations"
         ],
         "summary": "List Vehicle Costs",
+        "description": "Newest spend first, optionally limited to the days it was spent on.",
         "operationId": "listVehicleCosts",
         "parameters": [
           {
@@ -3742,6 +3800,40 @@
             "schema": {
               "type": "string",
               "title": "Vehicle Id"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Start"
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End"
             }
           },
           {
@@ -3914,6 +4006,22 @@
             }
           },
           {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -3935,7 +4043,7 @@
           }
         },
         "responses": {
-          "200": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
@@ -4414,7 +4522,7 @@
     "/api/v1/learners/{learner_id}/files": {
       "get": {
         "tags": [
-          "Learner documents"
+          "Documents"
         ],
         "summary": "Learner Files",
         "operationId": "listLearnerFiles",
@@ -4464,7 +4572,7 @@
     "/api/v1/learners/{learner_id}/files/{document}": {
       "post": {
         "tags": [
-          "Learner documents"
+          "Documents"
         ],
         "summary": "Upload For Learner",
         "operationId": "upload_for_learner_api_v1_learners__learner_id__files__document__post",
@@ -4538,7 +4646,7 @@
     "/api/v1/learners/{learner_id}/files/{file_id}": {
       "get": {
         "tags": [
-          "Learner documents"
+          "Documents"
         ],
         "summary": "Learner File",
         "operationId": "learner_file_api_v1_learners__learner_id__files__file_id__get",
@@ -4597,7 +4705,7 @@
     "/api/v1/me/files": {
       "get": {
         "tags": [
-          "Learner documents"
+          "Documents"
         ],
         "summary": "My Files",
         "operationId": "listMyFiles",
@@ -4638,7 +4746,7 @@
     "/api/v1/me/files/{document}": {
       "post": {
         "tags": [
-          "Learner documents"
+          "Documents"
         ],
         "summary": "Upload Mine",
         "operationId": "upload_mine_api_v1_me_files__document__post",
@@ -4703,11 +4811,196 @@
     "/api/v1/me/files/{file_id}": {
       "get": {
         "tags": [
-          "Learner documents"
+          "Documents"
         ],
         "summary": "My File",
         "operationId": "my_file_api_v1_me_files__file_id__get",
         "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/{vehicle_id}/files": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Vehicle Files",
+        "operationId": "listVehicleFiles",
+        "parameters": [
+          {
+            "name": "vehicle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Vehicle Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/{vehicle_id}/files/{document}": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Upload For Vehicle",
+        "operationId": "upload_for_vehicle_api_v1_vehicles__vehicle_id__files__document__post",
+        "parameters": [
+          {
+            "name": "vehicle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Vehicle Id"
+            }
+          },
+          {
+            "name": "document",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "insurance",
+                "puc",
+                "fitness",
+                "permit",
+                "registration"
+              ],
+              "type": "string",
+              "title": "Document"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Upload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/vehicles/{vehicle_id}/files/{file_id}": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Vehicle File",
+        "operationId": "vehicle_file_api_v1_vehicles__vehicle_id__files__file_id__get",
+        "parameters": [
+          {
+            "name": "vehicle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Vehicle Id"
+            }
+          },
           {
             "name": "file_id",
             "in": "path",
@@ -6481,9 +6774,9 @@
           },
           "amount_paise": {
             "type": "integer",
-            "minimum": 0.0,
-            "title": "Amount Paise",
-            "default": 0
+            "maximum": 100000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Paise"
           },
           "occurred_at": {
             "anyOf": [
@@ -6496,11 +6789,42 @@
               }
             ],
             "title": "Occurred At"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fuel",
+                  "service",
+                  "repair",
+                  "insurance"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "odometer_km": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 5000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Odometer Km"
           }
         },
         "type": "object",
         "required": [
-          "note"
+          "note",
+          "amount_paise"
         ],
         "title": "Event"
       },
@@ -6552,6 +6876,17 @@
               }
             ],
             "title": "Confirmed Learner Id"
+          },
+          "confirmed_instructor_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Instructor Id"
           },
           "confirmed_booking_id": {
             "anyOf": [
@@ -6639,6 +6974,18 @@
             "maxLength": 250,
             "minLength": 1,
             "title": "Reason"
+          },
+          "occurred_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurred At"
           }
         },
         "type": "object",
@@ -7424,6 +7771,77 @@
               }
             ],
             "title": "Service Due"
+          },
+          "puc_due": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Puc Due"
+          },
+          "fitness_due": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fitness Due"
+          },
+          "permit_due": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permit Due"
+          },
+          "policy_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Number"
+          },
+          "registration_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Number"
+          },
+          "dual_controls": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dual Controls"
           }
         },
         "type": "object",
