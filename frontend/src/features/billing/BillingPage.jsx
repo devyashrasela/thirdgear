@@ -11,6 +11,7 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useIntentKey } from '../../components/useIntentKey.js'
 import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { Toast } from '../../components/Toast.jsx'
 
 export default function BillingPage() {
   const { token } = useAuth()
@@ -217,7 +218,7 @@ export default function BillingPage() {
       </div>
 
       {!paymentOpen && formError && <p className="form-error" role="alert">{formError}</p>}
-      {!paymentOpen && statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
+      {!paymentOpen && <Toast message={statusMessage} onClose={() => setStatusMessage('')} />}
 
       {billingQuery.isPending ? (
         <PageLoading />
@@ -233,7 +234,7 @@ export default function BillingPage() {
             onClose={() => setPaymentOpen(false)}
           >
             {formError && <p className="form-error" role="alert">{formError}</p>}
-            {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
+            <Toast message={statusMessage} onClose={() => setStatusMessage('')} />
             <form
               className="stack-form"
               onSubmit={(e) => {

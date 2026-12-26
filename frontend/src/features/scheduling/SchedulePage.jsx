@@ -14,6 +14,7 @@ import { BookingCard } from './BookingCard.jsx'
 import { Calendar } from './Calendar.jsx'
 import { clock, dayOf, minutesOf, weekOf } from './calendar.js'
 import { SlotPicker } from './SlotPicker.jsx'
+import { Toast } from '../../components/Toast.jsx'
 
 function History({ learnerId }) {
   const progress = useApi(['progress', learnerId], `/learners/${learnerId}/progress`)
@@ -194,7 +195,7 @@ export default function SchedulePage() {
         )}
       </div>
       {!open && <div className="cal-notice">{action.notices}</div>}
-      {booked && <p className="form-success" role="status">{booked}</p>}
+      <Toast message={booked} onClose={() => setBooked('')} />
 
       {office && planning && (
         <AutoScheduler
