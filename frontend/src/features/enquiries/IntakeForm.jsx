@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
-import { PhoneInput } from '../../components/fields/PhoneInput.jsx'
+import { PhoneField } from '../../components/fields/PhoneField.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useIntentKey } from '../../components/useIntentKey.js'
 import { istDate } from '../../utils/format.js'
@@ -106,7 +106,7 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
         <span>Full name</span>
         <input required maxLength={250} value={form.name} onChange={typed('name')} placeholder="Riya Deshmukh" />
       </label>
-      <PhoneInput required value={form.phone} onChange={set('phone')} />
+      <PhoneField required value={form.phone} onChange={set('phone')} />
       <SearchSelect label="Which vehicle they want to drive (course)" value={courseId} onChange={set('courseId')}>
         {courses.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.vehicle_class})</option>)}
       </SearchSelect>
