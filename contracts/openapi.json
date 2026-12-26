@@ -5844,14 +5844,14 @@
           "consent": {
             "type": "boolean",
             "const": true,
-            "title": "Consent",
-            "default": true
+            "title": "Consent"
           }
         },
         "type": "object",
         "required": [
           "contact",
-          "reason"
+          "reason",
+          "consent"
         ],
         "title": "AssistanceRequest"
       },

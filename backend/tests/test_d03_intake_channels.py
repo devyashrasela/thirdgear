@@ -216,7 +216,7 @@ def test_enquiry_assistance_follow_up_and_idempotent_conversion():
 
         assist = client.post(
             "/api/v1/assistance",
-            json={"contact": "+919820055443", "reason": "Callback requested"},
+            json={"contact": "+919820055443", "reason": "Callback requested", "consent": True},
             headers={"X-Agent-Key": "voice-secret-key", "Idempotency-Key": "assist-1"},
         )
         assert assist.status_code == 201

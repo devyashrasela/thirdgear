@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
+import { PhoneField } from '../../components/fields/PhoneField.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useIntentKey } from '../../components/useIntentKey.js'
 import { istDate } from '../../utils/format.js'
@@ -16,7 +17,7 @@ const EMPTY = {
 
 const FIELD_MESSAGES = {
   name: 'Enter a full name of up to 250 characters.',
-  phone: 'Enter a 10-digit Indian number or include the country code.',
+  phone: 'Enter a 10-digit Indian mobile number.',
   course_id: 'Choose which vehicle and course they want.',
   pickup: 'Keep the pickup place to 250 characters or fewer.',
   notes: 'Keep notes to 1,000 characters or fewer.',
@@ -104,10 +105,7 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
         <span>Full name</span>
         <input required maxLength={250} value={form.name} onChange={typed('name')} placeholder="Riya Deshmukh" />
       </label>
-      <label className="field">
-        <span>Phone</span>
-        <input type="tel" autoComplete="tel" required value={form.phone} onChange={typed('phone')} placeholder="98200 55443 or +91 98200 55443" />
-      </label>
+      <PhoneField required value={form.phone} onChange={set('phone')} />
       <SearchSelect label="Which vehicle they want to drive (course)" value={courseId} onChange={set('courseId')}>
         {courses.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.vehicle_class})</option>)}
       </SearchSelect>
@@ -137,6 +135,7 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
         <option value="phone">Phone</option>
         <option value="whatsapp">WhatsApp</option>
         <option value="web">Web</option>
+        <option value="telegram">Telegram</option>
       </SearchSelect>
       {DOCUMENTS.map(({ id, label }) => (
         <label className="field" key={id}>
