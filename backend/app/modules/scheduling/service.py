@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi.encoders import jsonable_encoder
@@ -40,6 +42,7 @@ from app.modules.scheduling.rules import (
     generate_slots,
     has_resource_conflict,
     intervals_overlap,
+    rank_instructors,
     resource_is_eligible,
 )
 from app.security import get, require
@@ -150,6 +153,17 @@ def _to_existing_booking(row: Booking) -> ExistingBooking:
     )
 
 
+def _usual_booking(bookings: Iterable[Booking], learner_id: str) -> Booking | None:
+    """The learner's latest taken or booked lesson: who and what they know."""
+    mine = [
+        row
+        for row in bookings
+        if row.learner_id == learner_id
+        and row.status in (*ACTIVE_BOOKING_STATUSES, "complete")
+    ]
+    return max(mine, key=lambda row: row.starts_at, default=None)
+
+
 def search_availability(
     db: Session,
     *,
@@ -180,7 +194,8 @@ def search_availability(
     ]
     blocked_intervals = _load_vehicle_blocks(db)
 
-    all_bookings = db.scalars(select(Booking))
+    all_bookings = list(db.scalars(select(Booking)))
+    usual = _usual_booking(all_bookings, learner_id)
     existing = [
         _to_existing_booking(row)
         for row in all_bookings
@@ -201,6 +216,8 @@ def search_availability(
         gender_preference=gender_preference,
         limit=limit,
         blocked_intervals=blocked_intervals,
+        preferred_instructor_id=usual.instructor_id if usual else None,
+        preferred_vehicle_id=usual.vehicle_id if usual else None,
     )
     return [
         {
@@ -209,6 +226,7 @@ def search_availability(
             "ends_at": slot.ends_at,
             "instructor_name": slot.instructor_name,
             "vehicle_label": slot.vehicle_label,
+            "usual_instructor": slot.usual_instructor,
         }
         for slot in slots
     ]
@@ -868,3 +886,64 @@ def reserve_test(
         f"Your driving test is booked for {start.astimezone(IST):%d %b at %H:%M} IST in {vehicle.label}.",
     )
     return row
+
+
+def replacement_instructor(db: Session, row: Booking) -> Instructor | None:
+    """A qualified instructor who is on shift and free for the booking's exact time.
+
+    A lesson booked with a woman is only ever handed to another woman, because the
+    learner may have asked for one.
+    """
+    away = get(db, Instructor, row.instructor_id)
+    car = db.get(Vehicle, row.vehicle_id)
+    # Without the car or a course there is nothing to check against: leave it to reception.
+    if car is None:
+        return None
+    course = course_for_booking(db, row)
+    absences = _load_absences_by_instructor(db)
+    bookings = list(db.scalars(select(Booking)))
+    day = row.starts_at.astimezone(IST).date()
+    load = Counter(
+        b.instructor_id
+        for b in bookings
+        if b.status in ACTIVE_BOOKING_STATUSES and b.starts_at.astimezone(IST).date() == day
+    )
+    # Someone who has taught this learner before knows where they stand.
+    taught = {
+        b.instructor_id
+        for b in bookings
+        if b.learner_id == row.learner_id and b.status == "complete"
+    }
+    rows = {r.id: r for r in db.scalars(select(Instructor))}
+    ranked = rank_instructors(
+        (
+            _to_instructor_candidate(r, absences.get(r.id, frozenset()))
+            for r in rows.values()
+            if r.id != away.id and (away.gender != "female" or r.gender == "female")
+        ),
+        load,
+    )
+    ranked.sort(key=lambda item: item.id not in taught)
+    vehicle = _to_vehicle_candidate(car)
+    for candidate in ranked:
+        # The car is unchanged, so only the person's own eligibility matters here.
+        if not resource_is_eligible(
+            candidate,
+            replace(vehicle, status="available"),
+            course.vehicle_class,
+            row.starts_at,
+            row.ends_at,
+        ):
+            continue
+        teacher = get(db, Instructor, candidate.id, lock=True)
+        if not has_active_conflict(
+            db,
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            learner_id="",
+            instructor_id=teacher.id,
+            vehicle_id="",
+            ignore_booking_id=row.id,
+        ):
+            return teacher
+    return None
