@@ -1,5 +1,5 @@
 import { lazy } from 'react'
-import { CalendarDays, GraduationCap, Link2, Receipt } from 'lucide-react'
+import { CalendarDays, GraduationCap, LayoutDashboard, Link2, Receipt } from 'lucide-react'
 import { Navigate, Outlet, useNavigate, useRoutes } from 'react-router-dom'
 import { Feedback } from '../components/Feedback.jsx'
 import { useAuth } from '../features/auth/authContext.jsx'
@@ -8,6 +8,7 @@ import { AppLayout } from '../layout/AppLayout.jsx'
 import { managementRoutes } from './management.jsx'
 import { operationsRoutes } from './operations.jsx'
 
+const LearnerDashboard = lazy(() => import('../features/dashboard/LearnerDashboard.jsx'))
 const LearnerAccountPage = lazy(() => import('../features/account/LearnerAccountPage.jsx'))
 const LearnerBillingPage = lazy(() => import('../features/billing/LearnerBillingPage.jsx'))
 const LearnerLessonsPage = lazy(() => import('../features/scheduling/LearnerLessonsPage.jsx'))
@@ -17,7 +18,11 @@ const FamilyProgressPage = lazy(() => import('../features/family/FamilyProgressP
 
 const workspaceRoutes = [...managementRoutes, ...operationsRoutes]
 const learnerRoutes = [
-  { index: true, element: <Navigate to="/me/lessons" replace /> },
+  {
+    index: true,
+    element: <LearnerDashboard />,
+    handle: { title: 'Dashboard', navigation: { label: 'Dashboard', icon: LayoutDashboard } },
+  },
   {
     path: 'lessons',
     element: <LearnerLessonsPage />,
@@ -62,7 +67,7 @@ export function AppRoutes() {
 
   const home = user
     ? user.role === 'learner'
-      ? '/me/lessons'
+      ? '/me'
       : user.role === 'parent'
         ? `/family/${user.learner_id}`
         : '/app'
