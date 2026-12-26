@@ -16,7 +16,7 @@ class FakeSession:
         model = stmt.column_descriptions[0]["entity"]
         if stmt.column_descriptions[0]["name"] == "scope":
             return [a.scope for a in self.rows[Action]]
-        return list(self.rows[model])
+        return list(self.rows.get(model, []))
 
     def get(self, _model, identifier):
         return self.bookings.get(identifier)

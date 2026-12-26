@@ -1,4 +1,4 @@
-from datetime import date, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Header, Query, Request
@@ -30,6 +30,7 @@ from app.modules.notifications.service import (
     list_notifications,
     mark_notification_read,
 )
+from app.modules.notifications.staff import alert, alerts_for, office_ids
 from app.modules.operational_reports.service import instructor_pay_report
 from app.modules.resources.schemas import (
     InstructorUpdate,
@@ -64,6 +65,7 @@ from app.security import Current, channel, get, office, require
 
 router = APIRouter(tags=["Operations"])
 Key = Annotated[str, Header(alias="Idempotency-Key")]
+OptionalKey = Annotated[str | None, Header(alias="Idempotency-Key")]
 AgentKey = Annotated[str, Header(alias="X-Agent-Key")]
 
 
@@ -254,7 +256,12 @@ def list_vehicle_blocks(vehicle_id: str, db: DbSession, user: Current):
 
 @router.post("/vehicles/{vehicle_id}/blocks", status_code=201, operation_id="createVehicleBlock")
 def create_vehicle_block(
-    vehicle_id: str, body: VehicleBlockCreate, db: DbSession, user: Current
+    vehicle_id: str,
+    body: VehicleBlockCreate,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
 ):
     office(user)
     car = get(db, Vehicle, vehicle_id, True)
@@ -286,8 +293,18 @@ def create_vehicle_block(
         )
     ]
     db.flush()
-    move_to_another_car(db, affected)
+    changes = move_to_another_car(db, affected)
+    tell_staff(
+        db,
+        user,
+        car,
+        changes,
+        dedupe=f"block:{entry.id}",
+        headline=f"{car.label} is booked for maintenance from "
+        f"{body.starts_at.astimezone(IST):%d %b %H:%M}: {body.reason}.",
+    )
     db.commit()
+    _email_later(request, background)
     return public(entry)
 
 
@@ -372,19 +389,25 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
             row.vehicle_id = new.id
             row.status = "scheduled"
             db.flush()
-            notify(
-                db,
-                row,
+            message = (
                 f"{old.label} is unavailable. Your {when} {what} is now in {new.label}, "
-                "same time and instructor.",
+                "same time and instructor."
             )
         else:
             row.status = "needs_reassignment"
-            notify(
-                db,
-                row,
-                f"{old.label} is unavailable for your {when} {what}. Reception is arranging a replacement.",
+            message = (
+                f"{old.label} is unavailable for your {when} {what}. "
+                "Reception is arranging a replacement."
             )
+        # The prefix is what gets these emailed as well as sent on Telegram.
+        db.add(
+            Notice(
+                learner_id=row.learner_id,
+                dedupe=f"breakdown:{row.id}:{row.version}",
+                message=message,
+                status="pending",
+            )
+        )
         learner = db.get(Learner, row.learner_id)
         teacher = db.get(Instructor, row.instructor_id)
         changes.append(
@@ -434,29 +457,102 @@ def cover_absence(db, rows) -> dict[str, int]:
     return {"reassigned": moved, "needs_reassignment": flagged}
 
 
+def tell_staff(db, user, car, changes, *, dedupe: str, headline: str) -> None:
+    """Alert the office and each affected instructor. No learner details are included."""
+    moved = sum(1 for c in changes if c["to_vehicle"])
+    alert(
+        db,
+        user_ids=office_ids(db),
+        dedupe=dedupe,
+        message=f"{headline} {moved} lesson(s) moved to another car, "
+        f"{len(changes) - moved} need one.",
+        vehicle_id=car.id,
+        author=user.id,
+    )
+    for instructor_id in dict.fromkeys(c["instructor_id"] for c in changes):
+        teacher = db.get(Instructor, instructor_id)
+        if not teacher or not teacher.user_id:
+            continue
+        lessons = "; ".join(
+            f"{datetime.fromisoformat(c['starts_at']).astimezone(IST):%d %b %H:%M} "
+            + (f"now in {c['to_vehicle']}" if c["to_vehicle"] else "has no car yet")
+            for c in changes
+            if c["instructor_id"] == instructor_id
+        )
+        alert(
+            db,
+            user_ids=[teacher.user_id],
+            dedupe=dedupe,
+            message=f"{headline} Your lessons: {lessons}.",
+            vehicle_id=car.id,
+            author=user.id,
+        )
+
+
+def _instructor_ids(db, user) -> set[str]:
+    return {r.id for r in db.scalars(select(Instructor).where(Instructor.user_id == user.id))}
+
+
+def incident_view(db, user, entry: Entry, stranded: list[Booking]) -> dict[str, object]:
+    """One incident as this user may see it.
+
+    Instructors get only their own lessons, with a learner's phone only for a pickup
+    they are still due to make.
+    """
+    data = dict(entry.data)
+    affected = [b for b in stranded if b.vehicle_id == entry.vehicle_id]
+    if user.role == "instructor":
+        mine = _instructor_ids(db, user)
+        affected = [b for b in affected if b.instructor_id in mine]
+        changes = []
+        for change in data.get("changes", []):
+            if change.get("instructor_id") not in mine:
+                continue
+            booking = db.get(Booking, change["booking_id"])
+            pickup = (
+                booking
+                and booking.instructor_id in mine
+                and booking.pickup_requested
+                and booking.status in ("scheduled", "needs_reassignment")
+            )
+            changes.append(
+                {k: v for k, v in change.items() if pickup or k != "learner_phone"}
+            )
+        if "changes" in data:
+            data["changes"] = changes
+    reporter = db.get(User, entry.author)
+    return {
+        **public(entry),
+        "data": data,
+        "reporter_name": reporter.name if reporter else None,
+        "affected_bookings": [public(b) for b in affected],
+    }
+
+
+def _stranded(db) -> list[Booking]:
+    return list(db.scalars(select(Booking).where(Booking.status == "needs_reassignment")))
+
+
 @router.get("/incidents", operation_id="listIncidents")
 def list_incidents(db: DbSession, user: Current):
     require(user.role in ("owner", "receptionist", "instructor"))
-    incidents = db.scalars(select(Entry).where(Entry.kind == "incident"))
-    stranded = list(
-        db.scalars(select(Booking).where(Booking.status == "needs_reassignment"))
+    incidents = sorted(
+        db.scalars(select(Entry).where(Entry.kind == "incident")),
+        key=lambda e: (e.created_at, e.id),
+        reverse=True,
     )
-    items = []
-    for entry in incidents:
-        if user.role == "instructor" and entry.data.get("changes"):
-            # Learner phones reach instructors only on their own pickup lessons.
-            changes = [
-                {k: v for k, v in change.items() if k != "learner_phone"}
-                for change in entry.data["changes"]
-            ]
-            record = {**public(entry), "data": {**entry.data, "changes": changes}}
-        else:
-            record = public(entry)
-        affected = [
-            public(b) for b in stranded if b.vehicle_id == entry.vehicle_id
-        ]
-        items.append({**record, "affected_bookings": affected})
-    return {"items": items}
+    stranded = _stranded(db)
+    return {"items": [incident_view(db, user, e, stranded) for e in incidents]}
+
+
+@router.get("/staff-alerts", operation_id="listStaffAlerts")
+def staff_alerts(
+    request: Request, db: DbSession, user: Current, background: BackgroundTasks
+):
+    require(user.role in ("owner", "receptionist", "instructor"))
+    if user.role != "instructor":
+        _queue_reminders(request, db, background)
+    return {"items": alerts_for(db, user.id)}
 
 
 @router.get("/notifications", operation_id="listNotifications")
@@ -483,6 +579,10 @@ def _require_telegram_worker(request: Request, agent_key: str) -> None:
 def _queue_reminders(request: Request, db, background: BackgroundTasks) -> None:
     """Queue and email what is due. These requests stand in for a separate scheduler."""
     enqueue_due_notices(db)
+    _email_later(request, background)
+
+
+def _email_later(request: Request, background: BackgroundTasks) -> None:
     if email_configured(request.app.state.settings):
         # After the response, so a slow mail server never delays the caller.
         background.add_task(_email_reminders, request.app)
@@ -539,35 +639,106 @@ def agent_ack_notification(
     )
 
 
-@router.post("/vehicles/{vehicle_id}/incidents")
-def breakdown(vehicle_id: str, body: Incident, db: DbSession, user: Current):
-    require(user.role in ("owner", "receptionist", "instructor"))
-    car = get(db, Vehicle, vehicle_id, True)
-    car.status = "garage"
-    incident = Entry(
-        kind="incident",
-        vehicle_id=car.id,
-        author=user.id,
-        data={"reason": body.reason, "status": "open"},
-    )
-    db.add(incident)
-    db.flush()
-    changes = move_to_another_car(
-        db,
-        db.scalars(
-            select(Booking)
-            .where(
-                Booking.vehicle_id == car.id,
-                Booking.ends_at > now(),
+def _teaches_in(db, user, vehicle_id: str) -> bool:
+    """Vehicles this instructor has a current, upcoming or same-day lesson in."""
+    mine = _instructor_ids(db, user)
+    today = now().astimezone(IST).date()
+    return any(
+        b.instructor_id in mine
+        and (b.ends_at > now() or b.starts_at.astimezone(IST).date() == today)
+        for b in db.scalars(
+            select(Booking).where(
+                Booking.vehicle_id == vehicle_id,
                 Booking.status.in_(("scheduled", "in_progress", "needs_reassignment")),
             )
-            .order_by(Booking.starts_at)
-            .with_for_update()
-        ),
+        )
     )
-    incident.data = {**incident.data, "changes": changes}
-    db.commit()
-    return public(incident)
+
+
+def _open_incidents(db, vehicle_id: str) -> list[Entry]:
+    return [
+        e
+        for e in db.scalars(
+            select(Entry).where(Entry.vehicle_id == vehicle_id, Entry.kind == "incident")
+        )
+        if e.data.get("status") == "open"
+    ]
+
+
+@router.post("/vehicles/{vehicle_id}/incidents")
+def breakdown(
+    vehicle_id: str,
+    body: Incident,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+    key: OptionalKey = None,
+):
+    require(user.role in ("owner", "receptionist", "instructor"))
+
+    def work():
+        car = get(db, Vehicle, vehicle_id, True)
+        # Checked here so a retried report is answered before its lessons have moved away.
+        require(
+            user.role != "instructor" or _teaches_in(db, user, car.id),
+            403,
+            "FORBIDDEN",
+            "You can only report a vehicle you have a lesson in.",
+        )
+        require(
+            not _open_incidents(db, car.id),
+            409,
+            "BREAKDOWN_OPEN",
+            f"{car.label} is already reported off the road.",
+        )
+        car.status = "garage"
+        incident = Entry(
+            kind="incident",
+            vehicle_id=car.id,
+            author=user.id,
+            data={"reason": body.reason, "status": "open"},
+        )
+        db.add(incident)
+        db.flush()
+        changes = move_to_another_car(
+            db,
+            db.scalars(
+                select(Booking)
+                .where(
+                    Booking.vehicle_id == car.id,
+                    Booking.ends_at > now(),
+                    Booking.status.in_(("scheduled", "in_progress", "needs_reassignment")),
+                )
+                .order_by(Booking.starts_at)
+                .with_for_update()
+            ),
+        )
+        incident.data = {**incident.data, "changes": changes}
+        tell_staff(
+            db,
+            user,
+            car,
+            changes,
+            dedupe=f"breakdown:{incident.id}",
+            headline=f"{car.label} is off the road: {body.reason}. Reported by {user.name}.",
+        )
+        db.flush()
+        return incident_view(db, user, incident, _stranded(db))
+
+    if key:
+        result = run_idempotent(
+            db,
+            actor_id=user.id,
+            key=key,
+            payload=["breakdown", vehicle_id, body.reason],
+            work=work,
+        )
+    else:
+        result = work()
+        db.commit()
+    _email_later(request, background)
+    return result
 
 
 @router.post("/incidents/{incident_id}/resolve")
@@ -576,15 +747,10 @@ def resolve(incident_id: str, db: DbSession, user: Current):
     entry = get(db, Entry, incident_id, True)
     require(entry.kind == "incident")
     car = get(db, Vehicle, entry.vehicle_id, True)
-    entry.data = {**entry.data, "status": "resolved"}
-    db.flush()
-    if not any(
-        e.data["status"] == "open"
-        for e in db.scalars(
-            select(Entry).where(Entry.vehicle_id == car.id, Entry.kind == "incident")
-        )
-    ):
-        car.status = "available"
+    # One repair closes every report on the car, including older duplicates.
+    for row in {entry.id: entry, **{e.id: e for e in _open_incidents(db, car.id)}}.values():
+        row.data = {**row.data, "status": "resolved", "resolved_at": now().isoformat()}
+    car.status = "available"
     db.commit()
     return public(car)
 
@@ -878,6 +1044,8 @@ def fleet_summary(db: DbSession, user: Current):
                 (e.id for e in incidents if e.data.get("status") == "open"), None
             ),
         }
+        if user.role == "instructor":
+            item["can_report"] = _teaches_in(db, user, car.id)
         if user.role == "owner":
             item["cost_paise"] = sum(
                 int(e.data.get("amount_paise", 0)) for e in mine if e.kind == "costs"

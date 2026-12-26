@@ -440,7 +440,8 @@ def test_instructor_sees_contact_details_only_for_pickup_lessons(school):
         ),
     )
     shown = client.get("/api/v1/incidents", headers=header).json()["items"]
-    assert shown[0]["data"]["changes"] == [{}]
+    # A change on someone else's lesson is not theirs to see at all.
+    assert shown[0]["data"]["changes"] == []
 
 
 def test_slot_searches_honour_the_woman_instructor_preference(school):
