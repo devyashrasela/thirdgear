@@ -8,6 +8,7 @@ from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learne
 from app.parents import child_ids
 from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
+from app.modules.licences.cases import booked_test_outside,current_case
 from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
 from app.scheduling import ACTIVE,IST,once
@@ -142,7 +143,7 @@ def read_invoice(identifier:str,request:Request,user:Current,db:DbSession):
 
 @router.get("/licences")
 def licences(db:DbSession,user:Current):
-    office(user)
+    office(user);today=now().astimezone(IST).date()
     attempts=entries(db,"attempt")
     items=[]
     for case in entries(db,"licence"):
@@ -150,19 +151,24 @@ def licences(db:DbSession,user:Current):
         mine=[a for a in attempts if a.data.get("licence_id")==case.id]
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
-        items.append({**public(case),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
+        items.append({**public(case),**licence_reminder(case.data,today=today),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
             "attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
             "failed_attempts":sum(a.data["result"]=="failed" for a in mine)})
     return {"items":items}
 
 @router.post("/licences")
 def set_licence(body:Licence,db:DbSession,user:Current):
-    office(user);get(db,Learner,body.learner_id,True)
+    office(user);get(db,Learner,body.learner_id)
+    require(body.issued_on<=now().astimezone(IST).date(),422,"INVALID_DATE","The licence issue date cannot be in the future.")
     require(body.expires_on is None or body.expires_on>body.issued_on,422,"INVALID_DATE","Expiry must follow issue date.")
     dates=compute_licence_dates(body.issued_on,body.expires_on)
-    existing=entries(db,"licence",body.learner_id)
-    if existing:
-        row=existing[0];row.data=merge_licence(row.data,dates)
+    row=current_case(db,body.learner_id)
+    if row:
+        require(row.data.get("stage")!="passed" or str(body.issued_on)>row.data.get("expires_on",""),409,"TEST_PASSED","This learner has passed. Only a newly issued licence can replace these dates.")
+        data=merge_licence(row.data,dates)
+        blocked=booked_test_outside(db,row,data)
+        require(blocked is None,409,"TEST_DATE",f"A test is booked on {blocked}, outside these dates. Move or cancel it first.")
+        row.data=data
     else:
         row=record(db,user,"licence",merge_licence(None,dates),body.learner_id)
     db.commit()
@@ -240,7 +246,7 @@ def dashboard(db:DbSession,user:Current):
     day=now().astimezone(IST).date();start=datetime.combine(day,time.min,IST)
     agenda=db.scalars(select(Booking).where(Booking.starts_at>=start,Booking.starts_at<start+timedelta(days=1),Booking.status.in_(ACTIVE)).order_by(Booking.starts_at)).all()
     from app.scheduling import describe
-    return {"today":str(day),"agenda":[describe(db,b) for b in agenda],"learners":db.scalar(select(func.count()).select_from(Learner)),"enquiries":db.scalar(select(func.count()).select_from(Enquiry).where(Enquiry.stage.not_in(("converted","lost")),Enquiry.source!="direct")),"available_vehicles":db.scalar(select(func.count()).select_from(Vehicle).where(Vehicle.status=="available")),"attention":db.scalar(select(func.count()).select_from(Booking).where(Booking.status=="needs_reassignment")),"follow_ups":[public(e) for e in db.scalars(select(Enquiry).where(Enquiry.follow_up<=day,Enquiry.stage.not_in(("converted","lost")),Enquiry.source!="direct"))],"expiring_licences":[public(e) for e in entries(db,"licence") if e.data["expires_on"]<=str(day+timedelta(days=30))],"fleet_due":[public(v) for v in db.scalars(select(Vehicle)) if any(d and d<=day+timedelta(days=30) for d in (v.service_due,v.insurance_due))]}
+    return {"today":str(day),"agenda":[describe(db,b) for b in agenda],"learners":db.scalar(select(func.count()).select_from(Learner)),"enquiries":db.scalar(select(func.count()).select_from(Enquiry).where(Enquiry.stage.not_in(("converted","lost")),Enquiry.source!="direct")),"available_vehicles":db.scalar(select(func.count()).select_from(Vehicle).where(Vehicle.status=="available")),"attention":db.scalar(select(func.count()).select_from(Booking).where(Booking.status=="needs_reassignment")),"follow_ups":[public(e) for e in db.scalars(select(Enquiry).where(Enquiry.follow_up<=day,Enquiry.stage.not_in(("converted","lost")),Enquiry.source!="direct"))],"expiring_licences":[public(e) for e in entries(db,"licence") if licence_reminder(e.data,today=day)["alert_level"]],"fleet_due":[public(v) for v in db.scalars(select(Vehicle)) if any(d and d<=day+timedelta(days=30) for d in (v.service_due,v.insurance_due))]}
 
 @router.get("/reports/summary")
 def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):

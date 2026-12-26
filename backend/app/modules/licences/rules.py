@@ -37,7 +37,8 @@ def merge_licence(existing: dict | None, dates: dict[str, date]) -> dict:
     """
     fresh = {key: str(value) for key, value in dates.items()}
     stage = (existing or {}).get("stage", "learner_licence")
-    if existing and stage != "booked" and fresh["issued_on"] > existing["expires_on"]:
+    expired_on = (existing or {}).get("expires_on")
+    if expired_on and stage != "booked" and fresh["issued_on"] > expired_on:
         stage = "learner_licence"
     return {**(existing or {}), **fresh, "stage": stage}
 

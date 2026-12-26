@@ -23,6 +23,7 @@ from app.models import (
     public,
 )
 from app.modules.finance.gst import included_gst
+from app.modules.licences.cases import booked_test_outside, current_case
 from app.modules.licences.rules import compute_licence_dates, merge_licence
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
 from app.modules.scheduling.rules import IST
@@ -352,14 +353,10 @@ def lead(
             )
             db.add(person)
         db.flush()
+        licence_note = None
         if body.learner_licence_issued_on:
             dates = compute_licence_dates(body.learner_licence_issued_on)
-            case = db.scalar(
-                select(Entry)
-                .where(Entry.kind == "licence", Entry.learner_id == person.id)
-                .order_by(Entry.created_at.desc())
-                .limit(1)
-            )
+            case = current_case(db, person.id)
             if case is None:
                 db.add(
                     Entry(
@@ -369,19 +366,30 @@ def lead(
                         data=merge_licence(None, dates),
                     )
                 )
-            elif str(dates["issued_on"]) > case.data["expires_on"]:
+            else:
                 # Only a newer licence replaces dates already on file; the office
                 # corrects mistakes through POST /licences.
-                case.data = merge_licence(case.data, dates)
+                issued_on = str(dates["issued_on"])
+                merged = merge_licence(case.data, dates)
+                if issued_on > case.data.get("expires_on", "") and not booked_test_outside(
+                    db, case, merged
+                ):
+                    case.data = merged
+                elif issued_on != case.data.get("issued_on"):
+                    licence_note = (
+                        f"Licence issue date {issued_on} was not saved: the file says "
+                        f"{case.data.get('issued_on')}. Check it on Licences."
+                    )
         row = Enquiry(
             learner_id=person.id,
             course_id=body.course_id,
             source=source,
-            notes=body.notes,
+            notes="\n".join(part for part in (body.notes, licence_note) if part),
         )
         db.add(row)
         db.flush()
-        return {"id": row.id, "stage": row.stage, "learner_id": person.id}
+        result = {"id": row.id, "stage": row.stage, "learner_id": person.id}
+        return {**result, "licence_note": licence_note} if licence_note else result
 
     return run_idempotent(
         db,
@@ -838,7 +846,7 @@ def enrollments(db: DbSession, user: Current):
     else:
         office(user)
     items = []
-    for e in db.scalars(q):
+    for e in db.scalars(q.order_by(Enrollment.created_at, Enrollment.id)):
         summary = credit_summary(db, e)
         course_row = get(db, Course, e.course_id)
         items.append(
