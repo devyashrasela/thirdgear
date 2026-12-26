@@ -22,25 +22,26 @@ async def create_enquiry(
     *,
     name: str,
     phone: str,
+    course_id: UUID,
     consent_given: bool,
-    course_id: UUID | None = None,
-    preferred_time: str | None = None,
-    pickup_area: str | None = None,
-    trial_requested: bool = False,
+    pickup_area: str = "",
+    notes: str = "",
+    licence_holder: bool = False,
 ) -> EnquiryResponse:
     """Create a lead once per confirmed intent after verifying explicit consent."""
     if not consent_given:
         raise ConsentRequiredError("Explicit consent is required before creating an enquiry.")
 
+    source = "phone" if context.channel == "voice" else "telegram"
     payload = CreateEnquiryRequest(
         name=name.strip(),
         phone=phone.strip(),
         course_id=course_id,
-        preferred_time=preferred_time,
-        pickup_area=pickup_area,
-        trial_requested=trial_requested,
-        consent_given=True,
-        source=context.channel,
+        pickup=pickup_area.strip(),
+        notes=notes.strip(),
+        source=source,
+        licence_holder=licence_holder,
+        consent=True,
     )
     return await client.create_enquiry(payload, idempotency_key=context.intent_id)
 

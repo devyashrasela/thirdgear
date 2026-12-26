@@ -5,7 +5,7 @@ from pathlib import Path
 
 from shared.channels.context import RequestContext
 from shared.client.api import ThirdGearClient
-from shared.client.schemas import AgentLinkRequest, AgentSessionRequest
+from shared.client.schemas import AgentSessionRequest
 from shared.settings import AgentSettings
 from shared.tools.catalogue import school_info
 from shared.tools.learner import (
@@ -62,10 +62,10 @@ def test_progress_licence_documents_and_telegram_commands() -> None:
             assert school.timezone == "Asia/Kolkata"
 
             await client.link_telegram(
-                AgentLinkRequest(external_user_id="777", code="123456")
+                AgentSessionRequest(external="777", code="123456")
             )
             session = await client.exchange_agent_session(
-                AgentSessionRequest(channel="telegram", external_user_id="777")
+                AgentSessionRequest(external="777")
             )
             ctx = RequestContext(
                 channel="telegram",
@@ -78,13 +78,13 @@ def test_progress_licence_documents_and_telegram_commands() -> None:
             prof = await my_profile(client, ctx)
             assert prof.name == "Asha Learner"
             enrolls = await my_courses(client, ctx)
-            assert enrolls.items[0].remaining_unreserved == 7
+            assert enrolls.items[0].credit_summary.remaining_unreserved == 7
             prog = await progress(client, ctx)
             assert prog.completed_lessons == 8
             lic = await licence_status(client, ctx)
-            assert lic.stage == "llr_active"
+            assert lic.items[0].data.stage == "learner_licence"
             docs = await pending_documents(client, ctx)
-            assert any(d.status == "pending" for d in docs.items)
+            assert docs == ["address", "photo"]
 
             ev_lessons = adapter.normalize(
                 {
@@ -118,8 +118,8 @@ def test_progress_licence_documents_and_telegram_commands() -> None:
             )
             assert ev_lessons and ev_prog and ev_lic
 
-            assert "scheduled" in (await handle_telegram_event(ev_lessons, client)).text
+            assert "scheduled" in (await handle_telegram_event(ev_lessons, client)).text.lower()
             assert "8/20" in (await handle_telegram_event(ev_prog, client)).text
-            assert "llr_active" in (await handle_telegram_event(ev_lic, client)).text
+            assert "learner licence" in (await handle_telegram_event(ev_lic, client)).text
 
     asyncio.run(run())

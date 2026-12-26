@@ -15,6 +15,7 @@ export default function UsersPage() {
   const [password, setPassword] = useState('')
   const [role, setRole] = useState('receptionist')
   const [learnerId, setLearnerId] = useState('')
+  const [instructorId, setInstructorId] = useState('')
   const [formError, setFormError] = useState('')
 
   const usersQuery = useQuery({
@@ -29,6 +30,12 @@ export default function UsersPage() {
     enabled: Boolean(token),
   })
 
+  const instructorsQuery = useQuery({
+    queryKey: ['instructors'],
+    queryFn: () => apiRequest('/instructors', { token }),
+    enabled: Boolean(token),
+  })
+
   const createMutation = useMutation({
     mutationFn: (payload) => apiRequest('/users', { method: 'POST', token, body: payload }),
     onSuccess: () => {
@@ -36,6 +43,8 @@ export default function UsersPage() {
       setEmail('')
       setPassword('')
       setLearnerId('')
+      setInstructorId('')
+      queryClient.invalidateQueries({ queryKey: ['instructors'] })
       setFormError('')
       queryClient.invalidateQueries({ queryKey: ['users'] })
     },
@@ -56,6 +65,7 @@ export default function UsersPage() {
   const users = usersQuery.data?.items ?? []
   const learners = learnersQuery.data?.items ?? []
   const needsLearner = role === 'learner' || role === 'parent'
+  const unlinkedInstructors = (instructorsQuery.data?.items ?? []).filter((i) => !i.user_id)
 
   return (
     <>
@@ -78,6 +88,7 @@ export default function UsersPage() {
                 password,
                 role,
                 learner_id: needsLearner ? learnerId || learners[0]?.id || null : null,
+                instructor_id: role === 'instructor' ? instructorId || null : null,
               })
             }}
           >
@@ -110,6 +121,23 @@ export default function UsersPage() {
                 <select required value={learnerId || learners[0]?.id || ''} onChange={(e) => setLearnerId(e.target.value)}>
                   {learners.map((l) => (
                     <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {role === 'instructor' && (
+              <label className="field">
+                <span>Instructor profile</span>
+                <select required value={instructorId} onChange={(e) => setInstructorId(e.target.value)}>
+                  <option value="">
+                    {instructorsQuery.isPending
+                      ? 'Loading…'
+                      : unlinkedInstructors.length
+                        ? 'Choose a profile'
+                        : 'No profile without a login'}
+                  </option>
+                  {unlinkedInstructors.map((i) => (
+                    <option key={i.id} value={i.id}>{i.name}</option>
                   ))}
                 </select>
               </label>

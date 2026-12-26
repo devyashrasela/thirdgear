@@ -1,9 +1,12 @@
 """Telegram notification lease claim, delivery, and acknowledgement worker."""
 
+import logging
+
 from shared.channels.events import Reply
 from shared.client.api import ThirdGearClient
-from shared.client.schemas import AckNotificationRequest
 from telegram_bot.adapter import TelegramAdapter
+
+logger = logging.getLogger(__name__)
 
 
 class NotificationDeliveryWorker:
@@ -15,43 +18,32 @@ class NotificationDeliveryWorker:
         self._delivered_dedupe_keys: set[str] = set()
 
     async def process_once(self) -> int:
-        """Claim one batch, send each notification, and acknowledge outcome."""
+        """Claim one batch, send each notification, and acknowledge on delivery."""
         claimed = await self._client.claim_notifications()
         delivered_count = 0
 
         for item in claimed.items:
-            if item.dedupe_key in self._delivered_dedupe_keys:
-                await self._client.ack_notification(
-                    item.id, AckNotificationRequest(status="delivered")
-                )
+            if item.external is None:
+                logger.warning("telegram_recipient_missing id=%s", item.id)
+                continue
+            dedupe_key = item.dedupe or f"notif:{item.id}"
+            if dedupe_key in self._delivered_dedupe_keys:
+                await self._client.ack_notification(item.id)
                 continue
 
             try:
-                receipt = await self._adapter.send(
-                    item.external_user_id, Reply(text=item.message)
-                )
+                receipt = await self._adapter.send(item.external, Reply(text=item.message))
             except Exception as exc:
-                await self._client.ack_notification(
-                    item.id,
-                    AckNotificationRequest(status="failed", detail=str(exc)),
-                )
+                logger.warning("telegram_send_failed id=%s err=%s", item.id, type(exc).__name__)
                 continue
 
             if receipt.blocked:
-                await self._client.ack_notification(
-                    item.id,
-                    AckNotificationRequest(status="blocked", detail="Recipient blocked bot."),
-                )
-            elif receipt.delivered:
-                self._delivered_dedupe_keys.add(item.dedupe_key)
-                await self._client.ack_notification(
-                    item.id, AckNotificationRequest(status="delivered")
-                )
+                logger.warning("telegram_recipient_blocked id=%s", item.id)
+                continue
+
+            if receipt.delivered:
+                self._delivered_dedupe_keys.add(dedupe_key)
+                await self._client.ack_notification(item.id)
                 delivered_count += 1
-            else:
-                await self._client.ack_notification(
-                    item.id,
-                    AckNotificationRequest(status="failed", detail="Telegram send failed."),
-                )
 
         return delivered_count

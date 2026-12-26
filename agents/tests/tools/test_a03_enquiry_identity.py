@@ -16,7 +16,7 @@ from telegram_bot.adapter import TelegramAdapter, handle_telegram_event
 from voice.identity import VoiceIdentityFlow
 
 CONTRACTS_DIR = Path(__file__).resolve().parents[3] / "contracts" / "examples"
-ENROLLMENT_ID = UUID("20dc240a-ab59-47b7-87ef-c1a61507a811")
+COURSE_ID = UUID("7b3a74e6-a470-58e5-8806-74a72b487a07")
 
 
 def _make_mock_settings() -> AgentSettings:
@@ -43,6 +43,7 @@ def test_enquiry_requires_consent_and_is_idempotent_per_intent() -> None:
                     ctx,
                     name="Asha",
                     phone="+919876543210",
+                    course_id=COURSE_ID,
                     consent_given=False,
                 )
 
@@ -51,8 +52,9 @@ def test_enquiry_requires_consent_and_is_idempotent_per_intent() -> None:
                 ctx,
                 name="Asha",
                 phone="+919876543210",
+                course_id=COURSE_ID,
                 consent_given=True,
-                preferred_time="morning",
+                notes="morning",
             )
             # Retrying the same intent creates only one lead.
             second = await create_enquiry(
@@ -60,11 +62,12 @@ def test_enquiry_requires_consent_and_is_idempotent_per_intent() -> None:
                 ctx,
                 name="Asha",
                 phone="+919876543210",
+                course_id=COURSE_ID,
                 consent_given=True,
-                preferred_time="morning",
+                notes="morning",
             )
             assert first.id == second.id
-            assert first.reference == "ENQ-0001"
+            assert first.stage == "new"
 
             assist = await request_assistance(
                 client,
@@ -73,7 +76,7 @@ def test_enquiry_requires_consent_and_is_idempotent_per_intent() -> None:
                 reason="Need evening batch details",
                 consent_given=True,
             )
-            assert assist.reference == "AST-0001"
+            assert assist.status == "queued"
 
     asyncio.run(run())
 
@@ -110,9 +113,19 @@ def test_telegram_link_balance_and_unlink() -> None:
             assert "linked" in ok_link.text.lower()
 
             balance = await handle_telegram_event(
-                make_event(4, "/balance"), client, default_enrollment_id=ENROLLMENT_ID
+                make_event(4, "/balance"), client
             )
-            assert "Due ₹2,500" in balance.text
+            assert "Due: ₹2,500" in balance.text
+            assert len(balance.choices) > 0
+
+            # Deep-link /start <code> auto-links without typing /link.
+            deep = await handle_telegram_event(make_event(40, "/start 123456"), client)
+            assert "linked" in deep.text.lower()
+            assert ("Fee Balance", "menu:balance") in deep.choices
+
+            # Reopening an expired link while linked shows the menu, not an error.
+            again = await handle_telegram_event(make_event(41, "/start 000000"), client)
+            assert "welcome back" in again.text.lower()
 
             # Unlink revokes session access.
             unlinked = await handle_telegram_event(make_event(5, "/unlink"), client)
@@ -131,21 +144,13 @@ def test_voice_dtmf_identity_gates_balance_and_clears_on_hangup() -> None:
         async with ThirdGearClient(_make_mock_settings()) as client:
             # Unverified caller cannot read a balance.
             with pytest.raises(UnverifiedCallerError):
-                await get_balance(
-                    client,
-                    flow.to_context(intent_id="bal-1"),
-                    enrollment_id=ENROLLMENT_ID,
-                )
+                await get_balance(client, flow.to_context(intent_id="bal-1"))
 
             # Even if caller gives a phone number, without valid DTMF verification it stays denied.
             flow.set_phone("+919876543210")
             assert await flow.verify(client, code="000000") is False
             with pytest.raises(UnverifiedCallerError):
-                await get_balance(
-                    client,
-                    flow.to_context(intent_id="bal-2"),
-                    enrollment_id=ENROLLMENT_ID,
-                )
+                await get_balance(client, flow.to_context(intent_id="bal-2"))
 
             # Collect 6 DTMF digits: 6-5-4-3-2-1.
             code = None
@@ -154,25 +159,17 @@ def test_voice_dtmf_identity_gates_balance_and_clears_on_hangup() -> None:
             assert code == "654321"
             assert await flow.verify(client, code=code) is True
 
-            summary = await get_balance(
-                client,
-                flow.to_context(intent_id="bal-3"),
-                enrollment_id=ENROLLMENT_ID,
-            )
+            summary = await get_balance(client, flow.to_context(intent_id="bal-3"))
             assert summary.due_paise == 250000
 
             # Hangup clears verification immediately.
             flow.state.clear()
             with pytest.raises(UnverifiedCallerError):
-                await get_balance(
-                    client,
-                    flow.to_context(intent_id="bal-4"),
-                    enrollment_id=ENROLLMENT_ID,
-                )
+                await get_balance(client, flow.to_context(intent_id="bal-4"))
 
             # Direct client call with missing/invalid token also fails with 401.
             with pytest.raises(ApiClientError) as exc_info:
-                await client.get_balance(enrollment_id=ENROLLMENT_ID, bearer_token="bogus")
+                await client.get_balance(bearer_token="bogus")
             assert exc_info.value.status_code == 401
 
     asyncio.run(run())

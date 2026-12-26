@@ -9,12 +9,14 @@ import { formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
+const TELEGRAM_BOT_URL = `https://t.me/${import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'thirdgear_bot'}`
 
 export default function LearnerAccountPage() {
   const { token } = useAuth()
   const queryClient = useQueryClient()
   const [generatedCode, setGeneratedCode] = useState(null)
   const [errorMessage, setErrorMessage] = useState('')
+  const [telegramLink, setTelegramLink] = useState('')
 
   const profileQuery = useQuery({
     queryKey: ['me', 'profile'],
@@ -44,11 +46,34 @@ export default function LearnerAccountPage() {
     onError: (err) => setErrorMessage(err.message || 'Could not generate link code.'),
   })
 
+  const connectMutation = useMutation({
+    mutationFn: () =>
+      apiRequest('/me/link-codes', { method: 'POST', token, body: { channel: 'telegram' } }),
+    onSuccess: (res, tab) => {
+      const url = `${TELEGRAM_BOT_URL}?start=${encodeURIComponent(res.code)}`
+      setErrorMessage('')
+      setTelegramLink(url)
+      if (tab) tab.location.replace(url)
+    },
+    onError: (err, tab) => {
+      tab?.close()
+      setErrorMessage(err.message || 'Could not connect Telegram.')
+    },
+  })
+
+  function connectTelegram() {
+    // Open the tab during the click, otherwise the browser blocks it as a popup.
+    const tab = window.open('', '_blank')
+    if (tab) tab.opener = null
+    connectMutation.mutate(tab)
+  }
+
   const unlinkMutation = useMutation({
     mutationFn: (channel) =>
       apiRequest(`/me/channels/${channel}`, { method: 'DELETE', token }),
     onSuccess: () => {
       setErrorMessage('')
+      setTelegramLink('')
       queryClient.invalidateQueries({ queryKey: ['me', 'channels'] })
     },
     onError: (err) => setErrorMessage(err.message || 'Could not unlink channel.'),
@@ -72,6 +97,7 @@ export default function LearnerAccountPage() {
   const profile = profileQuery.data
   const enrollments = enrollmentsQuery.data?.items ?? []
   const channels = channelsQuery.data?.items ?? []
+  const telegramLinked = channels.some((link) => link.channel === 'telegram')
 
   return (
     <>
@@ -94,13 +120,25 @@ export default function LearnerAccountPage() {
         <Panel title="Account linking" description="Connect Telegram or telephone verification">
           <div className="stack-form">
             <div className="dashboard-actions">
-              <Button variant="primary" onClick={() => codeMutation.mutate('telegram')} disabled={codeMutation.isPending}>
-                Generate Telegram code
-              </Button>
+              {telegramLinked ? (
+                <a className="button button-primary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">
+                  Open Telegram
+                </a>
+              ) : (
+                <Button variant="primary" onClick={connectTelegram} disabled={connectMutation.isPending || channelsQuery.isPending}>
+                  Connect Telegram
+                </Button>
+              )}
               <Button variant="secondary" onClick={() => codeMutation.mutate('voice')} disabled={codeMutation.isPending}>
                 Generate Voice DTMF code
               </Button>
             </div>
+            {telegramLink && !telegramLinked && (
+              <p className="form-success" role="status">
+                Tap Start in Telegram to finish. Didn&apos;t open?{' '}
+                <a href={telegramLink} target="_blank" rel="noreferrer">Open Telegram</a> (valid for 5 minutes).
+              </p>
+            )}
             {channels.length === 0 ? (
               <p className="attention-action">No linked channels yet.</p>
             ) : (

@@ -1,19 +1,18 @@
 """Async HTTPX client for allowlisted ThirdGear FastAPI endpoints."""
 
+import ssl
 from typing import Self
 from uuid import UUID
 
 import httpx
+import truststore
 
 from shared.client.errors import parse_api_error
 from shared.client.mock import FixtureMockTransport
 from shared.client.schemas import (
-    AckNotificationRequest,
-    AgentLinkRequest,
-    AgentLinkResponse,
+    AckNotificationResponse,
     AgentSessionRequest,
     AgentSessionResponse,
-    AgentUnlinkRequest,
     AssistanceRequest,
     AssistanceResponse,
     AvailabilityResponse,
@@ -26,15 +25,15 @@ from shared.client.schemas import (
     CourseSummary,
     CreateBookingRequest,
     CreateEnquiryRequest,
-    DocumentChecklist,
     EnquiryResponse,
     EnrollmentListResponse,
     HealthResponse,
     LearnerProfile,
     LicenceStatus,
-    ProgressSummary,
+    ProgressResponse,
     RescheduleBookingRequest,
     SchoolInfo,
+    UnlinkResponse,
 )
 from shared.settings import AgentSettings
 
@@ -56,10 +55,16 @@ class ThirdGearClient:
         else:
             resolved_transport = None
 
+        verify = (
+            truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            if resolved_transport is None
+            else True
+        )
         self._client = httpx.AsyncClient(
             base_url=self._settings.api_base_url.rstrip("/"),
             timeout=self._settings.request_timeout_seconds,
             transport=resolved_transport,
+            verify=verify,
         )
 
     async def __aenter__(self) -> Self:
@@ -90,7 +95,9 @@ class ThirdGearClient:
 
     async def get_health(self) -> HealthResponse:
         """Call GET /health."""
-        response = await self._client.get("/health", headers=self._base_headers())
+        # /health is served at the site root, outside the /api/v1 prefix.
+        root = self._settings.api_base_url.rstrip("/").removesuffix("/api/v1")
+        response = await self._client.get(f"{root}/health", headers=self._base_headers())
         if not response.is_success:
             raise parse_api_error(response)
         return HealthResponse.model_validate(response.json())
@@ -199,7 +206,7 @@ class ThirdGearClient:
             raise parse_api_error(response)
         return AssistanceResponse.model_validate(response.json())
 
-    async def link_telegram(self, payload: AgentLinkRequest) -> AgentLinkResponse:
+    async def link_telegram(self, payload: AgentSessionRequest) -> AgentSessionResponse:
         """Call POST /agent/link using the channel service credential."""
         response = await self._client.post(
             "/agent/link",
@@ -208,19 +215,19 @@ class ThirdGearClient:
         )
         if not response.is_success:
             raise parse_api_error(response)
-        return AgentLinkResponse.model_validate(response.json())
+        return AgentSessionResponse.model_validate(response.json())
 
-    async def unlink_telegram(self, payload: AgentUnlinkRequest) -> AgentLinkResponse:
-        """Call DELETE /agent/link using the channel service credential."""
-        response = await self._client.request(
-            "DELETE",
-            "/agent/link",
-            json=payload.model_dump(mode="json"),
-            headers=self._base_headers(),
+    async def unlink_channel(
+        self, channel: str, *, bearer_token: str
+    ) -> UnlinkResponse:
+        """Call DELETE /me/channels/{channel} using the learner's bearer token."""
+        response = await self._client.delete(
+            f"/me/channels/{channel}",
+            headers=self._base_headers(bearer_token=bearer_token),
         )
         if not response.is_success:
             raise parse_api_error(response)
-        return AgentLinkResponse.model_validate(response.json())
+        return UnlinkResponse.model_validate(response.json())
 
     async def exchange_agent_session(
         self, payload: AgentSessionRequest
@@ -235,16 +242,10 @@ class ThirdGearClient:
             raise parse_api_error(response)
         return AgentSessionResponse.model_validate(response.json())
 
-    async def get_balance(
-        self,
-        *,
-        enrollment_id: UUID,
-        bearer_token: str,
-    ) -> BillingSummary:
+    async def get_balance(self, *, bearer_token: str) -> BillingSummary:
         """Call GET /me/billing for a verified learner."""
         response = await self._client.get(
             "/me/billing",
-            params={"enrollment_id": str(enrollment_id)},
             headers=self._base_headers(bearer_token=bearer_token),
         )
         if not response.is_success:
@@ -333,7 +334,7 @@ class ThirdGearClient:
             raise parse_api_error(response)
         return EnrollmentListResponse.model_validate(response.json())
 
-    async def get_progress(self, *, bearer_token: str) -> ProgressSummary:
+    async def get_progress(self, *, bearer_token: str) -> ProgressResponse:
         """Call GET /me/progress."""
         response = await self._client.get(
             "/me/progress",
@@ -341,7 +342,7 @@ class ThirdGearClient:
         )
         if not response.is_success:
             raise parse_api_error(response)
-        return ProgressSummary.model_validate(response.json())
+        return ProgressResponse.model_validate(response.json())
 
     async def get_licence(self, *, bearer_token: str) -> LicenceStatus:
         """Call GET /me/licence."""
@@ -353,7 +354,7 @@ class ThirdGearClient:
             raise parse_api_error(response)
         return LicenceStatus.model_validate(response.json())
 
-    async def get_documents(self, *, bearer_token: str) -> DocumentChecklist:
+    async def get_documents(self, *, bearer_token: str) -> dict[str, str]:
         """Call GET /me/documents."""
         response = await self._client.get(
             "/me/documents",
@@ -361,12 +362,13 @@ class ThirdGearClient:
         )
         if not response.is_success:
             raise parse_api_error(response)
-        return DocumentChecklist.model_validate(response.json())
+        return dict(response.json())
 
     async def claim_notifications(self) -> ClaimNotificationsResponse:
         """Call POST /agent/notifications/claim using the worker service key."""
         response = await self._client.post(
             "/agent/notifications/claim",
+            json={},
             headers=self._base_headers(),
         )
         if not response.is_success:
@@ -374,13 +376,14 @@ class ThirdGearClient:
         return ClaimNotificationsResponse.model_validate(response.json())
 
     async def ack_notification(
-        self, notification_id: UUID, payload: AckNotificationRequest
-    ) -> None:
+        self, notification_id: UUID, *, delivered: bool = True
+    ) -> AckNotificationResponse:
         """Call POST /agent/notifications/{id}/ack."""
         response = await self._client.post(
             f"/agent/notifications/{notification_id}/ack",
-            json=payload.model_dump(mode="json"),
+            json={"delivered": delivered},
             headers=self._base_headers(),
         )
         if not response.is_success:
             raise parse_api_error(response)
+        return AckNotificationResponse.model_validate(response.json())

@@ -1,15 +1,53 @@
 """Telegram long-polling worker entrypoint."""
 
 import asyncio
+import json
 import logging
+import ssl
 
 import httpx
+import truststore
+from pydantic import ValidationError
 
+from shared.channels.events import IncomingEvent, Reply
 from shared.client.api import ThirdGearClient
+from shared.client.errors import ApiClientError
 from shared.settings import AgentSettings
 from telegram_bot.adapter import TelegramAdapter, handle_telegram_event
 
 logger = logging.getLogger(__name__)
+
+
+_FAILURE_TEXT = "Sorry, I couldn't get that just now. Please try again in a few minutes."
+
+
+async def process_event(
+    event: IncomingEvent, adapter: TelegramAdapter, api_client: ThirdGearClient
+) -> None:
+    """Answer one update. A failure here must never stop the polling loop."""
+    try:
+        try:
+            reply = await handle_telegram_event(event, api_client)
+        except ApiClientError as exc:
+            logger.warning(
+                "API error event_id=%s status=%d code=%s", event.event_id, exc.status_code, exc.code
+            )
+            reply = Reply(text=_FAILURE_TEXT)
+        except ValidationError as exc:
+            # Log field names only: the values may be personal data.
+            fields = [".".join(map(str, error["loc"])) for error in exc.errors()]
+            logger.error("Unexpected API response event_id=%s fields=%s", event.event_id, fields)
+            reply = Reply(text=_FAILURE_TEXT)
+        except Exception as exc:
+            logger.error("Handling failed event_id=%s error=%s", event.event_id, type(exc).__name__)
+            reply = Reply(text=_FAILURE_TEXT)
+
+        receipt = await adapter.send(event.conversation_id, reply)
+        logger.info("Sent reply event_id=%s delivered=%s", event.event_id, receipt.delivered)
+        await adapter.acknowledge(event)
+    except httpx.HTTPError as exc:
+        # The exception message can contain the bot token, so log the type only.
+        logger.warning("Reply not sent event_id=%s error=%s", event.event_id, type(exc).__name__)
 
 
 async def run_polling(settings: AgentSettings | None = None) -> None:
@@ -22,9 +60,11 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
     base_url = f"https://api.telegram.org/bot{token}"
     offset = 0
 
+    ssl_ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
     async with (
         ThirdGearClient(cfg) as api_client,
-        httpx.AsyncClient(timeout=35.0) as tg_http,
+        httpx.AsyncClient(timeout=35.0, verify=ssl_ctx) as tg_http,
     ):
         async def _send(chat_id: str, text: str, choices: list[tuple[str, str]]) -> bool:
             payload: dict[str, object] = {"chat_id": chat_id, "text": text}
@@ -35,29 +75,56 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
                     ]
                 }
             resp = await tg_http.post(f"{base_url}/sendMessage", json=payload)
+            if not resp.is_success:
+                logger.warning("Telegram sendMessage failed status=%d body=%s", resp.status_code, resp.text)
             return resp.is_success
 
         adapter = TelegramAdapter(send_fn=_send)
         logger.info("Starting Telegram polling worker (api_mode=%s).", cfg.api_mode)
 
         while True:
-            resp = await tg_http.get(
-                f"{base_url}/getUpdates",
-                params={"timeout": 30, "offset": offset, "allowed_updates": ["message", "callback_query"]},
-            )
+            try:
+                resp = await tg_http.get(
+                    f"{base_url}/getUpdates",
+                    params={
+                        "timeout": 15,
+                        "offset": offset,
+                        "allowed_updates": json.dumps(["message", "callback_query"]),
+                    },
+                )
+            except httpx.HTTPError as exc:
+                logger.warning("Telegram getUpdates error=%s", type(exc).__name__)
+                await asyncio.sleep(2.0)
+                continue
+            if not resp.is_success:
+                logger.warning("Telegram getUpdates returned status=%d", resp.status_code)
+                await asyncio.sleep(2.0)
+                continue
             data = resp.json()
             for update in data.get("result", []):
                 offset = max(offset, update["update_id"] + 1)
+                if isinstance(update.get("callback_query"), dict):
+                    cb_id = update["callback_query"].get("id")
+                    if cb_id:
+                        try:
+                            await tg_http.post(
+                                f"{base_url}/answerCallbackQuery",
+                                json={"callback_query_id": cb_id},
+                            )
+                        except httpx.HTTPError as exc:
+                            logger.warning("Button acknowledgement error=%s", type(exc).__name__)
                 event = adapter.normalize(update)
                 if event is None:
                     continue
-                reply = await handle_telegram_event(event, api_client)
-                await adapter.send(event.conversation_id, reply)
-                await adapter.acknowledge(event)
+                logger.info("Handling Telegram event_id=%s", event.event_id)
+                await process_event(event, adapter, api_client)
 
 
 def main() -> None:
     """CLI entrypoint for `python -m telegram_bot.main`."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    # httpx logs full request URLs at INFO, and Telegram URLs contain the bot token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     asyncio.run(run_polling())
 
 

@@ -2,7 +2,7 @@ from datetime import timedelta
 from hashlib import sha256
 from secrets import randbelow, token_urlsafe
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Request, Response
 from sqlalchemy import select, text
 
 from app.core_deps import DbSession
@@ -12,6 +12,7 @@ from app.models import (
     Enquiry,
     Enrollment,
     Entry,
+    Instructor,
     Learner,
     Link,
     Revoked,
@@ -37,9 +38,38 @@ from app.schemas import (
     TrialReserve,
     UserUpdate,
 )
-from app.security import Current, actor, channel, get, issue, office, passwords, require
+from app.security import (
+    ACCESS_TOKEN_LIFETIME,
+    Current,
+    actor,
+    channel,
+    get,
+    issue,
+    office,
+    passwords,
+    require,
+)
 
 router = APIRouter(tags=["School"])
+SESSION_COOKIE = "thirdgear_session"
+SESSION_COOKIE_PATH = "/api/v1/auth"
+
+
+def link_instructor(db, user_id: str, instructor_id: str | None) -> None:
+    """Point one instructor profile at this login, releasing any other."""
+    profile = None
+    if instructor_id:
+        profile = get(db, Instructor, instructor_id, True)
+        require(
+            profile.user_id in (None, user_id),
+            409,
+            "INSTRUCTOR_LINKED",
+            "That instructor already has a login.",
+        )
+    for other in db.scalars(select(Instructor).where(Instructor.user_id == user_id)):
+        other.user_id = None
+    if profile:
+        profile.user_id = user_id
 
 
 def save(db, row):
@@ -59,7 +89,7 @@ def school():
 
 
 @router.post("/auth/login")
-def login(body: Login, request: Request, db: DbSession):
+def login(body: Login, request: Request, response: Response, db: DbSession):
     user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
     require(
         user and user.active and passwords.verify(body.password, user.password_hash),
@@ -67,11 +97,28 @@ def login(body: Login, request: Request, db: DbSession):
         "INVALID_LOGIN",
         "Check your email and password.",
     )
-    return {
-        "access_token": issue(request, user),
-        "token_type": "bearer",
-        "user": public(user),
-    }
+    token = issue(request, user)
+    settings = request.app.state.settings
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(ACCESS_TOKEN_LIFETIME.total_seconds()),
+        path=SESSION_COOKIE_PATH,
+        httponly=True,
+        secure=settings.app_env != "development" or settings.web_origin.scheme == "https",
+        samesite="strict",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"access_token": token, "token_type": "bearer", "user": public(user)}
+
+
+@router.get("/auth/session", operation_id="getBrowserSession")
+def browser_session(request: Request, response: Response, db: DbSession):
+    token = request.cookies.get(SESSION_COOKIE)
+    require(token, 401, "UNAUTHENTICATED", "Please sign in again.")
+    user = actor(request, db, authorization=f"Bearer {token}")
+    response.headers["Cache-Control"] = "no-store"
+    return {"access_token": token, "token_type": "bearer", "user": public(user)}
 
 
 @router.get("/auth/me")
@@ -80,9 +127,10 @@ def me(user: Current):
 
 
 @router.post("/auth/logout")
-def logout(request: Request, user: Current, db: DbSession):
+def logout(request: Request, response: Response, user: Current, db: DbSession):
     db.add(Revoked(token_id=request.state.claims["jti"]))
     db.commit()
+    response.delete_cookie(SESSION_COOKIE, path=SESSION_COOKIE_PATH)
     return {"status": "signed_out"}
 
 
@@ -112,16 +160,19 @@ def new_user(body: Account, user: Current, db: DbSession):
         )
         get(db, Learner, body.learner_id)
         learner_id = body.learner_id
-    return save(
-        db,
-        User(
-            email=email,
-            name=body.name,
-            role=body.role,
-            learner_id=learner_id,
-            password_hash=passwords.hash(body.password),
-        ),
+    account = User(
+        email=email,
+        name=body.name,
+        role=body.role,
+        learner_id=learner_id,
+        password_hash=passwords.hash(body.password),
     )
+    if body.role == "instructor" and body.instructor_id:
+        # The login must exist before a profile can reference it.
+        db.add(account)
+        db.flush()
+        link_instructor(db, account.id, body.instructor_id)
+    return save(db, account)
 
 
 @router.patch("/users/{user_id}")
@@ -130,8 +181,20 @@ def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
     target = get(db, User, user_id, True)
     if body.name is not None:
         target.name = body.name
-    if body.role is not None:
-        target.role = body.role
+    if body.role is not None or body.learner_id is not None:
+        role = body.role or target.role
+        learner_id = None
+        if role in ("parent", "learner"):
+            learner_id = body.learner_id or target.learner_id
+            require(learner_id, 422, "INVALID_INPUT", "Select a learner profile.")
+            get(db, Learner, learner_id)
+        target.role = role
+        target.learner_id = learner_id
+    if target.role != "instructor":
+        if body.role is not None:
+            link_instructor(db, target.id, None)
+    elif body.instructor_id:
+        link_instructor(db, target.id, body.instructor_id)
     if body.active is not None:
         target.active = body.active
     return save(db, target)
@@ -480,6 +543,7 @@ def profile(db: DbSession, user: Current):
 def enrollments(db: DbSession, user: Current):
     q = select(Enrollment)
     if user.role == "learner":
+        require(user.learner_id)
         q = q.where(Enrollment.learner_id == user.learner_id)
     else:
         office(user)

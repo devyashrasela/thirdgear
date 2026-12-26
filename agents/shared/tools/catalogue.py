@@ -38,9 +38,13 @@ def format_courses_menu(courses: CourseListResponse) -> str:
     lines = []
     for course in courses.items:
         fee = format_inr(course.fee_paise)
-        unit = "per lesson" if course.pricing_unit == "lesson" else "total"
-        if course.included_road_lessons is not None:
-            details = f"{course.included_road_lessons} road lessons, {course.lesson_minutes} min each"
+        lessons = course.included_road_lessons or course.lessons
+        per_lesson = course.pricing_unit == "lesson" or (
+            course.pricing_unit is None and lessons == 1
+        )
+        unit = "per lesson" if per_lesson else "total"
+        if lessons and not per_lesson:
+            details = f"{lessons} road lessons, {course.lesson_minutes} min each"
         else:
             details = f"{course.lesson_minutes} min lesson"
         lines.append(f"- {course.name}: {fee} ({unit}) — {details}")

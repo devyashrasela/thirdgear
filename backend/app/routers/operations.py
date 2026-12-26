@@ -470,7 +470,7 @@ def resolve(incident_id: str, db: DbSession, user: Current):
 
 @router.get("/vehicles/{vehicle_id}/costs", operation_id="listVehicleCosts")
 def list_vehicle_costs(vehicle_id: str, db: DbSession, user: Current):
-    office(user)
+    require(user.role == "owner")
     get(db, Vehicle, vehicle_id)
     rows = list(
         db.scalars(
@@ -515,6 +515,7 @@ def update_fine_attribution(
 def fleet_entry(vehicle_id: str, category: str, body: Event, db: DbSession, user: Current):
     office(user)
     require(category in ("costs", "fines"))
+    require(category != "costs" or user.role == "owner")
     get(db, Vehicle, vehicle_id)
     data = body.model_dump(mode="json")
     if category == "fines" and body.occurred_at:
