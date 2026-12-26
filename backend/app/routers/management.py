@@ -663,10 +663,12 @@ def learner_login(learner_id: str, body: LearnerAccount, user: Current, db: DbSe
 
 @router.get("/learners")
 def learners(db: DbSession, user: Current):
+    rows = select(Learner).order_by(Learner.name)
+    # Instructors cover each other's lessons, so they may look up anyone, by name only.
+    if user.role == "instructor":
+        return {"items": [{"id": x.id, "name": x.name} for x in db.scalars(rows)]}
     office(user)
-    return {
-        "items": [public(x) for x in db.scalars(select(Learner).order_by(Learner.name))]
-    }
+    return {"items": [public(x) for x in db.scalars(rows)]}
 
 
 @router.post("/learners", status_code=201)
@@ -677,8 +679,39 @@ def create_learner(body: LearnerCreate, db: DbSession, user: Current):
 
 @router.get("/learners/{learner_id}")
 def learner_detail(learner_id: str, db: DbSession, user: Current):
+    if user.role == "instructor":
+        return instructor_view(db, get(db, Learner, learner_id))
     office(user)
     return public(get(db, Learner, learner_id))
+
+
+def instructor_view(db, learner: Learner):
+    """Name and course progress only: no contact, document or money fields."""
+    done = [
+        b.enrollment_id
+        for b in db.scalars(
+            select(Booking).where(
+                Booking.learner_id == learner.id,
+                Booking.status == "complete",
+                Booking.kind == "lesson",
+            )
+        )
+    ]
+    return {
+        "id": learner.id,
+        "name": learner.name,
+        "courses": [
+            {
+                "id": e.id,
+                "course": get(db, Course, e.course_id).name,
+                "lessons": e.credits,
+                "completed": done.count(e.id),
+            }
+            for e in db.scalars(
+                select(Enrollment).where(Enrollment.learner_id == learner.id)
+            )
+        ],
+    }
 
 
 @router.patch("/learners/{learner_id}")

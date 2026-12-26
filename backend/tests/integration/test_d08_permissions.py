@@ -197,7 +197,8 @@ def test_role_permission_matrix_enforces_boundaries():
         for allowed in ("owner", "receptionist"):
             assert client.get("/api/v1/learners", headers=tokens[allowed]).status_code == 200
             assert client.get("/api/v1/enquiries", headers=tokens[allowed]).status_code == 200
-        for denied in ("instructor", "learner", "parent"):
+        # Instructors get a names-only lookup; see test_instructor_learner_lookup.
+        for denied in ("learner", "parent"):
             assert client.get("/api/v1/learners", headers=tokens[denied]).status_code == 403
             assert client.get("/api/v1/enquiries", headers=tokens[denied]).status_code == 403
 

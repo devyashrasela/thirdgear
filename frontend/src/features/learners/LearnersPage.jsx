@@ -7,8 +7,14 @@ import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 import { IntakeForm } from '../enquiries/IntakeForm.jsx'
+import { InstructorLearners } from './InstructorViews.jsx'
 
 export default function LearnersPage() {
+  const { user } = useAuth()
+  return user?.role === 'instructor' ? <InstructorLearners /> : <OfficeLearners />
+}
+
+function OfficeLearners() {
   const { token } = useAuth()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
