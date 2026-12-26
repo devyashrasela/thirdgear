@@ -4,15 +4,13 @@ import { Button } from '../../components/Button.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 
-export function EnrolAndLogin({ learnerId }) {
+export function EnrolPanel({ learnerId }) {
   const courses = useApi(['courses'], '/courses')
   const action = useAction()
   const [courseId, setCourseId] = useState('')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
 
   return (
-    <Panel title="Join a course and sign-in" description="Uses the details already on file">
+    <Panel title="Join a course" description="Uses the details already on file">
       {action.notices}
       <form
         className="stack-form"
@@ -27,11 +25,23 @@ export function EnrolAndLogin({ learnerId }) {
         </SearchSelect>
         <Button type="submit" variant="primary" disabled={action.busy}>Enrol</Button>
       </form>
+    </Panel>
+  )
+}
+
+export function SignInPanel({ learnerId }) {
+  const action = useAction()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+
+  return (
+    <Panel title="Learner sign-in" description="Lets the learner log in to book lessons and practise">
+      {action.notices}
       <form
         className="stack-form"
         onSubmit={(e) => {
           e.preventDefault()
-          action.run({ path: `/learners/${learnerId}/account`, body: { email, password }, done: 'Sign-in created. The learner can now sign the form on their phone.', then: () => { setEmail(''); setPassword('') } })
+          action.run({ path: `/learners/${learnerId}/account`, body: { email, password }, done: 'Sign-in created. Give the learner this email and password.', then: () => { setEmail(''); setPassword('') } })
         }}
       >
         <label className="field"><span>Learner email</span><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
