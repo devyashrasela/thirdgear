@@ -7,6 +7,7 @@ import { useAction, useApi } from '../../components/useAction.jsx'
 import { Button } from '../../components/Button.jsx'
 import { formatInr, formatIstDateTime, istDate } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { AutoScheduler } from './AutoScheduler.jsx'
 import { BookingCard } from './BookingCard.jsx'
 import { SlotPicker } from './SlotPicker.jsx'
 
@@ -148,6 +149,7 @@ export default function SchedulePage() {
       <div className={office ? 'management-grid' : ''}>
         {office && (
           <div className="column">
+            <AutoScheduler />
             <NewBooking run={action.run} busy={action.busy} />
             <Absence run={action.run} busy={action.busy} />
           </div>
