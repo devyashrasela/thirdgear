@@ -22,8 +22,10 @@ from app.models import (
 from app.scheduling import credits, once
 from app.schemas import (
     Account,
+    AssistanceRequest,
     CourseCreate,
     CourseUpdate,
+    EnquiryUpdate,
     Exchange,
     Follow,
     Lead,
@@ -230,6 +232,66 @@ def lead(
     return once(db, author, idempotency_key, ["lead", body.model_dump()], work)
 
 
+@router.post("/assistance", status_code=201)
+def assistance(
+    body: AssistanceRequest,
+    request: Request,
+    db: DbSession,
+    idempotency_key: str = Header(),
+    authorization: str = Header(default=""),
+    x_agent_key: str = Header(default=""),
+):
+    if x_agent_key:
+        source = channel(request, x_agent_key)
+        author = source
+    else:
+        user = actor(request, db, authorization)
+        office(user)
+        source = body.source
+        author = user.id
+
+    def work():
+        row = Entry(
+            kind="assistance",
+            author=author,
+            data={
+                "contact": body.contact,
+                "reason": body.reason,
+                "source": source,
+            },
+        )
+        db.add(row)
+        db.flush()
+        return {"id": row.id, "status": "queued"}
+
+    return once(db, author, idempotency_key, ["assistance", body.model_dump()], work)
+
+
+@router.get("/enquiries/{enquiry_id}")
+def enquiry_detail(enquiry_id: str, db: DbSession, user: Current):
+    office(user)
+    row = get(db, Enquiry, enquiry_id)
+    learner = get(db, Learner, row.learner_id)
+    course_row = get(db, Course, row.course_id)
+    return {
+        **public(row),
+        "name": learner.name,
+        "phone": learner.phone,
+        "course": course_row.name,
+    }
+
+
+@router.patch("/enquiries/{enquiry_id}")
+def update_enquiry(
+    enquiry_id: str, body: EnquiryUpdate, db: DbSession, user: Current
+):
+    office(user)
+    row = get(db, Enquiry, enquiry_id, True)
+    for field, value in body.model_dump(exclude_unset=True).items():
+        setattr(row, field, value)
+    return save(db, row)
+
+
 @router.post("/enquiries/{enquiry_id}/follow-ups")
 def follow(enquiry_id: str, body: Follow, db: DbSession, user: Current):
     office(user)
@@ -340,6 +402,21 @@ def enrollments(db: DbSession, user: Current):
     }
 
 
+@router.get("/enrollments/{identifier}")
+def enrollment_detail(identifier: str, db: DbSession, user: Current):
+    en = get(db, Enrollment, identifier)
+    if user.role == "learner":
+        require(en.learner_id == user.learner_id)
+    else:
+        office(user)
+    return {
+        **public(en),
+        "course": get(db, Course, en.course_id).name,
+        "name": get(db, Learner, en.learner_id).name,
+        "remaining": credits(db, en),
+    }
+
+
 @router.post("/enrollments/{identifier}/acknowledge")
 def sign(identifier: str, db: DbSession, user: Current):
     en = get(db, Enrollment, identifier)
@@ -440,10 +517,43 @@ def exchange(
     return {"access_token": issue(request, user, link=link.id, channel=ch)}
 
 
+@router.get("/me/channels")
+def list_channels(user: Current, db: DbSession):
+    require(user.role == "learner")
+    links = db.scalars(select(Link).where(Link.user_id == user.id))
+    return {
+        "items": [
+            {
+                "id": link.id,
+                "channel": link.channel,
+                "external": link.external,
+                "created_at": link.created_at,
+            }
+            for link in links
+        ]
+    }
+
+
 @router.delete("/me/channels/{ch}")
 def unlink(ch: str, user: Current, db: DbSession):
     for link in db.scalars(
         select(Link).where(Link.channel == ch, Link.user_id == user.id)
+    ):
+        db.delete(link)
+    db.commit()
+    return {"status": "unlinked"}
+
+
+@router.delete("/agent/link")
+def agent_unlink(
+    external: str,
+    request: Request,
+    db: DbSession,
+    x_agent_key: str = Header(),
+):
+    ch = channel(request, x_agent_key)
+    for link in db.scalars(
+        select(Link).where(Link.channel == ch, Link.external == external)
     ):
         db.delete(link)
     db.commit()

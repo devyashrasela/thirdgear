@@ -76,6 +76,19 @@ class Follow(BaseModel):
     due: date
 
 
+class EnquiryUpdate(BaseModel):
+    stage: Literal["new", "contacted", "trial", "converted", "lost"] | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+    follow_up: date | None = None
+
+
+class AssistanceRequest(BaseModel):
+    contact: Text
+    reason: Text
+    source: Literal["phone", "telegram", "walk-in", "whatsapp", "web"] = "phone"
+    consent: Literal[True] = True
+
+
 class Book(BaseModel):
     enrollment_id: str
     slot_id: str
