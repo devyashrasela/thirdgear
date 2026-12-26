@@ -29,7 +29,11 @@ from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
 from app.modules.scheduling.auto import book_new_learner
 from app.modules.scheduling.preferences import save_preferences
 from app.modules.scheduling.rules import IST
-from app.modules.scheduling.service import extra_lesson_paise, set_extra_lesson_paise
+from app.modules.scheduling.service import (
+    course_prices,
+    extra_lesson_paise,
+    set_extra_lesson_paise,
+)
 from app.scheduling import ACTIVE
 from app.parents import (
     child_ids,
@@ -247,7 +251,9 @@ def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
 
 @router.get("/courses", operation_id="listCourses")
 def courses(db: DbSession):
-    rows = [course_view(db, x) for x in db.scalars(select(Course).order_by(Course.created_at))]
+    found = list(db.scalars(select(Course).order_by(Course.created_at)))
+    prices = course_prices(db)
+    rows = [course_view(db, x, prices) for x in found]
     return {"items": rows, "total": len(rows), "page": 1, "page_size": 20}
 
 
@@ -256,8 +262,8 @@ def course(course_id: str, db: DbSession):
     return course_view(db, get(db, Course, course_id))
 
 
-def course_view(db, row: Course) -> dict:
-    return {**public(row), "extra_lesson_paise": extra_lesson_paise(db, row)}
+def course_view(db, row: Course, prices=None) -> dict:
+    return {**public(row), "extra_lesson_paise": extra_lesson_paise(db, row, prices)}
 
 
 @router.post("/courses", status_code=201)
@@ -880,15 +886,25 @@ def enrollments(db: DbSession, user: Current):
         q = q.where(Enrollment.learner_id == user.learner_id)
     else:
         office(user)
+    found = list(db.scalars(q.order_by(Enrollment.created_at, Enrollment.id)))
     items = []
-    for e in db.scalars(q.order_by(Enrollment.created_at, Enrollment.id)):
-        summary = credit_summary(db, e)
+    if not found:
+        return {"items": items}
+    # Each read once for the whole list. Loading courses and learners up front lets a
+    # read session answer the `get` calls below from memory.
+    lessons = list(db.scalars(select(Booking).where(Booking.kind == "lesson")))
+    prices = course_prices(db)
+    list(db.scalars(select(Course)))
+    if user.role != "learner":
+        list(db.scalars(select(Learner)))
+    for e in found:
+        summary = credit_summary(db, e, lessons)
         course_row = get(db, Course, e.course_id)
         items.append(
             {
                 **public(e),
                 "course": course_row.name,
-                "extra_lesson_paise": extra_lesson_paise(db, course_row),
+                "extra_lesson_paise": extra_lesson_paise(db, course_row, prices),
                 "name": get(db, Learner, e.learner_id).name,
                 "remaining": summary["remaining_unreserved"],
                 "credit_summary": summary,

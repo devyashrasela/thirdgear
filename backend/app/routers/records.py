@@ -194,17 +194,27 @@ def read_invoice(identifier:str,request:Request,user:Current,db:DbSession):
 def licences(db:DbSession,user:Current):
     office(user);today=now().astimezone(IST).date()
     items=[]
-    for case in entries(db,"licence"):
+    cases=entries(db,"licence")
+    # Read once here and filtered per case, so the list does not query once per learner.
+    attempts=entries(db,"attempt") if cases else []
+    enrollments_newest=sorted(db.scalars(select(Enrollment)),key=lambda e:(e.created_at,e.id),reverse=True) if cases else []
+    completed=list(db.scalars(select(Booking).where(Booking.status=="complete"))) if cases else []
+    cars=list(db.scalars(select(Vehicle))) if cases else []
+    if cases:
+        # Preloaded for the `get` calls below.
+        for table in (Course,Learner):
+            list(db.scalars(select(table)))
+    for case in cases:
         learner=db.get(Learner,case.learner_id)
         # Offer the newest course whose vehicle class has not been passed.
-        passed=passed_classes(db,case)
-        enrolled=db.scalars(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()))
+        mine=attempts_on(db,case,attempts)
+        passed=passed_classes(db,case,mine)
+        enrolled=[e for e in enrollments_newest if e.learner_id==case.learner_id]
         latest=None if case.data.get("stage")=="passed" and not passed else next((e for e in enrolled if get(db,Course,e.course_id).vehicle_class not in passed),None)
-        mine=attempts_on(db,case)
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
         enrollment=db.get(Enrollment,booked.enrollment_id) if booked and booked.enrollment_id else latest
-        car=practice_vehicle_id(db,case.learner_id,get(db,Course,enrollment.course_id).vehicle_class) if enrollment else None
+        car=practice_vehicle_id(db,case.learner_id,get(db,Course,enrollment.course_id).vehicle_class,completed,cars) if enrollment else None
         items.append({**public(case),**licence_reminder(case.data,today=today),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
             "test_enrollment_id":latest.id if latest else None,"attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
             "test_ends_at":booked.ends_at if booked else None,"test_status":booked.status if booked else None,
@@ -319,6 +329,11 @@ def dashboard(db:DbSession,user:Current):
     office(user)
     day=now().astimezone(IST).date();start=datetime.combine(day,time.min,IST)
     agenda=db.scalars(select(Booking).where(Booking.starts_at>=start,Booking.starts_at<start+timedelta(days=1),Booking.status.in_(ACTIVE)).order_by(Booking.starts_at)).all()
+    if agenda:
+        # Preloaded so `describe` does not query once per lesson.
+        list(db.scalars(select(Learner).where(Learner.id.in_({b.learner_id for b in agenda}))))
+        for table in (Instructor,Vehicle):
+            list(db.scalars(select(table)))
     from app.scheduling import describe
     return {"today":str(day),"agenda":[describe(db,b) for b in agenda],"learners":db.scalar(select(func.count()).select_from(Learner)),"enquiries":db.scalar(select(func.count()).select_from(Enquiry).where(Enquiry.stage.not_in(("converted","lost")),Enquiry.source!="direct")),"available_vehicles":db.scalar(select(func.count()).select_from(Vehicle).where(Vehicle.status=="available")),"attention":db.scalar(select(func.count()).select_from(Booking).where(Booking.status=="needs_reassignment")),"follow_ups":[public(e) for e in db.scalars(select(Enquiry).where(Enquiry.follow_up<=day,Enquiry.stage.not_in(("converted","lost")),Enquiry.source!="direct"))],"expiring_licences":[public(e) for e in entries(db,"licence") if licence_reminder(e.data,today=day)["alert_level"]],"fleet_due":[public(v) for v in db.scalars(select(Vehicle)) if any(d and d<=day+timedelta(days=30) for d in (v.service_due,v.insurance_due))]}
 
@@ -365,6 +380,9 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     today=now().astimezone(IST).date();start=start or today.replace(day=1);end=end or today
     require(start<=end,422,"INVALID_DATE","Choose a valid reporting period.")
     def within(row):return start<=row.created_at.astimezone(IST).date()<=end
+    # Preloaded so the lookups by ID below cost no further queries.
+    for table in (Vehicle,Course,Learner,Booking):
+        list(db.scalars(select(table)))
     pays=[e for e in entries(db,"payment") if within(e)]
     fees=sum(e.data["amount_paise"] for e in pays);gov=sum(e.data.get("government_paise",0) for e in pays)
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
