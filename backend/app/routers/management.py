@@ -227,15 +227,14 @@ def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
     require(user.role == "owner")
     active_owners = []
     if body.role is not None or body.active is not None:
-        active_owners = list(
-            db.scalars(
-                select(User)
-                .where(User.role == "owner", User.active == True)  # noqa: E712
-                .order_by(User.id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
+        owners = db.scalars(
+            select(User)
+            .where(User.role == "owner")
+            .order_by(User.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
+        active_owners = [owner for owner in owners if owner.active]
     target = get(db, User, user_id, True)
     removes_owner = body.active is False or body.role not in (None, "owner")
     require(

@@ -193,9 +193,6 @@ function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
             </SearchSelect>
           )}
           {selectedLearnerId && (
-<<<<<<< HEAD
-            <Button variant="primary" onClick={() => invoiceMutation.mutate(undefined, { onSuccess: (inv) => navigate(`/app/invoices/${inv.id}`) })} disabled={invoiceMutation.isPending}>
-=======
             <Button
               variant="primary"
               onClick={() => setPaymentOpen(true)}
@@ -205,8 +202,7 @@ function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
             </Button>
           )}
           {selectedLearnerId && (
-            <Button variant="primary" onClick={() => invoiceMutation.mutate()} disabled={invoiceMutation.isPending}>
->>>>>>> 46ccafb27c9f66569d36dd62819e5b15f3e52ac2
+            <Button variant="primary" onClick={() => invoiceMutation.mutate(undefined, { onSuccess: (inv) => navigate(`/app/invoices/${inv.id}`) })} disabled={invoiceMutation.isPending}>
               {invoiceMutation.isPending ? 'Issuing…' : 'Issue invoice'}
             </Button>
           )}
