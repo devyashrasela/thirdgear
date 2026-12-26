@@ -382,3 +382,75 @@ def test_failed_move_preserves_original_and_late_cancel_rules() -> None:
         clock_now=start_2 - timedelta(minutes=30),
     )
     assert free_cancel["status"] == "cancelled"
+
+
+def test_a_lesson_completed_early_still_occupies_instructor_and_learner() -> None:
+    db = InMemorySession()
+    day, _learner_user, desk_user, enrollment, inst, car = seed_world(db)
+    start = datetime.combine(day, time(10, 0), tzinfo=IST)
+    db.add(
+        Booking(
+            id=str(uuid4()),
+            learner_id=enrollment.learner_id,
+            enrollment_id=enrollment.id,
+            instructor_id=inst.id,
+            vehicle_id=car.id,
+            starts_at=start,
+            ends_at=start + timedelta(minutes=45),
+            kind="lesson",
+            status="complete",
+            version=2,
+        )
+    )
+    db.commit()
+    app, client = make_app_and_client(db)
+
+    response = client.post(
+        "/api/v1/bookings",
+        json={
+            "enrollment_id": enrollment.id,
+            "slot_id": slot_id_for(start + timedelta(minutes=15), inst.id, car.id),
+        },
+        headers={**auth_headers(app, desk_user), "Idempotency-Key": "overlap-1"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "SLOT_UNAVAILABLE"
+
+
+def test_learner_books_an_extra_class_once_after_accepting_the_fee() -> None:
+    db = InMemorySession()
+    day, learner_user, _desk, enrollment, inst, car = seed_world(db)
+    app, client = make_app_and_client(db)
+    body = {
+        "enrollment_id": enrollment.id,
+        "slot_id": slot_id_for(datetime.combine(day, time(7, 0), tzinfo=IST), inst.id, car.id),
+    }
+
+    def book(key: str, **extra: int):
+        return client.post(
+            "/api/v1/bookings",
+            json={**body, **extra},
+            headers={**auth_headers(app, learner_user), "Idempotency-Key": key},
+        )
+
+    wrong = book("extra-0", accept_extra_paise=100)
+    assert wrong.status_code == 409
+    assert wrong.json()["error"]["code"] == "CONFIRMATION_CHANGED"
+
+    first = book("extra-1", accept_extra_paise=45_000)
+    retry = book("extra-1", accept_extra_paise=45_000)
+    assert first.status_code == 201
+    assert first.json()["kind"] == "extra"
+    assert first.json()["remaining_unreserved"] == 10
+    assert retry.json()["id"] == first.json()["id"]
+    charges = [e for e in db.tables[Entry].values() if e.kind == "charge"]
+    assert [e.data["amount_paise"] for e in charges] == [45_000]
+
+    # With no credits left, the fee still has to be accepted first.
+    enrollment.credits = 0
+    body["slot_id"] = slot_id_for(
+        datetime.combine(day, time(9, 0), tzinfo=IST), inst.id, car.id
+    )
+    refused = book("extra-2")
+    assert refused.json()["error"]["code"] == "NO_CREDITS"
+    assert book("extra-3", accept_extra_paise=45_000).status_code == 201

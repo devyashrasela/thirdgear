@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.settings import Settings
 from app.models import Booking, Entry, Notice, now
 from app.modules.licences.rules import expiry_alert_level
+from app.modules.notifications.email import send_due_emails
 from app.modules.scheduling.rules import IST
 
 
@@ -113,6 +114,7 @@ def main() -> None:
             count = enqueue_lesson_reminders(session) + enqueue_licence_alerts(session)
             session.commit()
             print(f"Queued {count} reminder notification(s).")
+            print(f"Sent {send_due_emails(session, settings)} reminder email(s).")
     finally:
         engine.dispose()
 

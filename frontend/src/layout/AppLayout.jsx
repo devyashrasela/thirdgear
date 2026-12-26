@@ -4,6 +4,7 @@ import { Link, Outlet, matchRoutes, useLocation } from 'react-router-dom'
 import { Brand } from '../components/Brand.jsx'
 import { ThemeToggle } from '../components/ThemeToggle.jsx'
 import { Button } from '../components/Button.jsx'
+import { ErrorBoundary } from '../components/ErrorBoundary.jsx'
 import { PageLoading } from '../components/Feedback.jsx'
 
 function WorkspaceNav({ items, onNavigate }) {
@@ -113,7 +114,9 @@ export function AppLayout({ onSignOut, routes, user, basePath = '/app' }) {
         </header>
         <main id="main-content" className="main-content" tabIndex={-1}>
           {signOutError && <p className="form-error" role="alert">Could not sign out. Try again.</p>}
-          <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
+          <ErrorBoundary key={pathname}>
+            <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
+          </ErrorBoundary>
         </main>
       </div>
       <dialog ref={menu} className="mobile-drawer" aria-label="Workspace navigation">

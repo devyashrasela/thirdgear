@@ -18,6 +18,8 @@ OPERATING_END = time(20, 0)
 CANCELLATION_PENALTY_MINUTES = 180
 SLOT_STEP_MINUTES = 15
 ACTIVE_BOOKING_STATUSES = frozenset({"scheduled", "in_progress", "needs_reassignment"})
+# Notes can be saved before a lesson ends; its people and car stay busy until it does.
+OCCUPYING_BOOKING_STATUSES = ACTIVE_BOOKING_STATUSES | {"complete"}
 
 
 def ensure_aware(value: datetime) -> datetime:
@@ -165,9 +167,9 @@ def has_resource_conflict(
     learner_id: str | None = None,
     instructor_id: str | None = None,
     vehicle_id: str | None = None,
-    active_statuses: AbstractSet[str] = ACTIVE_BOOKING_STATUSES,
+    active_statuses: AbstractSet[str] = OCCUPYING_BOOKING_STATUSES,
 ) -> bool:
-    """Return True if candidate overlaps any active booking for the given resources."""
+    """Return True if candidate overlaps any booking that occupies the given resources."""
     for booking in existing:
         if booking.status not in active_statuses:
             continue

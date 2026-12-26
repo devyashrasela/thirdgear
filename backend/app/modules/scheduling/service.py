@@ -29,6 +29,7 @@ from app.models import (
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
     IST,
+    OCCUPYING_BOOKING_STATUSES,
     OPERATING_END,
     OPERATING_START,
     ExistingBooking,
@@ -199,7 +200,7 @@ def search_availability(
     existing = [
         _to_existing_booking(row)
         for row in all_bookings
-        if row.status in ACTIVE_BOOKING_STATUSES and row.id != ignore_booking_id
+        if row.status in OCCUPYING_BOOKING_STATUSES and row.id != ignore_booking_id
     ]
 
     slots = generate_slots(
@@ -247,7 +248,7 @@ def has_active_conflict(
     existing = [
         _to_existing_booking(row)
         for row in db.scalars(select(Booking))
-        if row.status in ACTIVE_BOOKING_STATUSES and row.id != ignore_booking_id
+        if row.status in OCCUPYING_BOOKING_STATUSES and row.id != ignore_booking_id
     ]
     return has_resource_conflict(
         candidate,
@@ -484,15 +485,17 @@ def create_booking_tx(
         or (user.role == "learner" and user.learner_id == enrollment.learner_id)
     )
     summary = credit_summary(db, enrollment)
-    extra = summary["remaining_unreserved"] <= 0
+    used_up = summary["remaining_unreserved"] <= 0
+    # Accepting the fee books a class outside the package, even with credits left.
+    extra = used_up or accept_extra_paise > 0
     course = get(db, Course, enrollment.course_id)
     price = extra_lesson_paise(course)
     if extra:
         require(
-            user.role in ("owner", "receptionist") and accept_extra_paise == price,
+            accept_extra_paise == price,
             409,
-            "NO_CREDITS",
-            f"All course lessons are used. Reception can book an extra lesson for ₹{price // 100}.",
+            "NO_CREDITS" if used_up else "CONFIRMATION_CHANGED",
+            f"An extra lesson costs ₹{price // 100}. Confirm the fee to book it.",
         )
     start, end, instructor, vehicle = _validate_and_assign_slot(
         db,
