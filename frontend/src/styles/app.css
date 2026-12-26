@@ -223,3 +223,5 @@ small { color: var(--muted); }
 .question { border: 0; padding: 0; margin: 0; display: grid; gap: 7px; }
 .question legend { font-size: 13px; font-weight: 550; margin-bottom: 6px; }
 @media print { .sidebar, .topbar, .dashboard-actions { display: none !important; } .shell { display: block; } }
+
+.notes-lines { white-space: pre-line; }

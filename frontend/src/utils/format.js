@@ -1,5 +1,5 @@
 export function formatInr(paise) {
-  if (typeof paise !== 'number') return '—'
+  if (!Number.isFinite(paise)) return '—'
   // Paise are shown only when there are some, as on GST lines.
   const digits = paise % 100 === 0 ? 0 : 2
   return new Intl.NumberFormat('en-IN', {
