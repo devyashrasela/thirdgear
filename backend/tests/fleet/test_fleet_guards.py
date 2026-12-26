@@ -9,7 +9,11 @@ from app.models import Booking, Entry, Instructor, Learner, User, Vehicle
 from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import _load_vehicle_blocks
 from app.routers import files
-from tests.fleet.test_fleet_costs_fines import InMemorySession, auth_headers, make_app_and_client
+from tests.fleet.test_fleet_costs_fines import (
+    InMemorySession,
+    auth_headers,
+    make_app_and_client,
+)
 
 
 def school():

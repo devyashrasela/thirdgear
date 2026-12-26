@@ -2,7 +2,7 @@ import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
-import { apiFetch, apiRequest } from '../../api/client.js'
+import { apiDownload, apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
@@ -132,9 +132,7 @@ export default function ReportsPage() {
     setExportError('')
     setExporting(true)
     try {
-      const response = await apiFetch(`/reports/export?${period}`, { token })
-      if (!response.ok) throw new Error('Could not export CSV.')
-      const blob = await response.blob()
+      const blob = await apiDownload(`/reports/export?${period}`, { token })
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url

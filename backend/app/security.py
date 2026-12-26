@@ -92,10 +92,13 @@ def authenticate(request: Request, db, token: str, *, session: bool = False) -> 
         "Please sign in again.",
     )
     user = db.get(User, data["sub"])
-    revoked = db.scalar(select(Revoked).where(Revoked.token_id == data["jti"]))
-    if not revoked and data.get("sid"):
-        # Signing out revokes the whole browser session, not just one access token.
-        revoked = db.scalar(select(Revoked).where(Revoked.token_id == data["sid"]))
+    # Signing out revokes the whole browser session, not just one access token.
+    wanted = (
+        Revoked.token_id.in_((data["jti"], data["sid"]))
+        if data.get("sid")
+        else Revoked.token_id == data["jti"]
+    )
+    revoked = db.scalar(select(Revoked).where(wanted).limit(1))
     require(
         user and user.active and not revoked,
         401,

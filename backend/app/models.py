@@ -1,10 +1,18 @@
 """School records. Currency values are integer paise and all instants include a zone."""
 from datetime import date, datetime, timezone
 from uuid import uuid4
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint
+
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
+
 from app.db.base import Base
+
 
 def now():
     return datetime.now(timezone.utc)

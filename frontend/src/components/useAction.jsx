@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../api/client.js'
 import { useAuth } from '../features/auth/authContext.jsx'
 import { useIntentKey } from './useIntentKey.js'
+import { Toast } from './Toast.jsx'
 
 // One write at a time: sends an idempotency key, refreshes every list and reports the outcome.
 export function useAction() {
@@ -32,7 +33,7 @@ export function useAction() {
   const notices = (
     <>
       {error && <p className="form-error" role="alert">{error}</p>}
-      {message && <p className="form-success" role="status">{message}</p>}
+      <Toast message={message} onClose={() => setMessage('')} />
     </>
   )
 
@@ -46,5 +47,11 @@ export function useAction() {
 
 export function useApi(key, path, enabled = true) {
   const { token } = useAuth()
-  return useQuery({ queryKey: key, queryFn: () => apiRequest(path, { token }), enabled: Boolean(token) && enabled })
+  const refresh = key[0] === 'schedule' || key[0] === 'notifications'
+  return useQuery({
+    queryKey: key,
+    queryFn: () => apiRequest(path, { token }),
+    enabled: Boolean(token) && enabled,
+    refetchInterval: refresh ? 30_000 : false,
+  })
 }

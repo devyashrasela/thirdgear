@@ -365,3 +365,68 @@ def test_blocked_user_is_not_retried_until_they_write_again() -> None:
 
     asyncio.run(run())
     assert attempts == ["9"] and acks == [False]
+
+
+class LostReplies(FakeApi):
+    """Records the key of every write, and loses the reply to the first one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.keys: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        key = request.headers.get("idempotency-key")
+        response = super().__call__(request)
+        if key:
+            self.keys.append(key)
+            if len(self.keys) == 1:
+                raise httpx.ReadTimeout("reply lost")
+        return response
+
+
+def test_callback_retry_reuses_its_key_by_button_or_typing() -> None:
+    async def run(typed: bool) -> None:
+        api = LostReplies()
+        api.linked = False
+        chat = Chat(api)
+        await chat.say("/human")
+        failed = await chat.say("9876543210")
+        assert "could not confirm" in failed.text
+        done = await (chat.say("9876543210") if typed else chat.press(failed, "Try again"))
+        assert "call you back" in done.text
+        assert len(api.keys) == 2 and api.keys[0] == api.keys[1]
+        await chat.say("/human")
+        await chat.say("9876543210")
+        assert api.keys[2] != api.keys[1]
+
+    asyncio.run(run(typed=True))
+    asyncio.run(run(typed=False))
+
+
+def test_cancel_retry_reuses_its_key() -> None:
+    async def run() -> None:
+        api = LostReplies()
+        chat = Chat(api)
+        choose = await chat.say("/cancel")
+        proposal = await chat.say(button=choose.choices[0][1])
+        failed = await chat.press(proposal, "Yes, confirm")
+        await chat.press(failed, "Try again")
+        assert len(api.keys) == 2 and api.keys[0] == api.keys[1]
+
+    asyncio.run(run())
+
+
+def test_unusable_model_replies_fall_back_to_keywords() -> None:
+    async def run() -> None:
+        for body in (
+            {"choices": []},
+            {"choices": [{"message": {"content": None}}]},
+            {"choices": [{"message": {"content": "[]"}}]},
+        ):
+            router = IntentRouter(
+                AgentSettings(groq_api_keys="k1"),
+                transport=httpx.MockTransport(lambda _, body=body: httpx.Response(200, json=body)),
+            )
+            assert await router.select("cancel my lesson") == "cancel"
+
+    asyncio.run(run())

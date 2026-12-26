@@ -11,12 +11,39 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useIntentKey } from '../../components/useIntentKey.js'
 import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { Toast } from '../../components/Toast.jsx'
 
 export default function BillingPage() {
   const { token } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const learnersQuery = useQuery({
+    queryKey: ['learners'],
+    queryFn: () => apiRequest('/learners', { token }),
+    enabled: Boolean(token),
+  })
+  if (learnersQuery.isPending) return <PageLoading />
+  if (learnersQuery.isError) {
+    return <Feedback title="Couldn’t load learners" description={learnersQuery.error.message} action="Try again" onAction={() => learnersQuery.refetch()} />
+  }
+
+  const learners = learnersQuery.data?.items ?? []
+  if (learners.length === 0) {
+    return <Feedback title="No learners yet" description="Add a learner before recording charges or payments." />
+  }
+  const requestedId = searchParams.get('learnerId')
+  const selectedLearnerId = requestedId ?? learners[0].id
+  const chooseLearner = (learnerId) => setSearchParams({ learnerId })
+  if (!learners.some((learner) => learner.id === selectedLearnerId)) {
+    return <Feedback title="Learner could not be found" action="Open billing" onAction={() => chooseLearner(learners[0].id)} />
+  }
+
+  return <BillingAccount key={selectedLearnerId} selectedLearnerId={selectedLearnerId} learners={learners} chooseLearner={chooseLearner} />
+}
+
+function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
+  const { token } = useAuth()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const [searchParams, setSearchParams] = useSearchParams()
   const [amountRupees, setAmountRupees] = useState('')
   const [description, setDescription] = useState('Installment payment')
   const [method, setMethod] = useState('upi')
@@ -47,15 +74,6 @@ export default function BillingPage() {
     queryClient.invalidateQueries({ queryKey: ['billing'] })
     queryClient.invalidateQueries({ queryKey: ['reports'] })
   }
-
-  const learnersQuery = useQuery({
-    queryKey: ['learners'],
-    queryFn: () => apiRequest('/learners', { token }),
-    enabled: Boolean(token),
-  })
-
-  const learners = learnersQuery.data?.items ?? []
-  const selectedLearnerId = searchParams.get('learnerId') || learners[0]?.id || ''
 
   const billingQuery = useQuery({
     queryKey: ['billing', selectedLearnerId],
@@ -141,37 +159,12 @@ export default function BillingPage() {
         token,
         headers: { 'Idempotency-Key': invoiceKey.keyFor([selectedLearnerId, invoiceCourse]) },
       }),
-    onSuccess: (inv) => {
+    onSuccess: () => {
       invoiceKey.done()
       refreshMoney()
-      navigate(`/app/invoices/${inv.id}`)
     },
     onError: (err) => setFormError(err.message || 'Could not issue invoice.'),
   })
-
-  if (learnersQuery.isPending) return <PageLoading />
-  if (learnersQuery.isError) {
-    return <Feedback title="Couldn’t load learners" description={learnersQuery.error.message} action="Try again" onAction={() => learnersQuery.refetch()} />
-  }
-
-  // With no learners the billing query never runs, so it would stay "pending" for ever.
-  if (learners.length === 0) {
-    return <Feedback title="No learners yet" description="Add a learner before recording charges or payments." />
-  }
-
-  function chooseLearner(next) {
-    clearMessages()
-    setAmountRupees('')
-    setReference('')
-    setDescription('Installment payment')
-    setChargeRupees('')
-    setGovRupees('0')
-    setChargeDesc('Extra lesson / fee')
-    setInvoiceCourse('')
-    setRefundRupees('')
-    setRefundReference('')
-    setSearchParams({ learnerId: next })
-  }
 
   const billing = billingQuery.data
 
@@ -200,6 +193,9 @@ export default function BillingPage() {
             </SearchSelect>
           )}
           {selectedLearnerId && (
+<<<<<<< HEAD
+            <Button variant="primary" onClick={() => invoiceMutation.mutate(undefined, { onSuccess: (inv) => navigate(`/app/invoices/${inv.id}`) })} disabled={invoiceMutation.isPending}>
+=======
             <Button
               variant="primary"
               onClick={() => setPaymentOpen(true)}
@@ -210,6 +206,7 @@ export default function BillingPage() {
           )}
           {selectedLearnerId && (
             <Button variant="primary" onClick={() => invoiceMutation.mutate()} disabled={invoiceMutation.isPending}>
+>>>>>>> 46ccafb27c9f66569d36dd62819e5b15f3e52ac2
               {invoiceMutation.isPending ? 'Issuing…' : 'Issue invoice'}
             </Button>
           )}
@@ -217,7 +214,7 @@ export default function BillingPage() {
       </div>
 
       {!paymentOpen && formError && <p className="form-error" role="alert">{formError}</p>}
-      {!paymentOpen && statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
+      {!paymentOpen && <Toast message={statusMessage} onClose={() => setStatusMessage('')} />}
 
       {billingQuery.isPending ? (
         <PageLoading />
@@ -233,7 +230,7 @@ export default function BillingPage() {
             onClose={() => setPaymentOpen(false)}
           >
             {formError && <p className="form-error" role="alert">{formError}</p>}
-            {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
+            <Toast message={statusMessage} onClose={() => setStatusMessage('')} />
             <form
               className="stack-form"
               onSubmit={(e) => {

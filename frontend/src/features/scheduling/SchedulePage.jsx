@@ -14,6 +14,7 @@ import { BookingCard } from './BookingCard.jsx'
 import { Calendar } from './Calendar.jsx'
 import { clock, dayOf, minutesOf, weekOf } from './calendar.js'
 import { SlotPicker } from './SlotPicker.jsx'
+import { Toast } from '../../components/Toast.jsx'
 
 function History({ learnerId }) {
   const progress = useApi(['progress', learnerId], `/learners/${learnerId}/progress`)
@@ -147,13 +148,14 @@ export default function SchedulePage() {
   const [open, setOpen] = useState(null)
   const [planning, setPlanning] = useState(false)
   const [report, setReport] = useState(null)
+  const [booked, setBooked] = useState('')
 
   const instructors = teachers.data?.items ?? []
   const shownTeachers = instructorId ? instructors.filter((i) => i.id === instructorId) : instructors
   const everything = schedule.data?.items ?? []
   const waiting = (stranded.data?.items ?? []).filter((b) => new Date(b.ends_at) > new Date())
   const booking = open?.booking && [...everything, ...waiting].find((b) => b.id === open.booking)
-  const proposed = report?.preview
+  const proposed = report
     ? [...report.lessons, ...report.repaired]
         .filter((l) => (!instructorId || l.instructor_id === instructorId) && (!learnerId || l.learner_id === learnerId))
         .map((l) => ({ ...l, id: `${l.learner_id}${l.starts_at}`, status: 'proposed', kind: 'lesson' }))
@@ -193,20 +195,23 @@ export default function SchedulePage() {
         )}
       </div>
       {!open && <div className="cal-notice">{action.notices}</div>}
+      <Toast message={booked} onClose={() => setBooked('')} />
 
       {office && planning && (
-        <div className="mb-4">
-          <AutoScheduler
-            report={report}
-            onReport={(next) => {
-              setReport(next)
-              // Bring the first change into view on the calendar.
-              const first = [...next.repaired, ...next.lessons].map((l) => l.starts_at).sort()[0]
-              if (first) set({ day: dayOf(first) })
-            }}
-            onOffer={(s) => setOpen({ book: { day: dayOf(s.starts_at), time: clock(minutesOf(s.starts_at)), instructorId: s.instructor_id, learnerId: s.learner_id } })}
-          />
-        </div>
+        <AutoScheduler
+          onPreview={(next) => {
+            setReport(next)
+            // Bring the first change into view on the calendar.
+            const first = next && [...next.repaired, ...next.lessons].map((l) => l.starts_at).sort()[0]
+            if (first) set({ day: dayOf(first) })
+          }}
+          onBooked={setBooked}
+          onClose={() => { setPlanning(false); setReport(null) }}
+          onOffer={(s) => {
+            setPlanning(false)
+            setOpen({ book: { day: dayOf(s.starts_at), time: clock(minutesOf(s.starts_at)), instructorId: s.instructor_id, learnerId: s.learner_id } })
+          }}
+        />
       )}
 
       {waiting.length > 0 && (

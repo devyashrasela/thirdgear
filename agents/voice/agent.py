@@ -20,6 +20,14 @@ _UNCONFIRMED = (
     "the system reads it back."
 )
 
+_UNCERTAIN = (
+    "The outcome of an earlier change is unknown: it may or may not have been saved. Never say "
+    "it was or was not. For lessons, check with my_lessons. If the caller wants it tried again, "
+    "call the same tool with the same details, which cannot save it twice. An enquiry or call "
+    "back is retried as first given, so changed details are for the office to take on the call. "
+    "Any other change that was offered but not confirmed was not made."
+)
+
 
 def build_instructions(controller: CallController) -> str:
     now = datetime.now(IST)
@@ -66,6 +74,7 @@ def build_tools(controller: CallController) -> list:
         course_ref: str,
         phone: str = "",
         has_learner_licence: bool | None = None,
+        has_driving_licence: bool | None = None,
         preferred_time: str = "",
         pickup_area: str = "",
         trial_requested: bool = False,
@@ -79,6 +88,7 @@ def build_tools(controller: CallController) -> list:
             course_ref: Ref from list_courses, which also fixes the vehicle.
             phone: Leave empty to use the number they are calling from.
             has_learner_licence: Whether they already hold a learner's licence.
+            has_driving_licence: Whether they already hold a full driving licence. Refresher needs one.
             preferred_time: When they want lessons.
             pickup_area: Area for home pick-up, empty if not wanted.
             trial_requested: They want a trial lesson first.
@@ -91,6 +101,7 @@ def build_tools(controller: CallController) -> list:
             course_ref=course_ref,
             phone=phone,
             has_learner_licence=has_learner_licence,
+            has_driving_licence=has_driving_licence,
             preferred_time=preferred_time,
             pickup_area=pickup_area,
             trial_requested=trial_requested,
@@ -285,7 +296,9 @@ class ReceptionistAgent(Agent):
             return
         context = chat_ctx.copy()
         context.truncate(max_items=_HISTORY_ITEMS)
-        if self.controller.unconfirmed:
+        if self.controller.uncertain:
+            context.add_message(role="system", content=_UNCERTAIN)
+        elif self.controller.unconfirmed:
             context.add_message(role="system", content=_UNCONFIRMED)
         try:
             async for chunk in Agent.default.llm_node(self, context, tools, model_settings):

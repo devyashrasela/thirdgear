@@ -3,7 +3,13 @@
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.modules.scheduling.rules import ShiftWindow, TimeInterval
 
@@ -65,6 +71,13 @@ class InstructorUpdate(BaseModel):
     gender: Text | None = None
     user_id: str | None = None
     shifts: list[ShiftWindowInput] | None = Field(default=None, max_length=8)
+
+    @field_validator("name", "qualification", "gender", "shifts")
+    @classmethod
+    def reject_null(cls, value):
+        if value is None:
+            raise ValueError("Omit this field to leave it unchanged.")
+        return value
 
 
 class ShiftListCreate(BaseModel):

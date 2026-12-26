@@ -36,6 +36,9 @@ PHRASES: dict[str, dict[str, str]] = {
         "one_moment": "बस एक second।",
         "declined": "कोई बात नहीं, मैंने कुछ change नहीं किया।",
         "too_late": "Confirm करने का time निकल गया। एक बार फिर बता दीजिए क्या करना है।",
+        "left_unknown": "ठीक है, दोबारा try नहीं करती। पर पहली बार में शायद save हो गया हो, office से check कर लीजिए।",
+        "retry_first": "पहले वाली request ही पूरी करती हूँ, कुछ बदलना हो तो office call पर बता दीजिएगा।",
+        "need_number": "किस mobile number पर call back करें? नंबर बोल दीजिए।",
         "uncertain": "मुझे पक्का नहीं पता चला कि हुआ या नहीं। दोबारा try करने के लिए हाँ बोलिए, या 2 दबाइए।",
         "failed": "Sorry, ये नहीं हो पाया। आपका पुराना record वैसा ही है।",
         "booked": "हो गया! आपका lesson {when} को book है।",
@@ -76,6 +79,12 @@ PHRASES: dict[str, dict[str, str]] = {
         "one_moment": "एक पल रुकिए।",
         "declined": "ठीक है, मैंने कुछ नहीं बदला। और क्या मदद करूँ?",
         "too_late": "पुष्टि का समय निकल गया। कृपया मुझे फिर से बताइए कि क्या करना है।",
+        "left_unknown": (
+            "ठीक है, मैं दोबारा कोशिश नहीं करूँगी। पर हो सकता है पहली बार में काम हो गया हो, "
+            "इसलिए ऑफ़िस से जाँच लीजिए।"
+        ),
+        "retry_first": "मैं पहले आपकी पिछली पूछताछ पूरी करती हूँ। बदलाव आप ऑफ़िस को कॉल पर बता सकते हैं।",
+        "need_number": "ऑफ़िस किस मोबाइल नंबर पर कॉल करे? कृपया नंबर बताइए।",
         "uncertain": (
             "मुझे अभी पक्का पता नहीं चला कि काम हुआ या नहीं। "
             "दोबारा कोशिश के लिए हाँ कहिए, या 2 दबाइए।"
@@ -119,6 +128,12 @@ PHRASES: dict[str, dict[str, str]] = {
         "one_moment": "एक क्षण थांबा.",
         "declined": "ठीक आहे, मी काहीही बदललं नाही. आणखी काय मदत करू?",
         "too_late": "पुष्टीची वेळ संपली. काय करायचं आहे ते कृपया पुन्हा सांगा.",
+        "left_unknown": (
+            "ठीक आहे, मी पुन्हा प्रयत्न करत नाही. पण पहिल्या वेळी काम झालं असू शकतं, "
+            "म्हणून ऑफिसकडून तपासून घ्या."
+        ),
+        "retry_first": "मी आधी तुमची मागची चौकशी पूर्ण करते. बदल तुम्ही ऑफिसला कॉलवर सांगू शकता.",
+        "need_number": "ऑफिसने कोणत्या मोबाइल नंबरवर कॉल करायचा? कृपया नंबर सांगा.",
         "uncertain": (
             "काम झालं की नाही हे मला अजून नक्की कळलं नाही. "
             "पुन्हा प्रयत्नासाठी हो म्हणा, किंवा 2 दाबा."
@@ -165,6 +180,15 @@ PHRASES: dict[str, dict[str, str]] = {
         "one_moment": "One moment please.",
         "declined": "Alright, I have not changed anything. What else can I do?",
         "too_late": "The confirmation timed out. Please tell me again what you would like.",
+        "left_unknown": (
+            "Alright, I will not try again. The first attempt may still have gone through, "
+            "so please check with the office."
+        ),
+        "retry_first": (
+            "Let me first finish your earlier request. "
+            "You can tell the office about any changes when they call."
+        ),
+        "need_number": "Which mobile number should the office call you back on?",
         "uncertain": (
             "I could not confirm whether that went through. Say yes to try again safely, "
             "or press 2."
@@ -285,6 +309,8 @@ _NO = set(
 _SOFT_NO = set("thanks thank you रहने राहू दो द्या जाने".split())
 # Orders that mean yes although neither word does alone ("दो" is also "two").
 _YES_PHRASES = {"कर दो", "कर दे", "कर दीजिये", "kar do", "do it", "go for it"}
+# A question put as a statement by the transcriber: "is that right".
+_ASKING = {"is", "shall"}
 _CANCEL_WORDS = set("cancel कैंसल कॅन्सल रद्द".split())
 
 
@@ -292,12 +318,13 @@ def confirmation_reply(text: str, *, cancelling: bool = False) -> str:
     """Classify an utterance heard after a read-back.
 
     "yes" only when every word is agreement or filler. "no" for a plain refusal.
-    Anything else, including "yes but later", is "other" and confirms nothing.
+    Anything else, including "yes but later" and any question, is "other" and confirms nothing.
     """
     words = [w for w in _SPLIT.split(text.lower().replace("’", "'")) if w]
     if not words:
         return "other"
-    if " ".join(words) in _YES_PHRASES:
+    asking = "?" in text or words[0] in _ASKING
+    if not asking and " ".join(words) in _YES_PHRASES:
         return "yes"
     # "कर दो ना" is a yes: a closing "na" after agreement only adds emphasis.
     if len(words) > 1 and words[-1] in ("na", "ना") and any(w in _YES | _FILLER for w in words[:-1]):
@@ -306,7 +333,7 @@ def confirmation_reply(text: str, *, cancelling: bool = False) -> str:
     filler = _FILLER | (_CANCEL_WORDS if cancelling else set())
     if any(w in negative for w in words):
         return "no" if all(w in _NO | _YES | _FILLER | _SOFT_NO for w in words) else "other"
-    if any(w in _YES for w in words) and all(w in _YES | filler for w in words):
+    if not asking and any(w in _YES for w in words) and all(w in _YES | filler for w in words):
         return "yes"
     return "other"
 

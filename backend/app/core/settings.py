@@ -66,6 +66,9 @@ class Settings(BaseSettings):
             url = make_url(value.get_secret_value())
         except (ArgumentError, ValueError):
             raise ValueError("Expected a PostgreSQL connection URL.") from None
+        if url.drivername == "postgresql":
+            url = url.set(drivername="postgresql+psycopg")
+            value = SecretStr(url.render_as_string(hide_password=False))
         if url.drivername != "postgresql+psycopg" or not url.host or not url.database:
             raise ValueError("Use a postgresql+psycopg URL with a host and database.")
         if url.query.get("sslmode") not in {"require", "verify-ca", "verify-full"}:

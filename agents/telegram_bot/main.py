@@ -105,7 +105,7 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
             if resp.status_code == 403:
                 raise RecipientBlockedError
             if not resp.is_success:
-                logger.warning("Telegram sendMessage failed status=%d body=%s", resp.status_code, resp.text)
+                logger.warning("Telegram sendMessage failed status=%d", resp.status_code)
             return resp.is_success
 
         adapter = TelegramAdapter(send_fn=_send)
@@ -141,12 +141,24 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
                 logger.warning("Telegram getUpdates returned status=%d", resp.status_code)
                 await asyncio.sleep(2.0)
                 continue
-            data = resp.json()
-            for update in data.get("result", []):
-                offset = max(offset, update["update_id"] + 1)
+            try:
+                data = resp.json()
+            except ValueError:
+                data = None
+            updates = data.get("result") if isinstance(data, dict) and data.get("ok") is True else None
+            if not isinstance(updates, list):
+                logger.warning("Telegram returned an invalid updates response")
+                await asyncio.sleep(2.0)
+                continue
+            previous_offset = offset
+            for update in updates:
+                update_id = update.get("update_id") if isinstance(update, dict) else None
+                if type(update_id) is not int or update_id < previous_offset:
+                    continue
+                offset = max(offset, update_id + 1)
                 if isinstance(update.get("callback_query"), dict):
                     cb_id = update["callback_query"].get("id")
-                    if cb_id:
+                    if isinstance(cb_id, str) and cb_id:
                         try:
                             await tg_http.post(
                                 f"{base_url}/answerCallbackQuery",
@@ -154,7 +166,11 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
                             )
                         except httpx.HTTPError as exc:
                             logger.warning("Button acknowledgement error=%s", type(exc).__name__)
-                event = adapter.normalize(update)
+                try:
+                    event = adapter.normalize(update)
+                except (AttributeError, KeyError, TypeError, ValidationError):
+                    logger.warning("Telegram returned an invalid update")
+                    continue
                 if event is None:
                     continue
                 logger.info("Handling Telegram event_id=%s", event.event_id)
@@ -166,6 +182,8 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
                     sessions=sessions,
                     router=router,
                 )
+            if updates and offset == previous_offset:
+                await asyncio.sleep(2.0)
 
 
 def main() -> None:
