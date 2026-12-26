@@ -357,7 +357,7 @@ def lead(
         )
         db.add(row)
         db.flush()
-        return {"id": row.id, "stage": row.stage}
+        return {"id": row.id, "stage": row.stage, "learner_id": person.id}
 
     return run_idempotent(
         db,
