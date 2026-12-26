@@ -438,7 +438,19 @@ def update_enquiry(
 ):
     office(user)
     row = get(db, Enquiry, enquiry_id, True)
-    for field, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    for field in ("stage", "notes"):
+        require(changes.get(field, "") is not None, 422, "INVALID_INPUT", f"{field} cannot be empty.")
+    stage = changes.get("stage", row.stage)
+    if stage != row.stage:
+        require(
+            row.stage != "converted",
+            409,
+            "ENQUIRY_CONVERTED",
+            "This enquiry has already become an enrollment.",
+        )
+        require(stage != "converted", 409, "INVALID_STAGE", "Use Convert to enrol this learner.")
+    for field, value in changes.items():
         setattr(row, field, value)
     return save(db, row)
 
@@ -447,7 +459,8 @@ def update_enquiry(
 def follow(enquiry_id: str, body: Follow, db: DbSession, user: Current):
     office(user)
     row = get(db, Enquiry, enquiry_id, True)
-    row.notes = body.notes
+    # Keep what was captured earlier; each follow-up adds a line.
+    row.notes = f"{row.notes}\n{body.notes}" if row.notes else body.notes
     row.follow_up = body.due
     if row.stage == "new":
         row.stage = "contacted"
@@ -507,6 +520,7 @@ def convert(enquiry_id: str, request: Request, db: DbSession, user: Current):
     existing = db.scalar(select(Enrollment).where(Enrollment.enquiry_id == row.id))
     if existing:
         return public(existing)
+    require(row.stage != "lost", 409, "INVALID_STAGE", "Reopen this enquiry before converting it.")
     return save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
 
 
@@ -527,6 +541,7 @@ def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
     )
     db.add(en)
     db.flush()
+    get(db, Learner, row.learner_id, True)
     row.stage = "converted"
     government = GOVERNMENT_FEE_PAISE.get(course_row.name, 0)
     _, cgst, sgst = included_gst(course_row.fee_paise - government, gst_rate_percent)
@@ -752,7 +767,29 @@ def enrollment_balance(identifier: str, db: DbSession, user: Current):
         require(en.learner_id == user.learner_id)
     else:
         office(user)
-    return {"enrollment_id": en.id, "learner_id": en.learner_id, **balance(db, en.learner_id)}
+    account = balance(db, en.learner_id)
+    charges = [c for c in account["charges"] if c["data"].get("enrollment_id") == en.id]
+    ids = {c["id"] for c in charges}
+    paid = sum(
+        part["amount_paise"]
+        for p in account["payments"]
+        for part in p["data"].get("allocations", [])
+        if part["charge_id"] in ids
+    )
+    charged = sum(c["data"]["amount_paise"] for c in charges)
+    return {
+        "enrollment_id": en.id,
+        "learner_id": en.learner_id,
+        "charges": charges,
+        "payments": [
+            p
+            for p in account["payments"]
+            if any(a["charge_id"] in ids for a in p["data"].get("allocations", []))
+        ],
+        "charged_paise": charged,
+        "paid_paise": paid,
+        "due_paise": charged - paid,
+    }
 
 
 @router.post("/enrollments/{identifier}/acknowledge")

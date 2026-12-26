@@ -1,12 +1,25 @@
+import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 
 Text = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)
 ]
-Phone = Annotated[str, StringConstraints(pattern=r"^\+[1-9]\d{7,14}$")]
+def _clean_phone(value: object) -> object:
+    """Accept numbers as people type them: spaces, dashes, or no +91."""
+    if not isinstance(value, str):
+        return value
+    compact = re.sub(r"[\s().-]", "", value)
+    return f"+91{compact}" if re.fullmatch(r"[6-9]\d{9}", compact) else compact
+
+
+Phone = Annotated[
+    str,
+    BeforeValidator(_clean_phone),
+    StringConstraints(pattern=r"^\+[1-9]\d{7,14}$"),
+]
 RoleName = Literal["learner", "instructor", "owner", "parent", "receptionist"]
 
 
@@ -150,11 +163,17 @@ class Teacher(BaseModel):
     user_id: str | None = None
 
 
-class Ledger(BaseModel):
+class Charge(BaseModel):
     learner_id: str
     amount_paise: int = Field(gt=0, le=100_000_000)
     government_paise: int = Field(default=0, ge=0)
-    gst_paise: int = Field(default=0, ge=0)
+    description: Text
+    enrollment_id: str | None = None
+
+
+class Payment(BaseModel):
+    learner_id: str
+    amount_paise: int = Field(gt=0, le=100_000_000)
     description: Text
     method: Literal["cash", "card", "upi"] = "cash"
     reference: str | None = Field(default=None, max_length=100)

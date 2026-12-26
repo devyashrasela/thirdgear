@@ -2,10 +2,10 @@ import csv,io
 from datetime import date,datetime,time,timedelta
 from fastapi import APIRouter,Header,Request,Response
 from pydantic import BaseModel,Field
-from sqlalchemy import func,select
+from sqlalchemy import func,select,text
 from app.core_deps import DbSession
 from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learner,Notice,Vehicle,now,public
-from app.schemas import Event,Ledger,Licence,Text
+from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
 from app.modules.licences.rules import compute_licence_dates,merge_licence
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
@@ -14,7 +14,7 @@ from app.security import Current,get,office,require
 
 router=APIRouter(tags=["School records"])
 def entries(db,kind,learner=None):
-    stmt=select(Entry).where(Entry.kind==kind).order_by(Entry.created_at.desc())
+    stmt=select(Entry).where(Entry.kind==kind).order_by(Entry.created_at.desc(),Entry.id.desc())
     if learner:stmt=stmt.where(Entry.learner_id==learner)
     return list(db.scalars(stmt))
 
@@ -38,43 +38,72 @@ def billing(learner_id:str,db:DbSession,user:Current):
 def my_billing(db:DbSession,user:Current):
     require(user.role=="learner" and user.learner_id);return balance(db,user.learner_id)
 
-@router.post("/charges")
-@router.post("/payments")
-def ledger(body:Ledger,request:Request,db:DbSession,user:Current,idempotency_key:str=Header()):
+@router.post("/charges",status_code=201)
+def add_charge(body:Charge,request:Request,db:DbSession,user:Current,idempotency_key:str=Header()):
     office(user)
-    kind="payment" if request.url.path.endswith("/payments") else "charge"
+    def work():
+        get(db,Learner,body.learner_id,True)
+        require(body.government_paise<=body.amount_paise,422,"INVALID_AMOUNT","Components exceed the total.")
+        data=body.model_dump(exclude={"enrollment_id"})
+        _,cgst,sgst=included_gst(body.amount_paise-body.government_paise,request.app.state.settings.gst_rate_percent)
+        data["gst_paise"]=cgst+sgst
+        if body.enrollment_id:
+            en=get(db,Enrollment,body.enrollment_id)
+            require(en.learner_id==body.learner_id,422,"INVALID_ENROLLMENT","That course belongs to another learner.")
+            data["enrollment_id"],data["course_id"]=en.id,en.course_id
+        return public(record(db,user,"charge",data,body.learner_id))
+    return once(db,user.id,idempotency_key,["charge",body.model_dump()],work)
+
+def require_new_reference(db,reference):
+    """A card or UPI reference identifies one receipt, so it is recorded once."""
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),{"s":"payment-ref:"+reference})
+    used=any((p.data.get("reference") or "").strip().upper()==reference for p in entries(db,"payment"))
+    require(not used,409,"DUPLICATE_REFERENCE","A payment with this reference is already recorded.")
+
+def allocate(account,amount):
+    """Spread a payment over the oldest unpaid charges, in integer paise."""
+    paid={}
+    for payment in account["payments"]:
+        for part in payment["data"].get("allocations",[]):
+            paid[part["charge_id"]]=paid.get(part["charge_id"],0)+part["amount_paise"]
+    reversed_ids={c["data"].get("reverses") for c in account["charges"]}
+    remaining=amount;parts=[]
+    for charge in reversed(account["charges"]):
+        line=charge["data"];total=line["amount_paise"]
+        if total<=0 or charge["id"] in reversed_ids:
+            continue
+        prior=min(total,paid.get(charge["id"],0));take=min(total-prior,remaining)
+        if take<=0:
+            continue
+        gov=line.get("government_paise",0)
+        parts.append({"charge_id":charge["id"],"course_id":line.get("course_id"),"amount_paise":take,"government_paise":(prior+take)*gov//total-prior*gov//total})
+        remaining-=take
+    return parts
+
+@router.post("/payments",status_code=201)
+def add_payment(body:Payment,db:DbSession,user:Current,idempotency_key:str=Header()):
+    office(user)
     def work():
         get(db,Learner,body.learner_id,True)
         account=balance(db,body.learner_id)
         data=body.model_dump()
-        if kind=="charge":
-            _,cgst,sgst=included_gst(max(body.amount_paise-body.government_paise,0),request.app.state.settings.gst_rate_percent)
-            data["gst_paise"]=cgst+sgst
-        require(body.government_paise+data["gst_paise"]<=body.amount_paise,422,"INVALID_AMOUNT","Components exceed the total.")
-        if kind=="payment":
-            require(body.amount_paise<=account["due_paise"],409,"OVERPAYMENT","Payment exceeds outstanding fees.")
-            # Allocate to the oldest outstanding charge first, in integer paise.
-            paid=account["paid_paise"];remaining=body.amount_paise;alloc=[]
-            for charge in reversed(account["charges"]):
-                line=charge["data"];total=line["amount_paise"]
-                prior=min(total,paid);paid-=prior
-                take=min(total-prior,remaining)
-                if take:
-                    gov=line.get("government_paise",0)
-                    allocated=(prior+take)*gov//total-prior*gov//total
-                    alloc.append({"charge_id":charge["id"],"course_id":line.get("course_id"),"amount_paise":take,"government_paise":allocated})
-                    remaining-=take
-            data["allocations"]=alloc;data["government_paise"]=sum(x["government_paise"] for x in alloc)
-        return public(record(db,user,kind,data,body.learner_id))
-    return once(db,user.id,idempotency_key,[kind,body.model_dump()],work)
+        data["reference"]=(body.reference or "").strip().upper() or None
+        if data["reference"]:
+            require_new_reference(db,data["reference"])
+        require(body.amount_paise<=account["due_paise"],409,"OVERPAYMENT","Payment exceeds outstanding fees.")
+        data["allocations"]=allocate(account,body.amount_paise)
+        data["government_paise"]=sum(x["government_paise"] for x in data["allocations"])
+        return public(record(db,user,"payment",data,body.learner_id))
+    return once(db,user.id,idempotency_key,["payment",body.model_dump()],work)
 
-@router.post("/learners/{learner_id}/invoices")
+@router.post("/learners/{learner_id}/invoices",status_code=201)
 def invoice(learner_id:str,request:Request,user:Current,db:DbSession,idempotency_key:str=Header()):
     office(user)
     def work():
         learner=get(db,Learner,learner_id,True)
         from fastapi.encoders import jsonable_encoder
         account=balance(db,learner_id)
+        require(account["charges"] or account["payments"],422,"NOTHING_TO_INVOICE","There is nothing to bill yet.")
         return public(record(db,user,"invoice",jsonable_encoder({"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
     return once(db,user.id,idempotency_key,["invoice",learner_id],work)
 
@@ -82,10 +111,18 @@ def invoice_tax(request,charges):
     settings=request.app.state.settings
     return tax_summary(charges,rate_percent=settings.gst_rate_percent,gstin=settings.school_gstin)
 
+def invoice_list(db,learner_id):
+    return {"items":[{"id":row.id,"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",learner_id)]}
+
+@router.get("/learners/{learner_id}/invoices",operation_id="listLearnerInvoices")
+def learner_invoices(learner_id:str,db:DbSession,user:Current):
+    office(user);get(db,Learner,learner_id)
+    return invoice_list(db,learner_id)
+
 @router.get("/me/invoices",operation_id="listMyInvoices")
 def my_invoices(db:DbSession,user:Current):
     require(user.role=="learner" and user.learner_id)
-    return {"items":[{"id":row.id,"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",user.learner_id)]}
+    return invoice_list(db,user.learner_id)
 
 @router.get("/invoices/{identifier}")
 def read_invoice(identifier:str,request:Request,user:Current,db:DbSession):
@@ -210,6 +247,10 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
         for a in e.data.get("allocations",[]):
             label=get(db,Course,a["course_id"]).name if a.get("course_id") else "Other fees"
             income[label]=income.get(label,0)+a["amount_paise"]-a["government_paise"]
+        # Money not tied to a charge still counts, so the breakdown adds up to receipts.
+        loose=e.data["amount_paise"]-sum(a["amount_paise"] for a in e.data.get("allocations",[]))
+        if loose:
+            income["Other fees"]=income.get("Other fees",0)+loose
     for b in db.scalars(select(Booking).where(Booking.status=="complete")):
         if start<=b.starts_at.astimezone(IST).date()<=end:
             label=get(db,Instructor,b.instructor_id).name;hours[label]=hours.get(label,0)+int((b.ends_at-b.starts_at).total_seconds()/60)
@@ -235,7 +276,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
         if due>0:
             learner=get(db,Learner,learner_id);debtors.append({"learner_id":learner_id,"name":learner.name,"phone":learner.phone,"due_paise":due})
     results=[e.data["result"] for e in first.values() if within(e) and e.data["result"]!="pending"]
-    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(e.data["amount_paise"] for e in entries(db,"charge") if e.created_at.astimezone(IST).date()<=end)-sum(e.data["amount_paise"] for e in entries(db,"payment") if e.created_at.astimezone(IST).date()<=end),"income_by_course":income,"vehicle_costs":costs,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"debtors":debtors}
+    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":-sum(v for v in owed.values() if v<0),"income_by_course":income,"vehicle_costs":costs,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"debtors":debtors}
 
 @router.get("/reports/export")
 def export(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
