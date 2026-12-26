@@ -64,7 +64,9 @@ def test_preview_writes_nothing_then_a_run_books_once(school):  # noqa: F811
 def test_only_opted_in_learners_and_a_cancelled_day_stays_cancelled(school):  # noqa: F811
     db, _, rows = school
     enrolment(db, rows)
-    assert run(db)["booked"] == 0
+    report = run(db)
+    assert report["booked"] == 0
+    assert report["not_set_up"][0]["reason"] == "No lesson times saved."
     opted_in(db, rows)
     run(db)
     lessons(db)[0].status = "cancelled"
@@ -122,3 +124,90 @@ def test_office_settings_preview_and_run(school):  # noqa: F811
     teacher = account(db, "instructor")
     headers = login_headers(client, teacher.email, "test-pass-1234")
     assert client.post("/api/v1/schedule/preview", headers=headers).status_code == 403
+
+
+def test_a_rerun_repairs_lessons_left_without_an_instructor(school):  # noqa: F811
+    db, client, rows = school
+    enrolment(db, rows)
+    opted_in(db, rows, pickup=True)
+    rows["man"].user_id = account(db, "instructor").id
+    rows["woman"].user_id = account(db, "instructor").id
+    run(db)
+    first = lessons(db)[0]
+    assert first.pickup_requested
+    when, stand_in = first.starts_at, first.instructor_id
+    away = "man" if stand_in == rows["man"].id else "woman"
+    cover = "woman" if away == "man" else "man"
+    rows[away].gender = "unspecified"
+    add(
+        db,
+        Entry(
+            kind="absence",
+            instructor_id=rows[away].id,
+            author="x",
+            data={"date": str(when.astimezone(IST).date())},
+        ),
+    )
+    first.status = "needs_reassignment"
+    assert len(run(db, preview=True)["repaired"]) == 1
+    assert first.status == "needs_reassignment"
+    report = run(db)
+    assert len(report["repaired"]) == 1 and report["not_repaired"] == []
+    assert (first.status, first.instructor_id, first.starts_at) == (
+        "scheduled",
+        rows[cover].id,
+        when,
+    )
+    told = [e.data["to"] for e in entries(db, "staff_alert")]
+    assert rows[cover].user_id in told
+
+
+def test_calendar_filters_and_everyone_is_told_of_changes(school):  # noqa: F811
+    db, client, rows = school
+    en = enrolment(db, rows)
+    rows["man"].user_id = account(db, "instructor").id
+    rows["woman"].user_id = account(db, "instructor").id
+    desk = rows["desk"]
+    day = str((datetime.now(IST) + timedelta(days=2)).date())
+    found = client.get(
+        "/api/v1/availability",
+        params={"enrollment_id": en.id, "date": day, "instructor_id": rows["woman"].id},
+        headers=desk,
+    ).json()["slots"]
+    assert {s["instructor_name"] for s in found} == {"Priya"}
+    booked = client.post(
+        "/api/v1/bookings",
+        json={"enrollment_id": en.id, "slot_id": found[0]["slot_id"]},
+        headers={**desk, "Idempotency-Key": "b1"},
+    ).json()
+    alerts = entries(db, "staff_alert")
+    assert [e.data["to"] for e in alerts] == [rows["woman"].user_id]
+    assert "Asha" not in alerts[0].data["message"]
+
+    learner = account(db, "learner", learner_id=rows["learner"].id)
+    mine = login_headers(client, learner.email, "test-pass-1234")
+    slots = client.get(
+        f"/api/v1/bookings/{booked['id']}/slots",
+        params={"date": day, "instructor_id": rows["man"].id},
+        headers=desk,
+    ).json()["slots"]
+    moved = client.post(
+        f"/api/v1/bookings/{booked['id']}/reschedule",
+        json={"expected_version": 1, "slot_id": slots[-1]["slot_id"]},
+        headers={**mine, "Idempotency-Key": "m1"},
+    )
+    assert moved.status_code == 200, moved.text
+    told = {e.data["to"] for e in entries(db, "staff_alert") if "Moved" in e.data["message"]}
+    assert {rows["man"].user_id, rows["woman"].user_id} < told and len(told) == 3
+
+    def shown(headers=desk, **params):
+        res = client.get("/api/v1/schedule", params=params, headers=headers)
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    assert len(shown(start=day, end=day)["items"]) == 1
+    assert shown(start=day, end=day, instructor_id=rows["woman"].id)["items"] == []
+    assert shown(start=day, end=day, learner_id="nobody")["items"] == []
+    later = str((datetime.now(IST) + timedelta(days=9)).date())
+    assert shown(start=later, end=later) == {"items": [], "leave": []}
+    assert "leave" not in shown(headers=mine, start=day, end=day)

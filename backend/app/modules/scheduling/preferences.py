@@ -30,6 +30,8 @@ class LessonPreferences(BaseModel):
     time_to: str = LAST
     lessons_per_week: int = Field(default=3, ge=1, le=7)
     woman_instructor: bool = False
+    # Pick the learner up from their saved address on automatically booked lessons.
+    pickup: bool = False
     auto_schedule: bool = False
 
     @field_validator("days")

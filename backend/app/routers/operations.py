@@ -48,7 +48,7 @@ from app.modules.notifications.service import (
     list_notifications,
     mark_notification_read,
 )
-from app.modules.notifications.staff import alert, alerts_for, office_ids
+from app.modules.notifications.staff import alert, alerts_for, office_ids, tell
 from app.modules.operational_reports.service import instructor_pay_report
 from app.modules.resources.schemas import (
     InstructorUpdate,
@@ -59,11 +59,11 @@ from app.modules.resources.schemas import (
 from app.jobs.reminders import enqueue_due_notices
 from app.modules.scheduling.auto import (
     SchedulerSettings,
+    book_new_learner,
     get_scheduler_settings,
     recent_runs,
     run_schedule,
     save_scheduler_settings,
-    send_run_emails,
 )
 from app.modules.scheduling.preferences import (
     LessonPreferences,
@@ -150,6 +150,7 @@ def availability(
     start: Annotated[time, Query(alias="from")] = time(6),
     end: Annotated[time, Query(alias="to")] = time(20),
     preference: str | None = None,
+    instructor_id: str | None = None,
 ):
     en, course = lesson_context(db, user, enrollment_id)
     gender = instructor_gender(db, en.learner_id, preference)
@@ -162,6 +163,7 @@ def availability(
             earliest=start,
             latest=end,
             gender_preference=gender,
+            instructor_id=instructor_id,
         ),
         "woman_only": gender == "female",
     }
@@ -176,11 +178,18 @@ def learner_preferences(learner_id: str, db: DbSession, user: Current):
 
 @router.put("/learners/{learner_id}/preferences", operation_id="updateLearnerPreferences")
 def update_learner_preferences(
-    learner_id: str, body: LessonPreferences, db: DbSession, user: Current
+    learner_id: str,
+    body: LessonPreferences,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
 ):
     office(user)
     saved = save_preferences(db, learner_id, body, author=user.id)
     db.commit()
+    if body.auto_schedule:
+        background.add_task(book_new_learner, request.app, learner_id)
     return {"preferences": saved}
 
 
@@ -191,17 +200,65 @@ def my_preferences(db: DbSession, user: Current):
 
 
 @router.put("/me/preferences", operation_id="updateMyPreferences")
-def update_my_preferences(body: LessonPreferences, db: DbSession, user: Current):
+def update_my_preferences(
+    body: LessonPreferences,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+):
     require(user.role == "learner" and user.learner_id)
     saved = save_preferences(db, user.learner_id, body, author=user.id)
     db.commit()
+    if body.auto_schedule:
+        background.add_task(book_new_learner, request.app, user.learner_id)
     return {"preferences": saved}
 
 
 @router.get("/schedule")
 @router.get("/bookings")
-def bookings(db: DbSession, user: Current):
-    return {"items": [describe(db, r, viewer=user) for r in db.scalars(roster(db, user))]}
+def bookings(
+    db: DbSession,
+    user: Current,
+    start: date | None = None,
+    end: date | None = None,
+    instructor_id: str | None = None,
+    learner_id: str | None = None,
+    status: str | None = None,
+):
+    """The bookings this user may see, for whole IST days from `start` to `end` if given."""
+    stmt = roster(db, user)
+    if start:
+        require(end is None or start <= end, 422, "INVALID_DATE", "Choose a valid period.")
+        stmt = stmt.where(Booking.ends_at > datetime.combine(start, time(), IST))
+    if end:
+        stmt = stmt.where(
+            Booking.starts_at < datetime.combine(end + timedelta(days=1), time(), IST)
+        )
+    if instructor_id:
+        stmt = stmt.where(Booking.instructor_id == instructor_id)
+    if learner_id:
+        stmt = stmt.where(Booking.learner_id == learner_id)
+    if status:
+        stmt = stmt.where(Booking.status == status)
+    rows = list(db.scalars(stmt))
+    # Held here so `describe` finds them in the session instead of querying one by one.
+    people = [
+        *db.scalars(select(Learner).where(Learner.id.in_({r.learner_id for r in rows}))),
+        *db.scalars(select(Instructor)),
+        *db.scalars(select(Vehicle)),
+    ]
+    found = {"items": [describe(db, r, viewer=user) for r in rows]}
+    del people
+    if start and user.role != "learner":
+        mine = None if user.role != "instructor" else _instructor_ids(db, user)
+        found["leave"] = [
+            {"instructor_id": e.instructor_id, "date": e.data["date"]}
+            for e in db.scalars(select(Entry).where(Entry.kind == "absence"))
+            if str(start) <= e.data["date"] <= str(end or e.data["date"])
+            and (mine is None or e.instructor_id in mine)
+        ]
+    return found
 
 
 @router.get("/schedule/settings", operation_id="getScheduleSettings")
@@ -242,8 +299,7 @@ def create_schedule_run(
         payload=["schedule-run"],
         work=lambda: run_schedule(db, trigger="manual", author=user.id),
     )
-    if email_configured(request.app.state.settings):
-        background.add_task(send_run_emails, request.app)
+    _email_later(request, background)
     return result
 
 
@@ -255,7 +311,15 @@ def detail(booking_id: str, db: DbSession, user: Current):
 
 
 @router.post("/bookings", status_code=201, operation_id="createBooking")
-def reserve(body: Book, request: Request, db: DbSession, user: Current, key: Key):
+def reserve(
+    body: Book,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    key: Key,
+    background: BackgroundTasks,
+):
+    _email_later(request, background)
     return run_idempotent(
         db,
         actor_id=user.id,
@@ -278,10 +342,15 @@ def update_booking(
     booking_id: str,
     action: str,
     body: Change | Completion,
+    request: Request,
     db: DbSession,
     user: Current,
     key: Key,
+    background: BackgroundTasks,
 ):
+    # Runs after the response, and not at all if the change is refused.
+    _email_later(request, background)
+
     def work():
         if action == "complete":
             require(isinstance(body, Completion), 422, "INVALID_INPUT", "Supply lesson feedback.")
@@ -618,6 +687,13 @@ def cover_absence(db, rows) -> dict[str, int]:
                 row,
                 f"Your instructor is away. Your {when} lesson is now with {new.name}, "
                 "same time and car.",
+            )
+            tell(
+                db,
+                new.user_id,
+                dedupe=f"booking:{row.id}:{row.version}",
+                message=f"You are covering a lesson on {when} in "
+                f"{get(db, Vehicle, row.vehicle_id).label}.",
             )
         else:
             row.status = "needs_reassignment"
@@ -1102,7 +1178,13 @@ def fleet_entry(
 
 @router.post("/instructors/{instructor_id}/absences")
 def absence(
-    instructor_id: str, date: date, db: DbSession, user: Current, until: date | None = None
+    instructor_id: str,
+    date: date,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+    until: date | None = None,
 ):
     """Leave from `date` to `until` inclusive; one day when `until` is left out."""
     office(user)
@@ -1149,6 +1231,7 @@ def absence(
         ),
     )
     db.commit()
+    _email_later(request, background)
     return {"status": "recorded", **covered}
 
 
@@ -1259,6 +1342,7 @@ def replacement_slots(
     db: DbSession,
     user: Current,
     preference: str | None = None,
+    instructor_id: str | None = None,
 ):
     row = db.scalar(roster(db, user).where(Booking.id == booking_id))
     require(row, 404, "NOT_FOUND", "Booking not found.")
@@ -1275,6 +1359,7 @@ def replacement_slots(
             day=date,
             ignore_booking_id=row.id,
             gender_preference=gender,
+            instructor_id=instructor_id,
             practice_car_id=car_id,
         ),
         "woman_only": gender == "female",

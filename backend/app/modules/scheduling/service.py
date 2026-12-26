@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.modules.finance.gst import included_gst
 from app.modules.fleet.papers import all_papers, due_dates
+from app.modules.notifications.staff import booking_changed
 from app.modules.scheduling import grace
 from app.modules.scheduling.preferences import wants_woman
 from app.modules.scheduling.rules import (
@@ -214,6 +215,7 @@ def search_availability(
     clock_now: datetime | None = None,
     limit: int = 60,
     practice_car_id: str | None = None,
+    instructor_id: str | None = None,
 ) -> list[dict[str, object]]:
     """Search bookable IST slots including B02 vehicle blocks and absences.
 
@@ -223,6 +225,7 @@ def search_availability(
     instructors = [
         _to_instructor_candidate(row, absences.get(row.id, frozenset()))
         for row in db.scalars(select(Instructor).order_by(Instructor.name))
+        if instructor_id in (None, row.id)
     ]
     vehicles = [
         _to_vehicle_candidate(row)
@@ -399,8 +402,17 @@ def reserve_trial(
             ),
         )
     )
+    booking_changed(db, booking, _diary(db, booking, "New trial lesson"))
     db.flush()
     return booking
+
+
+def _diary(db: Session, row: Booking, what: str) -> str:
+    """One line for staff about a booking."""
+    return (
+        f"{what}: {row.starts_at.astimezone(IST):%d %b at %H:%M} IST with "
+        f"{get(db, Instructor, row.instructor_id).name} in {get(db, Vehicle, row.vehicle_id).label}."
+    )
 
 
 def credit_summary(db: Session, enrollment: Enrollment) -> dict[str, int]:
@@ -589,8 +601,10 @@ def create_booking_tx(
         db,
         row,
         "Your driving lesson is booked for "
-        + start.astimezone(IST).strftime("%d %b at %H:%M IST"),
+        + start.astimezone(IST).strftime("%d %b at %H:%M IST")
+        + f" with {instructor.name} in {vehicle.label}.",
     )
+    booking_changed(db, row, _diary(db, row, "New lesson"), by=user)
     updated_summary = credit_summary(db, enrollment)
     return {
         **_describe_booking(db, row, clock_now=clock_now),
@@ -651,6 +665,7 @@ def cancel_booking_tx(
         f"Your lesson on {row.starts_at.astimezone(IST):%d %b at %H:%M} IST is cancelled."
         + (" It was inside 3 hours, so it still counts." if row.status == "late_cancelled" else ""),
     )
+    booking_changed(db, row, _diary(db, row, "Cancelled"), by=user)
     return _describe_booking(db, row, clock_now=current)
 
 
@@ -714,6 +729,7 @@ def move_booking_tx(
         what, note = "driving test", practice_car_note(db, practised, new_veh)
     if user.role == "learner":
         grace.end(db, row)
+    old_time, old_instructor = row.starts_at, row.instructor_id
     row.starts_at = new_start
     row.ends_at = new_end
     row.instructor_id = new_inst.id
@@ -726,6 +742,13 @@ def move_booking_tx(
         row,
         f"Your {what} is now on {row.starts_at.astimezone(IST):%d %b at %H:%M} IST "
         f"in {new_veh.label} with {new_inst.name}.{note}",
+    )
+    booking_changed(
+        db,
+        row,
+        _diary(db, row, f"Moved from {old_time.astimezone(IST):%d %b at %H:%M}"),
+        by=user,
+        also=old_instructor,
     )
     return _describe_booking(db, row, clock_now=current)
 
@@ -955,6 +978,7 @@ def reserve_test(
         f"Your driving test is booked for {start.astimezone(IST):%d %b at %H:%M} IST in {vehicle.label}."
         + practice_car_note(db, practice_car_id, vehicle),
     )
+    booking_changed(db, row, _diary(db, row, "New driving test"))
     return row
 
 

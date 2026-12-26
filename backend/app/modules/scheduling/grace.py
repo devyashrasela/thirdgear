@@ -27,12 +27,17 @@ def _marker(db: Session, booking: Booking) -> Entry | None:
 
 
 def mark(db: Session, booking: Booking, *, author: str, at: datetime) -> None:
+    until = (at + GRACE).isoformat()
+    entry = _marker(db, booking)
+    if entry:
+        entry.data = {**entry.data, "until": until}
+        return
     db.add(
         Entry(
             kind=KIND,
             learner_id=booking.learner_id,
             author=author,
-            data={"booking_id": booking.id, "until": (at + GRACE).isoformat()},
+            data={"booking_id": booking.id, "until": until},
         )
     )
 

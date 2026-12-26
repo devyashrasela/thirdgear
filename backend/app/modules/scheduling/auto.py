@@ -24,9 +24,16 @@ from app.models import (
     now,
 )
 from app.modules.notifications.email import email_configured, send_due_emails
-from app.modules.notifications.staff import alert
+from app.modules.notifications.staff import office_ids, tell
 from app.modules.scheduling import grace
-from app.modules.scheduling.planner import Planned, Request, minutes, plan, week_of
+from app.modules.scheduling.planner import (
+    Planned,
+    Planner,
+    Request,
+    Stranded,
+    minutes,
+    week_of,
+)
 from app.modules.scheduling.preferences import KIND as PREFERENCE
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
@@ -40,6 +47,7 @@ from app.modules.scheduling.service import (
     _load_vehicle_blocks,
     _to_instructor_candidate,
     _to_vehicle_candidate,
+    course_for_booking,
 )
 from app.security import get
 
@@ -61,6 +69,9 @@ class SchedulerSettings(BaseModel):
     horizon_days: int = Field(default=7, ge=1, le=28)
     working_days: list[int] = Field(default=[0, 1, 2, 3, 4, 5], min_length=1, max_length=7)
     book_new_learners: bool = True
+    # Before a lesson with a pickup, for the instructor to reach the learner.
+    travel_minutes: int = Field(default=15, ge=0, le=60)
+    max_daily_lessons: int = Field(default=8, ge=1, le=20)
 
     @field_validator("working_days")
     @classmethod
@@ -93,29 +104,34 @@ def _lock(db: Session) -> None:
 
 
 def _requests(
-    db: Session, *, days: list[date], learner_id: str | None, lock: bool
-) -> list[Request]:
-    """One request per opted-in learner, for their oldest course with lessons left."""
+    db: Session, *, days: list[date], today: date, learner_id: str | None, lock: bool
+) -> tuple[list[Request], list[dict[str, str]]]:
+    """One request per opted-in learner, for their oldest course with lessons left.
+
+    Also returns enrolled learners with lessons left whom the scheduler cannot book.
+    """
     wishes = {
-        e.learner_id: e.data
-        for e in db.scalars(select(Entry).where(Entry.kind == PREFERENCE))
-        if e.data.get("auto_schedule") and learner_id in (None, e.learner_id)
+        e.learner_id: e.data for e in db.scalars(select(Entry).where(Entry.kind == PREFERENCE))
     }
-    enrollments = [e for e in db.scalars(select(Enrollment)) if e.learner_id in wishes]
+    enrollments = [
+        e for e in db.scalars(select(Enrollment)) if learner_id in (None, e.learner_id)
+    ]
     if lock:
         # The same lock a manual booking takes, so credits cannot be spent twice.
         for row in sorted(enrollments, key=lambda e: e.id):
-            get(db, Enrollment, row.id, lock=True)
+            if wishes.get(row.learner_id, {}).get("auto_schedule"):
+                get(db, Enrollment, row.id, lock=True)
+    learners = {e.learner_id for e in enrollments}
     mine: dict[str, list[Booking]] = {}
-    for booking in db.scalars(select(Booking)):
-        if booking.learner_id in wishes:
-            mine.setdefault(booking.learner_id, []).append(booking)
+    for booking in db.scalars(select(Booking).where(Booking.learner_id.in_(learners))):
+        mine.setdefault(booking.learner_id, []).append(booking)
     courses = {c.id: c for c in db.scalars(select(Course))}
 
     requests: dict[str, Request] = {}
+    not_set_up: dict[str, dict[str, str]] = {}
     for enrollment in sorted(enrollments, key=lambda e: (e.created_at, e.id)):
         learner = enrollment.learner_id
-        if learner in requests:
+        if learner in requests or learner in not_set_up:
             continue
         history = mine.get(learner, [])
         used = sum(
@@ -125,20 +141,30 @@ def _requests(
         )
         if enrollment.credits - used <= 0:
             continue
+        wish = wishes.get(learner)
+        if not (wish and wish.get("auto_schedule")):
+            not_set_up[learner] = {
+                "learner_id": learner,
+                "reason": "Automatic booking is off." if wish else "No lesson times saved.",
+            }
+            continue
         course = courses[enrollment.course_id]
+        kept = [b for b in history if b.status in OCCUPYING_BOOKING_STATUSES]
         usual = max(
-            (b for b in history if b.status in OCCUPYING_BOOKING_STATUSES),
-            key=lambda b: b.starts_at,
-            default=None,
+            (b for b in kept if b.kind != "test"), key=lambda b: b.starts_at, default=None
         )
         began = usual.starts_at.astimezone(IST) if usual else None
-        wish = wishes[learner]
+        tests = [
+            b.starts_at.astimezone(IST).date()
+            for b in kept
+            if b.kind == "test" and b.starts_at.astimezone(IST).date() >= today
+        ]
         requests[learner] = Request(
             learner_id=learner,
             enrollment_id=enrollment.id,
             lesson_minutes=course.lesson_minutes,
             vehicle_class=course.vehicle_class,
-            weekdays=frozenset(wish["days"]) & frozenset(d.weekday() for d in days),
+            weekdays=frozenset(wish["days"]),
             time_from=minutes(wish["time_from"]),
             time_to=minutes(wish["time_to"]),
             per_week=wish["lessons_per_week"],
@@ -150,11 +176,28 @@ def _requests(
                 for b in history
                 if b.kind in ("lesson", "extra") and b.status in COUNTED
             ),
+            pickup=wish.get("pickup", False),
+            test_on=min(tests, default=None),
+            waiting_since=(began or enrollment.created_at.astimezone(IST)).date(),
             usual_instructor=usual.instructor_id if usual else None,
             usual_vehicle=usual.vehicle_id if usual else None,
             usual_start=began.hour * 60 + began.minute if began else None,
         )
-    return list(requests.values())
+    return list(requests.values()), list(not_set_up.values())
+
+
+def _stranded(db: Session, *, current: datetime, last: date, lock: bool) -> list[Booking]:
+    """Lessons waiting for a car or instructor. Driving tests are left to reception."""
+    query = select(Booking).where(
+        Booking.status == "needs_reassignment", Booking.starts_at > current
+    )
+    if lock:
+        query = query.with_for_update()
+    return [
+        b
+        for b in db.scalars(query)
+        if b.kind != "test" and b.starts_at.astimezone(IST).date() <= last
+    ]
 
 
 def _booking(lesson: Planned) -> Booking:
@@ -168,7 +211,7 @@ def _booking(lesson: Planned) -> Booking:
         kind="lesson",
         status="scheduled",
         version=1,
-        pickup_requested=False,
+        pickup_requested=lesson.pickup,
     )
 
 
@@ -202,39 +245,72 @@ def _insert(db: Session, lessons: list[Planned]) -> list[Booking]:
     return written
 
 
+def _repair(db: Session, row: Booking, lesson: Planned) -> bool:
+    """Give a stranded booking its new time, instructor and car."""
+    savepoint = getattr(db, "begin_nested", nullcontext)
+    try:
+        with savepoint():
+            row.starts_at, row.ends_at = lesson.starts_at, lesson.ends_at
+            row.instructor_id, row.vehicle_id = lesson.instructor_id, lesson.vehicle_id
+            row.status = "scheduled"
+            row.version += 1
+            db.flush()
+        return True
+    except IntegrityError as exc:
+        if getattr(exc.orig, "sqlstate", "") != EXCLUSION_SQLSTATE:
+            raise
+        db.refresh(row)
+        return False
+
+
 def _when(value: datetime) -> str:
     return f"{value.astimezone(IST):%a %d %b %H:%M}"
 
 
-def _tell(db: Session, run_id: str, rows: list[Booking], teachers: dict[str, Instructor]) -> None:
+def _tell(
+    db: Session,
+    run_id: str,
+    rows: list[Booking],
+    repaired: list[Booking],
+    teachers: dict[str, Instructor],
+    vehicles: dict[str, Vehicle],
+) -> None:
     """One summary per learner and per instructor, not one message per lesson."""
     by_learner: dict[str, list[Booking]] = {}
     by_teacher: dict[str, list[Booking]] = {}
     for row in sorted(rows, key=lambda r: r.starts_at):
         by_learner.setdefault(row.learner_id, []).append(row)
+    for row in sorted([*rows, *repaired], key=lambda r: r.starts_at):
         by_teacher.setdefault(row.instructor_id, []).append(row)
     for learner_id, mine in by_learner.items():
-        times = ", ".join(_when(r.starts_at) for r in mine)
+        times = ", ".join(f"{_when(r.starts_at)} with {teachers[r.instructor_id].name}" for r in mine)
         db.add(
             Notice(
                 learner_id=learner_id,
                 # The prefix is what gets this emailed as well as sent on Telegram.
                 dedupe=f"schedule:{run_id}:{learner_id}",
-                message=f"We booked {len(mine)} driving lesson(s) for you: {times} IST. "
+                message=f"We booked {len(mine)} driving lesson(s) for you (IST): {times}. "
                 "You can cancel or move them free of charge for 24 hours.",
                 status="pending",
             )
         )
+    for row in repaired:
+        db.add(
+            Notice(
+                learner_id=row.learner_id,
+                dedupe=f"{row.id}:{row.version}:{row.status}",
+                message=f"Your lesson is arranged: {_when(row.starts_at)} IST with "
+                f"{teachers[row.instructor_id].name} in {vehicles[row.vehicle_id].label}.",
+                status="pending",
+            )
+        )
     for instructor_id, mine in by_teacher.items():
-        user_id = teachers[instructor_id].user_id
-        if not user_id:
-            continue
-        times = ", ".join(_when(r.starts_at) for r in mine)
-        alert(
+        times = ", ".join(f"{_when(r.starts_at)} in {vehicles[r.vehicle_id].label}" for r in mine)
+        tell(
             db,
-            user_ids=[user_id],
+            teachers[instructor_id].user_id,
             dedupe=f"schedule:{run_id}",
-            message=f"{len(mine)} lesson(s) were added to your diary: {times} IST.",
+            message=f"{len(mine)} lesson(s) added to your diary (IST): {times}.",
         )
 
 
@@ -247,56 +323,125 @@ def run_schedule(
     preview: bool = False,
     clock_now: datetime | None = None,
 ) -> dict[str, object]:
-    """Fill the coming days. A preview writes nothing. The caller commits."""
+    """Repair stranded lessons, then fill the coming days.
+
+    A preview writes nothing. The caller commits.
+    """
     if not preview:
         _lock(db)
     current = clock_now or now()
     settings = get_scheduler_settings(db)
     today = current.astimezone(IST).date()
+    last = today + timedelta(days=settings.horizon_days)
     days = [
         day
         for day in (today + timedelta(days=n) for n in range(1, settings.horizon_days + 1))
         if day.weekday() in settings.working_days
     ]
-    requests = _requests(db, days=days, learner_id=learner_id, lock=not preview)
+    requests, not_set_up = _requests(
+        db, days=days, today=today, learner_id=learner_id, lock=not preview
+    )
+    # One learner's enrolment is no reason to touch everyone else's lessons.
+    stranded = (
+        [] if learner_id else _stranded(db, current=current, last=last, lock=not preview)
+    )
+    waiting = {b.id: b for b in stranded}
     teachers = {r.id: r for r in db.scalars(select(Instructor))}
     absences = _load_absences_by_instructor(db)
     vehicles = {v.id: v for v in db.scalars(select(Vehicle))}
-    booked = [
-        (b.learner_id, b.instructor_id, b.vehicle_id, TimeInterval(b.starts_at, b.ends_at))
-        for b in db.scalars(select(Booking))
-        if b.status in OCCUPYING_BOOKING_STATUSES and b.ends_at > current
-    ]
-    planned, missing = plan(
-        requests=requests,
+    women_asked_for = {
+        e.learner_id
+        for e in db.scalars(select(Entry).where(Entry.kind == PREFERENCE))
+        if e.data.get("woman_instructor")
+    }
+    result = Planner(
         days=days,
+        today=today,
         instructors=[
             _to_instructor_candidate(r, absences.get(r.id, frozenset())) for r in teachers.values()
         ],
         vehicles=[_to_vehicle_candidate(v) for v in vehicles.values()],
-        booked=booked,
+        booked=[
+            (
+                b.learner_id,
+                b.instructor_id,
+                b.vehicle_id,
+                TimeInterval(b.starts_at, b.ends_at),
+                b.pickup_requested,
+            )
+            for b in db.scalars(select(Booking).where(Booking.ends_at > current))
+            if b.status in OCCUPYING_BOOKING_STATUSES and b.id not in waiting
+        ],
         blocked=_load_vehicle_blocks(db),
         now=current,
+        travel=settings.travel_minutes,
+        max_daily=settings.max_daily_lessons,
+    ).run(
+        requests,
+        [
+            Stranded(
+                booking_id=b.id,
+                learner_id=b.learner_id,
+                instructor_id=b.instructor_id,
+                vehicle_id=b.vehicle_id,
+                interval=TimeInterval(b.starts_at, b.ends_at),
+                vehicle_class=course_for_booking(db, b).vehicle_class,
+                # As in replacement_instructor: a woman is only replaced by a woman.
+                woman_only=b.learner_id in women_asked_for
+                or teachers[b.instructor_id].gender == "female",
+                pickup=b.pickup_requested,
+            )
+            for b in stranded
+        ],
     )
     names = {row.id: row.name for row in db.scalars(select(Learner))}
-    rows = [_booking(lesson) for lesson in planned] if preview else _insert(db, planned)
+
+    def view(lesson: Planned | Booking) -> dict[str, object]:
+        return {
+            "learner_id": lesson.learner_id,
+            "learner_name": names.get(lesson.learner_id, "Learner"),
+            "instructor_id": lesson.instructor_id,
+            "instructor_name": teachers[lesson.instructor_id].name,
+            "vehicle_label": vehicles[lesson.vehicle_id].label,
+            "starts_at": lesson.starts_at.isoformat(),
+            "ends_at": lesson.ends_at.isoformat(),
+        }
+
+    repairs = []
+    left = list(result.unrepaired)
+    fixed: list[Booking] = []
+    for booking_id, lesson in result.repaired.items():
+        row = waiting[booking_id]
+        was = row.starts_at
+        if not preview and not _repair(db, row, lesson):
+            left.append(booking_id)
+            continue
+        repairs.append({**view(lesson), "was": was.isoformat()})
+        fixed.append(row)
+        if not preview and lesson.starts_at != was:
+            grace.mark(db, row, author=author, at=current)
+    rows = result.lessons if preview else _insert(db, result.lessons)
 
     report: dict[str, object] = {
         "trigger": trigger,
         "preview": preview,
         "booked": len(rows),
-        "lessons": [
-            {
-                "learner_name": names.get(r.learner_id, "Learner"),
-                "instructor_name": teachers[r.instructor_id].name,
-                "vehicle_label": vehicles[r.vehicle_id].label,
-                "starts_at": r.starts_at.isoformat(),
-            }
-            for r in sorted(rows, key=lambda r: r.starts_at)
-        ],
+        "lessons": [view(r) for r in sorted(rows, key=lambda r: r.starts_at)],
+        "repaired": repairs,
+        "not_repaired": [view(waiting[i]) for i in left],
         "unplaced": [
-            {"learner_name": names.get(m.learner_id, "Learner"), "missing": m.missing}
-            for m in missing
+            {
+                "learner_id": m.learner_id,
+                "learner_name": names.get(m.learner_id, "Learner"),
+                "missing": m.missing,
+                "reason": m.reason,
+                "suggestion": view(m.suggestion) if m.suggestion else None,
+            }
+            for m in result.unplaced
+        ],
+        "not_set_up": [
+            {**item, "learner_name": names.get(item["learner_id"], "Learner")}
+            for item in not_set_up
         ],
         "unreachable": [],
     }
@@ -305,16 +450,26 @@ def run_schedule(
 
     reachable = {u.learner_id for u in db.scalars(select(User)) if u.active and u.role == "learner"}
     report["unreachable"] = sorted(
-        {names.get(r.learner_id, "Learner") for r in rows if r.learner_id not in reachable}
+        {names.get(r.learner_id, "Learner") for r in [*rows, *fixed] if r.learner_id not in reachable}
     )
     # A new learner with nothing to book leaves no trace; office and weekly runs always do.
-    if rows or missing or trigger != "new_learner":
+    if rows or result.unplaced or trigger != "new_learner":
         record = Entry(kind=RUN_KIND, author=author, data=report)
         db.add(record)
         db.flush()
         for row in rows:
             grace.mark(db, row, author=author, at=current)
-        _tell(db, record.id, rows, teachers)
+        _tell(db, record.id, rows, fixed, teachers, vehicles)
+        if trigger != "manual":
+            for user_id in office_ids(db):
+                tell(
+                    db,
+                    user_id,
+                    dedupe=f"schedule:{record.id}",
+                    message=f"Automatic scheduling booked {len(rows)} lesson(s) and repaired "
+                    f"{len(fixed)}. {len(result.unplaced)} learner(s) and {len(left)} "
+                    "lesson(s) need your attention on the Schedule page.",
+                )
     db.flush()
     return report
 
@@ -367,10 +522,6 @@ def _in_session(app, work) -> None:
                 send_due_emails(db, app.state.settings)
     except Exception:
         logger.exception("Automatic scheduling failed")
-
-
-def send_run_emails(app) -> None:
-    _in_session(app, lambda db: None)
 
 
 def book_new_learner(app, learner_id: str) -> None:

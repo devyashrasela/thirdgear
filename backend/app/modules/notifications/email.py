@@ -17,7 +17,8 @@ from app.modules.scheduling.rules import IST
 
 logger = logging.getLogger(__name__)
 
-# Reminders, licence expiry, broken-down cars and automatic bookings; others are not emailed.
+# Reminders, licence expiry, broken-down cars and automatic bookings. Changes to one
+# booking are emailed too: see `_booking_change`.
 REMINDER_PREFIXES = ("reminder:", "licence:", "breakdown:", "schedule:")
 # Older notices stay unsent, so switching email on does not flush a backlog.
 MAX_AGE = timedelta(hours=24)
@@ -46,6 +47,19 @@ def send_email(settings: Settings, to: str, subject: str, body: str) -> None:
         server.send_message(message)
 
 
+def _booking_change(dedupe: str) -> tuple[str, str] | None:
+    """(booking id, version) for a `<booking>:<version>:<status>` notice worth emailing."""
+    parts = dedupe.split(":")
+    if len(parts) == 3 and parts[2] in (
+        "scheduled",
+        "needs_reassignment",
+        "cancelled",
+        "late_cancelled",
+    ):
+        return parts[0], parts[1]
+    return None
+
+
 def _still_current(db: Session, notice: Notice) -> bool:
     """Skip a lesson since moved, cancelled or started, and an outdated licence warning."""
     if notice.dedupe.startswith("licence:"):
@@ -66,6 +80,9 @@ def _still_current(db: Session, notice: Notice) -> bool:
             and str(booking.version) == version
             and booking.ends_at > now()
         )
+    if change := _booking_change(notice.dedupe):
+        booking = db.get(Booking, change[0])
+        return bool(booking and str(booking.version) == change[1])
     if not notice.dedupe.startswith("reminder:"):
         return True
     _, booking_id, version = notice.dedupe.split(":")
@@ -92,7 +109,7 @@ def send_due_emails(db: Session, settings: Settings) -> int:
     due = [
         (notice.id, addresses[notice.learner_id], notice.message)
         for notice in db.scalars(select(Notice))
-        if notice.dedupe.startswith(REMINDER_PREFIXES)
+        if (notice.dedupe.startswith(REMINDER_PREFIXES) or _booking_change(notice.dedupe))
         and notice.created_at
         >= current - (LICENCE_MAX_AGE if notice.dedupe.startswith("licence:") else MAX_AGE)
         and notice.learner_id in addresses
@@ -119,7 +136,7 @@ def send_due_emails(db: Session, settings: Settings) -> int:
             send_email(
                 settings,
                 address,
-                "ThirdGear driving school reminder",
+                "ThirdGear driving school update",
                 message,
             )
         except (OSError, smtplib.SMTPException) as exc:

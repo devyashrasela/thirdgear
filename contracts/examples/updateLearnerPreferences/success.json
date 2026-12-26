@@ -5,6 +5,7 @@
   "time_to": "09:00",
   "lessons_per_week": 3,
   "woman_instructor": true,
+  "pickup": false,
   "auto_schedule": true
 }
 }
