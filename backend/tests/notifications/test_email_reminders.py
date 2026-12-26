@@ -52,7 +52,9 @@ def world():
             notice(f"reminder:{booking.id}:1"),
             notice(f"reminder:{booking.id}:0"),  # the lesson has moved since
             notice("licence:x:2030-01-01:7", age=timedelta(days=3)),  # too old
-            notice(f"{booking.id}:1:scheduled"),  # not a reminder
+            notice(f"{booking.id}:1:scheduled"),  # booked, or moved to this time
+            notice(f"{booking.id}:0:scheduled"),  # the time before that move
+            notice(f"{booking.id}:1:complete"),  # nothing to tell the learner
         ],
         [booking],
     )
@@ -69,13 +71,13 @@ def test_unconfigured_email_is_a_no_op(monkeypatch):
     assert mail.send_due_emails(world(), Settings(_env_file=None, smtp_host="")) == 0
 
 
-def test_only_current_reminders_are_sent_once(monkeypatch):
+def test_only_current_reminders_and_changes_are_sent_once(monkeypatch):
     sent = []
     monkeypatch.setattr(mail, "send_email", lambda _s, to, *_: sent.append(to))
     db = world()
-    assert mail.send_due_emails(db, CONFIGURED) == 1
+    assert mail.send_due_emails(db, CONFIGURED) == 2
     assert mail.send_due_emails(db, CONFIGURED) == 0
-    assert sent == ["learner@example.test"]
+    assert sent == ["learner@example.test"] * 2
 
 
 def test_a_failed_send_is_retried(monkeypatch):
@@ -86,7 +88,7 @@ def test_a_failed_send_is_retried(monkeypatch):
     monkeypatch.setattr(mail, "send_email", fail)
     assert mail.send_due_emails(db, CONFIGURED) == 0
     monkeypatch.setattr(mail, "send_email", lambda *_: None)
-    assert mail.send_due_emails(db, CONFIGURED) == 1
+    assert mail.send_due_emails(db, CONFIGURED) == 2
 
 
 def test_message_goes_out_over_starttls(monkeypatch):

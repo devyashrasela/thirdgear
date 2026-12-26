@@ -4,6 +4,7 @@ import { Button } from '../../components/Button.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
 import { SlotPicker } from './SlotPicker.jsx'
+import { dayOf } from './calendar.js'
 
 export const isActive = (booking) => ['scheduled', 'in_progress', 'needs_reassignment'].includes(booking.status)
 const KIND = { lesson: 'Lesson', extra: 'Extra lesson', trial: 'Trial lesson', test: 'Driving test' }
@@ -37,7 +38,7 @@ function LessonNotes({ booking, run, busy }) {
   )
 }
 
-export function BookingCard({ booking, role, run, busy, children }) {
+export function BookingCard({ booking, role, run, busy, instructors, children }) {
   const [open, setOpen] = useState('')
   const office = ['owner', 'receptionist'].includes(role)
   const started = new Date(booking.starts_at) <= new Date()
@@ -54,7 +55,7 @@ export function BookingCard({ booking, role, run, busy, children }) {
         ? 'Cancel this extra lesson? The charge stands only if it is less than 3 hours away.'
         : 'Cancel this booking? No lesson is deducted.'
     if (window.confirm(`${formatIstDateTime(booking.starts_at)}\n\n${warning}`)) {
-      run({ path: `/bookings/${booking.id}/cancel`, body: { expected_version: booking.version, accepted_credit_cost: booking.credit_cost }, done: 'Booking cancelled.' })
+      run({ path: `/bookings/${booking.id}/cancel`, body: { expected_version: booking.version, accepted_credit_cost: booking.credit_cost }, done: 'Booking cancelled. Everyone involved who has a login has been notified.' })
     }
   }
 
@@ -96,11 +97,13 @@ export function BookingCard({ booking, role, run, busy, children }) {
           path={`/bookings/${booking.id}/slots`}
           busy={busy}
           action="Move here"
+          start={{ day: dayOf(booking.starts_at) }}
+          instructors={instructors}
           onPick={(slot) =>
             run({
               path: `/bookings/${booking.id}/${office && booking.status === 'needs_reassignment' ? 'reassign' : 'reschedule'}`,
               body: { expected_version: booking.version, slot_id: slot.slot_id },
-              done: 'Booking moved and the learner notified.',
+              done: 'Booking moved. Everyone involved who has a login has been notified.',
               then: () => setOpen(''),
             })
           }

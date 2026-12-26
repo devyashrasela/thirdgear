@@ -48,7 +48,7 @@ from app.modules.notifications.service import (
     list_notifications,
     mark_notification_read,
 )
-from app.modules.notifications.staff import alert, alerts_for, office_ids
+from app.modules.notifications.staff import alert, alerts_for, office_ids, tell
 from app.modules.operational_reports.service import instructor_pay_report
 from app.modules.resources.schemas import (
     InstructorUpdate,
@@ -57,6 +57,20 @@ from app.modules.resources.schemas import (
     VehicleUpdate,
 )
 from app.jobs.reminders import enqueue_due_notices
+from app.modules.scheduling.auto import (
+    SchedulerSettings,
+    book_new_learner,
+    get_scheduler_settings,
+    recent_runs,
+    run_schedule,
+    save_scheduler_settings,
+)
+from app.modules.scheduling.preferences import (
+    LessonPreferences,
+    get_preferences,
+    instructor_gender,
+    save_preferences,
+)
 from app.modules.scheduling.rules import TimeInterval, intervals_overlap
 from app.modules.scheduling.service import (
     EXCLUSION_SQLSTATE,
@@ -87,6 +101,7 @@ from app.schemas import Asset, Book, Change, Completion, Event, Incident, Teache
 from app.security import Current, channel, get, office, require
 
 router = APIRouter(tags=["Operations"])
+MAX_LEAVE_DAYS = 60
 Key = Annotated[str, Header(alias="Idempotency-Key")]
 OptionalKey = Annotated[str | None, Header(alias="Idempotency-Key")]
 AgentKey = Annotated[str, Header(alias="X-Agent-Key")]
@@ -135,8 +150,10 @@ def availability(
     start: Annotated[time, Query(alias="from")] = time(6),
     end: Annotated[time, Query(alias="to")] = time(20),
     preference: str | None = None,
+    instructor_id: str | None = None,
 ):
     en, course = lesson_context(db, user, enrollment_id)
+    gender = instructor_gender(db, en.learner_id, preference)
     return {
         "slots": search_availability(
             db,
@@ -145,15 +162,145 @@ def availability(
             day=date,
             earliest=start,
             latest=end,
-            gender_preference=preference,
-        )
+            gender_preference=gender,
+            instructor_id=instructor_id,
+        ),
+        "woman_only": gender == "female",
     }
+
+
+@router.get("/learners/{learner_id}/preferences", operation_id="getLearnerPreferences")
+def learner_preferences(learner_id: str, db: DbSession, user: Current):
+    office(user)
+    get(db, Learner, learner_id)
+    return {"preferences": get_preferences(db, learner_id)}
+
+
+@router.put("/learners/{learner_id}/preferences", operation_id="updateLearnerPreferences")
+def update_learner_preferences(
+    learner_id: str,
+    body: LessonPreferences,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+):
+    office(user)
+    saved = save_preferences(db, learner_id, body, author=user.id)
+    db.commit()
+    if body.auto_schedule:
+        background.add_task(book_new_learner, request.app, learner_id)
+    return {"preferences": saved}
+
+
+@router.get("/me/preferences", operation_id="getMyPreferences")
+def my_preferences(db: DbSession, user: Current):
+    require(user.role == "learner" and user.learner_id)
+    return {"preferences": get_preferences(db, user.learner_id)}
+
+
+@router.put("/me/preferences", operation_id="updateMyPreferences")
+def update_my_preferences(
+    body: LessonPreferences,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+):
+    require(user.role == "learner" and user.learner_id)
+    saved = save_preferences(db, user.learner_id, body, author=user.id)
+    db.commit()
+    if body.auto_schedule:
+        background.add_task(book_new_learner, request.app, user.learner_id)
+    return {"preferences": saved}
 
 
 @router.get("/schedule")
 @router.get("/bookings")
-def bookings(db: DbSession, user: Current):
-    return {"items": [describe(db, r, viewer=user) for r in db.scalars(roster(db, user))]}
+def bookings(
+    db: DbSession,
+    user: Current,
+    start: date | None = None,
+    end: date | None = None,
+    instructor_id: str | None = None,
+    learner_id: str | None = None,
+    status: str | None = None,
+):
+    """The bookings this user may see, for whole IST days from `start` to `end` if given."""
+    stmt = roster(db, user)
+    if start:
+        require(end is None or start <= end, 422, "INVALID_DATE", "Choose a valid period.")
+        stmt = stmt.where(Booking.ends_at > datetime.combine(start, time(), IST))
+    if end:
+        stmt = stmt.where(
+            Booking.starts_at < datetime.combine(end + timedelta(days=1), time(), IST)
+        )
+    if instructor_id:
+        stmt = stmt.where(Booking.instructor_id == instructor_id)
+    if learner_id:
+        stmt = stmt.where(Booking.learner_id == learner_id)
+    if status:
+        stmt = stmt.where(Booking.status == status)
+    rows = list(db.scalars(stmt))
+    # Held here so `describe` finds them in the session instead of querying one by one.
+    people = [
+        *db.scalars(select(Learner).where(Learner.id.in_({r.learner_id for r in rows}))),
+        *db.scalars(select(Instructor)),
+        *db.scalars(select(Vehicle)),
+    ]
+    found = {"items": [describe(db, r, viewer=user) for r in rows]}
+    del people
+    if start and user.role != "learner":
+        mine = None if user.role != "instructor" else _instructor_ids(db, user)
+        found["leave"] = [
+            {"instructor_id": e.instructor_id, "date": e.data["date"]}
+            for e in db.scalars(select(Entry).where(Entry.kind == "absence"))
+            if str(start) <= e.data["date"] <= str(end or e.data["date"])
+            and (mine is None or e.instructor_id in mine)
+        ]
+    return found
+
+
+@router.get("/schedule/settings", operation_id="getScheduleSettings")
+def schedule_settings(db: DbSession, user: Current):
+    office(user)
+    return get_scheduler_settings(db)
+
+
+@router.put("/schedule/settings", operation_id="updateScheduleSettings")
+def update_schedule_settings(body: SchedulerSettings, db: DbSession, user: Current):
+    office(user)
+    save_scheduler_settings(db, body, author=user.id)
+    db.commit()
+    return body
+
+
+@router.get("/schedule/runs", operation_id="listScheduleRuns")
+def schedule_runs(db: DbSession, user: Current):
+    office(user)
+    return {"items": recent_runs(db)}
+
+
+@router.post("/schedule/preview", operation_id="previewScheduleRun")
+def preview_schedule(db: DbSession, user: Current):
+    office(user)
+    return run_schedule(db, trigger="manual", author=user.id, preview=True)
+
+
+@router.post("/schedule/runs", status_code=201, operation_id="createScheduleRun")
+def create_schedule_run(
+    request: Request, db: DbSession, user: Current, key: Key, background: BackgroundTasks
+):
+    office(user)
+    result = run_idempotent(
+        db,
+        actor_id=user.id,
+        key=key,
+        payload=["schedule-run"],
+        work=lambda: run_schedule(db, trigger="manual", author=user.id),
+    )
+    _email_later(request, background)
+    return result
 
 
 @router.get("/bookings/{booking_id}")
@@ -164,7 +311,15 @@ def detail(booking_id: str, db: DbSession, user: Current):
 
 
 @router.post("/bookings", status_code=201, operation_id="createBooking")
-def reserve(body: Book, request: Request, db: DbSession, user: Current, key: Key):
+def reserve(
+    body: Book,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    key: Key,
+    background: BackgroundTasks,
+):
+    _email_later(request, background)
     return run_idempotent(
         db,
         actor_id=user.id,
@@ -187,10 +342,15 @@ def update_booking(
     booking_id: str,
     action: str,
     body: Change | Completion,
+    request: Request,
     db: DbSession,
     user: Current,
     key: Key,
+    background: BackgroundTasks,
 ):
+    # Runs after the response, and not at all if the change is refused.
+    _email_later(request, background)
+
     def work():
         if action == "complete":
             require(isinstance(body, Completion), 422, "INVALID_INPUT", "Supply lesson feedback.")
@@ -527,6 +687,13 @@ def cover_absence(db, rows) -> dict[str, int]:
                 row,
                 f"Your instructor is away. Your {when} lesson is now with {new.name}, "
                 "same time and car.",
+            )
+            tell(
+                db,
+                new.user_id,
+                dedupe=f"booking:{row.id}:{row.version}",
+                message=f"You are covering a lesson on {when} in "
+                f"{get(db, Vehicle, row.vehicle_id).label}.",
             )
         else:
             row.status = "needs_reassignment"
@@ -1010,25 +1177,42 @@ def fleet_entry(
 
 
 @router.post("/instructors/{instructor_id}/absences")
-def absence(instructor_id: str, date: date, db: DbSession, user: Current):
+def absence(
+    instructor_id: str,
+    date: date,
+    request: Request,
+    db: DbSession,
+    user: Current,
+    background: BackgroundTasks,
+    until: date | None = None,
+):
+    """Leave from `date` to `until` inclusive; one day when `until` is left out."""
     office(user)
     get(db, Instructor, instructor_id, True)
-    existing = [
-        entry
+    last = until or date
+    require(
+        date <= last <= date + timedelta(days=MAX_LEAVE_DAYS - 1),
+        422,
+        "INVALID_DATE",
+        f"Leave runs forwards and covers at most {MAX_LEAVE_DAYS} days.",
+    )
+    days = {date + timedelta(days=n) for n in range((last - date).days + 1)}
+    recorded = {
+        entry.data.get("date")
         for entry in db.scalars(
             select(Entry).where(Entry.kind == "absence", Entry.instructor_id == instructor_id)
         )
-        if entry.data.get("date") == str(date)
-    ]
-    if not existing:
-        db.add(
-            Entry(
-                kind="absence",
-                instructor_id=instructor_id,
-                author=user.id,
-                data={"date": str(date)},
+    }
+    for day in sorted(days):
+        if str(day) not in recorded:
+            db.add(
+                Entry(
+                    kind="absence",
+                    instructor_id=instructor_id,
+                    author=user.id,
+                    data={"date": str(day)},
+                )
             )
-        )
     db.flush()
     covered = cover_absence(
         db,
@@ -1043,10 +1227,11 @@ def absence(instructor_id: str, date: date, db: DbSession, user: Current):
                 .order_by(Booking.starts_at)
                 .with_for_update()
             )
-            if b.starts_at.astimezone(IST).date() == date
+            if b.starts_at.astimezone(IST).date() in days
         ),
     )
     db.commit()
+    _email_later(request, background)
     return {"status": "recorded", **covered}
 
 
@@ -1157,6 +1342,7 @@ def replacement_slots(
     db: DbSession,
     user: Current,
     preference: str | None = None,
+    instructor_id: str | None = None,
 ):
     row = db.scalar(roster(db, user).where(Booking.id == booking_id))
     require(row, 404, "NOT_FOUND", "Booking not found.")
@@ -1164,6 +1350,7 @@ def replacement_slots(
     if row.kind == "test":
         case, car_id = driving_test_rules(db, row)
         require_test_date(case, date)
+    gender = instructor_gender(db, row.learner_id, preference)
     found = {
         "slots": search_availability(
             db,
@@ -1171,9 +1358,11 @@ def replacement_slots(
             course=course_for_booking(db, row),
             day=date,
             ignore_booking_id=row.id,
-            gender_preference=preference,
+            gender_preference=gender,
+            instructor_id=instructor_id,
             practice_car_id=car_id,
-        )
+        ),
+        "woman_only": gender == "female",
     }
     if car_id:
         found["practice_vehicle"] = get(db, Vehicle, car_id).label
@@ -1196,14 +1385,16 @@ def trial_slots(
         "INVALID_STAGE",
         "Only active enquiries can book a trial.",
     )
+    gender = instructor_gender(db, enquiry.learner_id, preference)
     return {
         "slots": search_availability(
             db,
             learner_id=enquiry.learner_id,
             course=get(db, Course, enquiry.course_id),
             day=date,
-            gender_preference=preference,
-        )
+            gender_preference=gender,
+        ),
+        "woman_only": gender == "female",
     }
 
 

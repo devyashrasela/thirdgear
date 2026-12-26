@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,6 +19,7 @@ from app.core.errors import (
     register_error_handlers,
 )
 from app.core.settings import Settings
+from app.modules.scheduling.auto import weekly_clock
 from app.routers import files, management, operations
 
 logger = logging.getLogger(__name__)
@@ -43,9 +45,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.session_factory = sessionmaker(
                 bind=engine, expire_on_commit=False
             )
+        clock = asyncio.create_task(weekly_clock(app)) if engine is not None else None
         try:
             yield
         finally:
+            if clock is not None:
+                clock.cancel()
             if engine is not None:
                 engine.dispose()
 

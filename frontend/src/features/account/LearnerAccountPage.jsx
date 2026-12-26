@@ -8,6 +8,7 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
+import { LessonPreferences } from '../scheduling/LessonPreferences.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
 const TELEGRAM_BOT_URL = `https://t.me/${import.meta.env.VITE_TELEGRAM_BOT_USERNAME || 'thirdgear_bot'}`
@@ -147,6 +148,8 @@ export default function LearnerAccountPage() {
       )}
 
       <div className="management-grid">
+        <LessonPreferences base="/me" />
+
         <Panel title="Account linking" description="Connect Telegram or telephone verification">
           <div className="stack-form">
             <div className="dashboard-actions">
