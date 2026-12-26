@@ -1,0 +1,281 @@
+.login-page {
+  display: grid;
+  grid-template-columns: minmax(360px, 44%) minmax(0, 1fr);
+  min-height: 100dvh;
+  background: #000;
+  color: #fff;
+  color-scheme: dark;
+}
+
+.login-content {
+  align-self: center;
+  width: min(100%, 540px);
+  padding: 40px 24px 40px clamp(28px, 6.5vw, 104px);
+}
+
+.login-content h1 {
+  margin-top: 38px;
+  font-size: clamp(30px, 3.5vw, 48px);
+  line-height: 1.12;
+  letter-spacing: -.045em;
+}
+
+.login-content > p {
+  margin-top: 12px;
+  color: #fff;
+}
+
+.login-content .auth-form {
+  margin-top: 30px;
+  gap: 18px;
+}
+
+.login-content .field span { color: #fff; }
+.login-content .field input {
+  min-height: 48px;
+  padding: 10px 13px;
+  background: #000;
+  border-color: #2b2b2b;
+  color: #fff;
+}
+
+.login-content input::placeholder { color: #fff; opacity: 1; }
+.login-content input:autofill {
+  -webkit-box-shadow: inset 0 0 0 1000px #000;
+  -webkit-text-fill-color: #fff;
+}
+
+.login-content .auth-form > .button {
+  min-height: 46px;
+  justify-content: space-between;
+  padding-inline: 14px;
+  margin-top: 4px;
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.login-content .auth-form > .button:hover { background: #1d4ed8; }
+.login-content .auth-form > .button:disabled { cursor: wait; opacity: .7; }
+
+.login-scene {
+  --road-height: clamp(66px, 15vh, 146px);
+  position: relative;
+  align-self: stretch;
+  min-height: 420px;
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 100% 0%, #1c4d86 0%, #102d53 27%, #061325 49%, #000 74%);
+}
+
+.login-sky {
+  position: absolute;
+  inset: clamp(36px, 10vh, 110px) clamp(20px, 5vw, 84px) auto 0;
+  height: clamp(110px, 33vh, 235px);
+}
+
+.login-sun {
+  position: absolute;
+  top: 4%;
+  right: 13%;
+  width: clamp(60px, 11vw, 158px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 23%, #fff199, #ffd05a 55%, #ff9f37 100%);
+  box-shadow: 0 0 38px rgb(255 186 73 / 25%);
+}
+
+.login-cloud {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  width: clamp(65px, 15vw, 205px);
+  height: clamp(18px, 3.1vw, 42px);
+  border-radius: 999px;
+  background: #fff;
+  filter: drop-shadow(0 6px 0 #c5e4ff);
+  animation: cloud-drift 12s ease-in-out infinite alternate;
+}
+
+.login-cloud::before, .login-cloud::after {
+  content: '';
+  position: absolute;
+  bottom: 30%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: inherit;
+}
+
+.login-cloud::before { left: 16%; width: 38%; }
+.login-cloud::after { right: 16%; width: 29%; }
+.login-cloud-near { right: 4%; top: 54%; }
+.login-cloud-far { left: 11%; top: 43%; transform: scale(.84); animation-duration: 16s; animation-delay: -7s; }
+.login-cloud-high { right: 39%; top: 18%; transform: scale(.65); animation-duration: 20s; animation-delay: -14s; }
+
+.login-landscape {
+  position: absolute;
+  inset: auto 0 calc(var(--road-height) - 2px) 0;
+  height: clamp(100px, 36vh, 320px);
+}
+
+.login-ridge {
+  position: absolute;
+  inset: 0;
+  mask-image: linear-gradient(to right, transparent, #000 20%);
+}
+
+.login-ridge-far {
+  background: #101f39;
+  clip-path: polygon(0 83%, 15% 55%, 23% 62%, 35% 28%, 43% 19%, 55% 45%, 69% 11%, 80% 41%, 86% 31%, 100% 58%, 100% 100%, 0 100%);
+}
+
+.login-ridge-near {
+  background: #081224;
+  clip-path: polygon(0 88%, 17% 65%, 27% 69%, 39% 49%, 50% 63%, 62% 58%, 73% 72%, 89% 49%, 100% 66%, 100% 100%, 0 100%);
+}
+
+.login-road-sign {
+  position: absolute;
+  left: 11%;
+  bottom: 62%;
+}
+
+.login-road-sign-face {
+  display: block;
+  position: relative;
+  z-index: 1;
+  padding: .5em .9em;
+  border-radius: 7px;
+  color: #671a26;
+  background: #ffbf49;
+  transform: rotate(-30deg);
+  font: 750 clamp(14px, 1.6vw, 23px)/1.38 "Noto Sans Devanagari", "Devanagari Sangam MN", Mangal, sans-serif;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.login-road-sign-face::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 2px solid rgb(105 51 23 / 30%);
+  border-radius: 14px 11px 15px 10px / 9px 14px 10px 15px;
+  pointer-events: none;
+}
+
+@supports (clip-path: shape(from 0 0, line to 100% 100%, close)) {
+  .login-road-sign-face::before {
+    border: 0;
+    background: rgb(105 51 23 / 30%);
+    clip-path: shape(evenodd from 20% 2%,
+      hline to 80%, curve to 98% 27% with 97% 11% / 87% -3%,
+      vline to 73%, curve to 80% 98% with 87% 103% / 97% 89%,
+      hline to 20%, curve to 2% 73% with 3% 89% / 13% 103%,
+      vline to 27%, curve to 20% 2% with 13% -3% / 3% 11%, close,
+      move to 20% 5%, hline to 80%, curve to 96% 27% with 94% 13% / 86% 1%,
+      vline to 73%, curve to 80% 95% with 86% 99% / 94% 87%,
+      hline to 20%, curve to 4% 73% with 6% 87% / 14% 99%,
+      vline to 27%, curve to 20% 5% with 14% 1% / 6% 13%, close);
+  }
+}
+
+.login-road-sign::after {
+  content: '';
+  position: absolute;
+  top: calc(100% + 5px);
+  left: calc(50% - 3px);
+  width: 6px;
+  height: clamp(32px, 10vh, 88px);
+  background: #355077;
+}
+
+.login-road {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--road-height);
+  background: #101b2e;
+  border-top: 3px solid #55749f;
+  mask-image: linear-gradient(to right, transparent, #000 13%);
+}
+
+.login-road::after {
+  content: '';
+  position: absolute;
+  inset: 65% 0 auto;
+  height: 3px;
+  background: repeating-linear-gradient(90deg, #ffd981 0 42px, transparent 42px 78px);
+}
+
+.login-car-placement {
+  position: absolute;
+  right: 0;
+  bottom: calc(var(--road-height) - 58px);
+  width: min(96%, 940px);
+  max-height: 48%;
+  aspect-ratio: 3 / 1;
+}
+
+.login-car-placement::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 -6px 0;
+  height: clamp(10px, 2.4vw, 26px);
+  background:
+    radial-gradient(ellipse at 36% 63%, #000 0%, transparent 16%),
+    radial-gradient(ellipse at 87% 63%, #000 0%, transparent 14%),
+    radial-gradient(ellipse, rgb(0 0 0 / 78%), transparent 70%);
+}
+
+.login-car {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  object-position: center bottom;
+  transform-origin: center bottom;
+  animation: car-idle 460ms linear infinite;
+}
+
+.login-scene[data-paused="true"] :is(.login-car, .login-cloud) { animation-play-state: paused; }
+
+@keyframes cloud-drift {
+  from { translate: -12px 3px; }
+  to { translate: 17px -4px; }
+}
+
+@keyframes car-idle {
+  0%, 100% { transform: scaleY(1); }
+  24% { transform: scaleY(1.005); }
+  51% { transform: scaleY(.998); }
+  76% { transform: scaleY(1.003); }
+}
+
+.login-motion {
+  position: absolute;
+  z-index: 2;
+  right: clamp(18px, 4vw, 58px);
+  bottom: 12px;
+  color: #fff;
+}
+
+@media (max-width: 760px) {
+  .login-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; }
+  .login-content { padding: 28px clamp(20px, 6vw, 44px) 12px; }
+  .login-content h1 { margin-top: 24px; }
+  .login-content .auth-form { margin-top: 22px; }
+  .login-scene { --road-height: 42px; min-height: clamp(240px, 48vw, 310px); }
+  .login-sky { inset: 14px 14px auto 12%; height: 86px; }
+  .login-sun { width: clamp(46px, 13vw, 76px); }
+  .login-landscape { height: 43%; }
+  .login-road-sign { left: 8%; bottom: 87%; }
+  .login-road-sign-face { font-size: 12px; }
+  .login-road-sign::after { height: 25px; }
+  .login-road { mask-image: none; }
+  .login-road::after { inset-block-start: 60%; }
+  .login-car-placement { width: min(93%, 570px); bottom: calc(var(--road-height) - 20px); max-height: 49%; }
+  .login-motion { bottom: 6px; right: 8px; width: 30px; height: 30px; background: #101b2e; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-car, .login-cloud { animation: none; }
+  .login-scene .login-motion { display: none; }
+}
