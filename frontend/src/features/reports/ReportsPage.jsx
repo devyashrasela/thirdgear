@@ -30,6 +30,12 @@ export default function ReportsPage() {
     enabled: Boolean(token && start && end),
   })
 
+  const payQuery = useQuery({
+    queryKey: ['reports', 'instructor-pay', start, end],
+    queryFn: () => apiRequest(`/reports/instructor-pay?start=${start}&end=${end}`, { token }),
+    enabled: Boolean(token && start && end),
+  })
+
   async function handleExport() {
     setExportError('')
     setExporting(true)
@@ -58,6 +64,7 @@ export default function ReportsPage() {
   }
 
   const data = reportQuery.data
+  const payReport = payQuery.data
 
   return (
     <>
@@ -121,6 +128,37 @@ export default function ReportsPage() {
               )}
             </tbody>
           </table>
+        </Panel>
+
+        <Panel
+          title="Instructor pay"
+          description={payReport ? `Rate: ${formatInr(payReport.hourly_rate_paise)}/hr` : 'Completed lesson earnings'}
+          actions={payReport && <span className="chart-total"><strong>{formatInr(payReport.total_earnings_paise)}</strong> total</span>}
+        >
+          {!payReport || (payReport.items ?? []).length === 0 ? (
+            <Feedback title="No completed lessons in period" />
+          ) : (
+            <table className="lesson-table">
+              <thead>
+                <tr>
+                  <th scope="col">Instructor</th>
+                  <th scope="col">Lessons</th>
+                  <th scope="col">Taught time</th>
+                  <th scope="col">Earnings</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payReport.items.map((row) => (
+                  <tr key={row.instructor_id}>
+                    <td><strong>{row.instructor_name}</strong></td>
+                    <td>{row.lessons_completed}</td>
+                    <td>{row.taught_minutes} min</td>
+                    <td><strong>{formatInr(row.earnings_paise)}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </Panel>
       </div>
     </>

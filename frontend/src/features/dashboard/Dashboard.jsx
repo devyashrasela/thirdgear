@@ -57,6 +57,12 @@ export default function Dashboard() {
     enabled: Boolean(token) && ['owner', 'receptionist'].includes(user?.role),
   })
 
+  const expiringLicencesQuery = useQuery({
+    queryKey: ['licences', 'expiring'],
+    queryFn: () => apiRequest('/licences/expiring', { token }),
+    enabled: Boolean(token) && ['owner', 'receptionist'].includes(user?.role),
+  })
+
   if (scheduleQuery.isPending) return <PageLoading />
   if (scheduleQuery.isError) {
     return (
@@ -75,6 +81,7 @@ export default function Dashboard() {
   const openEnquiries = (enquiriesQuery.data?.items ?? []).filter(
     (e) => e.stage !== 'converted' && e.stage !== 'lost',
   )
+  const expiringLicences = expiringLicencesQuery.data?.items ?? []
   const visible = onlyAttention ? flagged : lessons
 
   const stats = [
@@ -145,6 +152,24 @@ export default function Dashboard() {
             </Link>
           ) : (
             <p className="attention-action">All scheduled lessons have an assigned vehicle.</p>
+          )}
+        </Panel>
+
+        <Panel title="Expiring licences" description="Within 30 / 7 / 1 day window" actions={<span className="attention-count">{expiringLicences.length}</span>}>
+          {expiringLicences.length === 0 ? (
+            <p className="attention-action">No learner licences expiring within 30 days.</p>
+          ) : (
+            expiringLicences.slice(0, 5).map((item) => (
+              <div className="attention-row" key={item.id}>
+                <div>
+                  <strong><Link to={`/app/learners/${item.learner_id}`}>Learner {item.learner_id.slice(0, 8)}</Link></strong>
+                  <p>Expires {item.data?.expires_on} · {item.days_remaining} days left</p>
+                </div>
+                <StatusBadge tone={item.days_remaining <= 7 ? 'warn' : 'neutral'}>
+                  {item.alert_level}
+                </StatusBadge>
+              </div>
+            ))
           )}
         </Panel>
       </div>
