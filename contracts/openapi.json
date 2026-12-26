@@ -6067,6 +6067,18 @@
             }
           },
           {
+            "name": "hourly_rate_paise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500000,
+              "exclusiveMinimum": 0,
+              "default": 30000,
+              "title": "Hourly Rate Paise"
+            }
+          },
+          {
             "name": "authorization",
             "in": "header",
             "required": false,
@@ -6139,6 +6151,18 @@
                 }
               ],
               "title": "End"
+            }
+          },
+          {
+            "name": "hourly_rate_paise",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500000,
+              "exclusiveMinimum": 0,
+              "default": 30000,
+              "title": "Hourly Rate Paise"
             }
           },
           {

@@ -1125,7 +1125,7 @@ def get_instructor_pay_report(
     require(user.role == "owner")
     today = now().astimezone(IST).date()
     period_start = start or today.replace(day=1)
-    period_end = end or (today + timedelta(days=1))
+    period_end = end or today
     return instructor_pay_report(
         db,
         start=period_start,

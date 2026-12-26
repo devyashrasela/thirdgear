@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -17,6 +17,7 @@ from app.models import (
     User,
     Vehicle,
 )
+from app.scheduling import IST
 from app.security import passwords
 
 
@@ -186,7 +187,47 @@ def test_owner_reports_summary_and_csv_export():
         csv_res = client.get("/api/v1/reports/export", headers=owner_headers)
         assert csv_res.status_code == 200
         assert "text/csv" in csv_res.headers["content-type"]
-        assert "school_receipts_paise,,300000" in csv_res.text
+        assert "school_receipts,,3000.00,INR" in csv_res.text
+        assert "period_start,," in csv_res.text and "period_end,," in csv_res.text
+
+        # 500 government, then 18% GST inside the remaining 3,000 rupees.
+        assert body["gross_collections_paise"] == 350000
+        assert body["gst_paise"] == 45762
+        assert body["taxable_paise"] + body["gst_paise"] == body["school_receipts_paise"]
+        assert body["net_earnings_paise"] == body["taxable_paise"]
+
+
+def test_net_earnings_reconcile_with_costs_pay_and_unallocated_government_fees():
+    db = InMemorySession()
+    owner = User(id=str(uuid4()), email="owner@firstgear.test", name="Owner", password_hash=passwords.hash("owner-pass-1234"), role="owner", active=True)
+    car = Vehicle(id=str(uuid4()), label="Car 1", vehicle_class="car", status="available")
+    teacher = Instructor(id=str(uuid4()), name="Priya")
+    learner = Learner(id=str(uuid4()), name="Aarav", phone="+919820011223")
+    start = datetime.now(IST).replace(hour=9, minute=0)
+    lesson = Booking(id=str(uuid4()), learner_id=learner.id, instructor_id=teacher.id, vehicle_id=car.id, starts_at=start, ends_at=start + timedelta(minutes=60), status="complete", kind="lesson")
+    # A receipt with a government share that no charge line accounts for.
+    payment = Entry(id=str(uuid4()), kind="payment", learner_id=learner.id, author=owner.id, data={"amount_paise": 118000, "government_paise": 18000})
+    cost = Entry(id=str(uuid4()), kind="costs", vehicle_id=car.id, author=owner.id, data={"amount_paise": 5050})
+    for row in (owner, car, teacher, learner, lesson, payment, cost):
+        db.add(row)
+    db.commit()
+    today = start.date()
+
+    with make_client(db) as client:
+        headers = login_headers(client, "owner@firstgear.test", "owner-pass-1234")
+        window = f"start={today}&end={today}&hourly_rate_paise=40000"
+        body = client.get(f"/api/v1/reports/summary?{window}", headers=headers).json()
+        assert sum(body["income_by_course"].values()) == body["school_receipts_paise"] == 100000
+        assert (body["taxable_paise"], body["gst_paise"]) == (84746, 15254)
+        assert (body["vehicle_costs_total_paise"], body["instructor_pay_paise"]) == (5050, 40000)
+        assert body["net_earnings_paise"] == 84746 - 5050 - 40000
+        assert body["credit_paise"] == 118000
+        # One day means the same thing to the pay report.
+        pay = client.get(f"/api/v1/reports/instructor-pay?{window}", headers=headers)
+        assert pay.json()["total_earnings_paise"] == 40000
+        csv_text = client.get(f"/api/v1/reports/export?{window}", headers=headers).text
+        assert "net_earnings,,396.96,INR" in csv_text
+        assert f"period_start,,{today}," in csv_text
 
 
 def test_parent_grant_allows_only_linked_learner_progress():

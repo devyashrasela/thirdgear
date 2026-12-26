@@ -1,7 +1,7 @@
 """Operational analytics and instructor pay services (B07)."""
 
 from collections import Counter
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,9 +27,10 @@ def instructor_pay_report(
     end: date,
     hourly_rate_paise: int,
 ) -> dict[str, object]:
-    """Compute instructor earnings = taught minutes * hourly_rate_paise / 60 rounded."""
+    """Instructor earnings = taught minutes * hourly_rate_paise / 60 rounded, both dates included."""
     require(hourly_rate_paise > 0, 422, "INVALID_RATE", "Hourly rate must be positive.")
-    window_start, window_end = _validate_window(start, end)
+    require(start <= end, 422, "INVALID_DATE", "Choose a valid reporting period.")
+    window_start, window_end = _validate_window(start, end + timedelta(days=1))
 
     instructors = {row.id: row.name for row in db.scalars(select(Instructor))}
     minutes_by_instructor: dict[str, int] = {}
