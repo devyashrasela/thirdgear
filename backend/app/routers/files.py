@@ -9,10 +9,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core_deps import DbSession
-from app.models import Entry, Learner, public
+from app.models import Entry, Learner, Vehicle, public
 from app.security import Current, get, office, require
 
-router = APIRouter(tags=["Learner documents"])
+router = APIRouter(tags=["Documents"])
 
 KIND = "document_file"
 MAX_BYTES = 2 * 1024 * 1024
@@ -23,6 +23,8 @@ SIGNATURES = {
     "application/pdf": b"%PDF-",
 }
 DocumentKind = Literal["identity", "address", "photo"]
+VEHICLE_KIND = "vehicle_file"
+VehicleDocument = Literal["insurance", "puc", "fitness", "permit", "registration"]
 
 
 class Upload(BaseModel):
@@ -30,15 +32,12 @@ class Upload(BaseModel):
     data_base64: str = Field(min_length=1, max_length=(MAX_BYTES * 4) // 3 + 4)
 
 
-def rows(db, learner_id: str):
-    return list(
-        db.scalars(
-            select(Entry).where(Entry.kind == KIND, Entry.learner_id == learner_id)
-        )
-    )
+def rows(db, owner_id: str, kind: str = KIND):
+    column = Entry.vehicle_id if kind == VEHICLE_KIND else Entry.learner_id
+    return list(db.scalars(select(Entry).where(Entry.kind == kind, column == owner_id)))
 
 
-def listing(db, learner_id: str):
+def listing(db, owner_id: str, kind: str = KIND):
     return {
         "items": [
             {
@@ -48,13 +47,13 @@ def listing(db, learner_id: str):
                 "size": row.data["size"],
                 "created_at": row.created_at,
             }
-            for row in rows(db, learner_id)
+            for row in rows(db, owner_id, kind)
         ]
     }
 
 
-def store(db, user, learner_id: str, document: str, body: Upload):
-    get(db, Learner, learner_id, True)
+def store(db, user, owner_id: str, document: str, body: Upload, kind: str = KIND):
+    get(db, Vehicle if kind == VEHICLE_KIND else Learner, owner_id, True)
     try:
         content = base64.b64decode(body.data_base64, validate=True)
     except binascii.Error:
@@ -67,12 +66,13 @@ def store(db, user, learner_id: str, document: str, body: Upload):
     )
     require(len(content) <= MAX_BYTES, 422, "FILE_TOO_LARGE", "Keep files under 2 MB.")
     # One current file per document: a new upload replaces the old one.
-    for row in rows(db, learner_id):
+    for row in rows(db, owner_id, kind):
         if row.data["document"] == document:
             db.delete(row)
     row = Entry(
-        kind=KIND,
-        learner_id=learner_id,
+        kind=kind,
+        learner_id=owner_id if kind == KIND else None,
+        vehicle_id=owner_id if kind == VEHICLE_KIND else None,
         author=user.id,
         data={
             "document": document,
@@ -88,9 +88,10 @@ def store(db, user, learner_id: str, document: str, body: Upload):
     return {**saved, "document": document}
 
 
-def download(db, learner_id: str, file_id: str) -> Response:
+def download(db, owner_id: str, file_id: str, kind: str = KIND) -> Response:
     row = get(db, Entry, file_id)
-    require(row.kind == KIND and row.learner_id == learner_id, 404, "NOT_FOUND", "File not found.")
+    owner = row.vehicle_id if kind == VEHICLE_KIND else row.learner_id
+    require(row.kind == kind and owner == owner_id, 404, "NOT_FOUND", "File not found.")
     extension = row.data["content_type"].split("/")[1]
     return Response(
         base64.b64decode(row.data["content"]),
@@ -141,3 +142,23 @@ def upload_mine(document: DocumentKind, body: Upload, db: DbSession, user: Curre
 @router.get("/me/files/{file_id}")
 def my_file(file_id: str, db: DbSession, user: Current):
     return download(db, own(user), file_id)
+
+
+@router.get("/vehicles/{vehicle_id}/files", operation_id="listVehicleFiles")
+def vehicle_files(vehicle_id: str, db: DbSession, user: Current):
+    office(user)
+    return listing(db, vehicle_id, VEHICLE_KIND)
+
+
+@router.post("/vehicles/{vehicle_id}/files/{document}", status_code=201)
+def upload_for_vehicle(
+    vehicle_id: str, document: VehicleDocument, body: Upload, db: DbSession, user: Current
+):
+    office(user)
+    return store(db, user, vehicle_id, document, body, VEHICLE_KIND)
+
+
+@router.get("/vehicles/{vehicle_id}/files/{file_id}")
+def vehicle_file(vehicle_id: str, file_id: str, db: DbSession, user: Current):
+    office(user)
+    return download(db, vehicle_id, file_id, VEHICLE_KIND)

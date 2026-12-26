@@ -10,9 +10,11 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
-from app.models import Booking, Entry, Notice, now
-from app.modules.licences.rules import licence_reminder
+from app.models import Booking, Entry, Notice, Vehicle, now
+from app.modules.fleet.papers import all_papers, due_dates
+from app.modules.licences.rules import expiry_alert_level, licence_reminder
 from app.modules.notifications.email import send_due_emails
+from app.modules.notifications.staff import alert, office_ids
 from app.modules.scheduling.rules import IST
 
 
@@ -100,6 +102,36 @@ def enqueue_licence_alerts(db: Session, *, clock_now: datetime | None = None) ->
     return created
 
 
+def enqueue_vehicle_alerts(db: Session, *, clock_now: datetime | None = None) -> int:
+    """Alert the office 30, 7 and 1 days before a vehicle date, and once after it."""
+    today = (clock_now or now()).astimezone(IST).date()
+    papers = all_papers(db)
+    office = None
+    created = 0
+    for car in db.scalars(select(Vehicle)):
+        for what, due in due_dates(car, papers.get(car.id, {})):
+            level = expiry_alert_level(due, today=today)
+            if level is None:
+                continue
+            office = office_ids(db) if office is None else office
+            state = (
+                "is overdue since" if level == "expired"
+                else "is due today, on" if due == today
+                else "is due on"
+            )
+            blocked = " The vehicle cannot be booked until the date is updated."
+            created += alert(
+                db,
+                user_ids=office,
+                dedupe=f"vehicle-due:{car.id}:{what}:{due}:{level}",
+                message=f"{car.label}: {what} {state} {due:%d %b %Y}."
+                + (blocked if level == "expired" else ""),
+                vehicle_id=car.id,
+            )
+    db.flush()
+    return created
+
+
 def enqueue_due_notices(db: Session) -> None:
     """Queue everything now due. Safe to call often and from parallel requests."""
     bind = getattr(db, "bind", None)
@@ -107,6 +139,7 @@ def enqueue_due_notices(db: Session) -> None:
         db.execute(text("select pg_advisory_xact_lock(hashtextextended('due-notices',0))"))
     enqueue_lesson_reminders(db)
     enqueue_licence_alerts(db)
+    enqueue_vehicle_alerts(db)
     db.commit()
 
 
@@ -122,6 +155,7 @@ def main() -> None:
     try:
         with Session(engine) as session:
             count = enqueue_lesson_reminders(session) + enqueue_licence_alerts(session)
+            count += enqueue_vehicle_alerts(session)
             session.commit()
             print(f"Queued {count} reminder notification(s).")
             print(f"Sent {send_due_emails(session, settings)} reminder email(s).")

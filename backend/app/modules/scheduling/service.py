@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.modules.finance.gst import included_gst
+from app.modules.fleet.papers import all_papers, due_dates
 from app.models import (
     Action,
     Booking,
@@ -116,6 +117,25 @@ def _load_vehicle_blocks(db: Session) -> list[tuple[str, TimeInterval]]:
                     ),
                 )
             )
+    return blocks + _lapsed_intervals(db, today=now().astimezone(IST).date())
+
+
+def _lapsed_intervals(db: Session, *, today: date) -> list[tuple[str, TimeInterval]]:
+    """Times each vehicle cannot be booked because of its dates.
+
+    Legal papers block every lesson after their last valid day. A service date
+    blocks the car only once it is actually overdue.
+    """
+    papers = all_papers(db)
+    forever = datetime(9000, 1, 1, tzinfo=IST)
+    blocks = []
+    for car in db.scalars(select(Vehicle)):
+        for what, due in due_dates(car, papers.get(car.id, {})):
+            if what == "Service":
+                if due >= today:
+                    continue
+            start = datetime.combine(due + timedelta(days=1), datetime.min.time(), IST)
+            blocks.append((car.id, TimeInterval(starts_at=start, ends_at=forever)))
     return blocks
 
 

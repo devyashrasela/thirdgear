@@ -21,6 +21,7 @@ from app.models import (
     now,
     public,
 )
+from app.modules.fleet.papers import FIELDS, all_papers, cost_day, due_dates, save_papers
 from app.modules.fleet.schemas import FineAttributionUpdate
 from app.modules.licences.rules import expiry_alert_level
 from app.modules.notifications.email import email_configured, send_due_emails
@@ -216,7 +217,10 @@ def fleet(db: DbSession, user: Current):
 @router.get("/vehicles/{vehicle_id}", operation_id="getVehicle")
 def vehicle_detail(vehicle_id: str, db: DbSession, user: Current):
     require(user.role in ("owner", "receptionist", "instructor"))
-    return public(get(db, Vehicle, vehicle_id))
+    row = public(get(db, Vehicle, vehicle_id))
+    if user.role == "instructor":
+        return row
+    return {**row, "papers": all_papers(db).get(vehicle_id, {})}
 
 
 @router.post("/vehicles", status_code=201, operation_id="createVehicle")
@@ -238,10 +242,13 @@ def update_vehicle(vehicle_id: str, body: VehicleUpdate, db: DbSession, user: Cu
     if "label" in updates and updates["label"] != row.label:
         existing = db.scalar(select(Vehicle).where(Vehicle.label == updates["label"]))
         require(existing is None, 409, "DUPLICATE_VEHICLE", "Vehicle label already exists.")
+    papers = {k: updates.pop(k) for k in FIELDS if k in updates}
     for field, value in updates.items():
         setattr(row, field, value)
+    if papers:
+        save_papers(db, row.id, papers, user.id)
     db.commit()
-    return public(row)
+    return {**public(row), "papers": all_papers(db).get(row.id, {})}
 
 
 @router.get("/vehicles/{vehicle_id}/blocks", operation_id="listVehicleBlocks")
@@ -251,7 +258,8 @@ def list_vehicle_blocks(vehicle_id: str, db: DbSession, user: Current):
     rows = db.scalars(
         select(Entry).where(Entry.kind == "vehicle_block", Entry.vehicle_id == vehicle_id)
     )
-    return {"items": [public(row) for row in rows]}
+    ordered = sorted(rows, key=lambda row: (row.data["starts_at"], row.id))
+    return {"items": [public(row) for row in ordered]}
 
 
 @router.post("/vehicles/{vehicle_id}/blocks", status_code=201, operation_id="createVehicleBlock")
@@ -756,14 +764,25 @@ def resolve(incident_id: str, db: DbSession, user: Current):
 
 
 @router.get("/vehicles/{vehicle_id}/costs", operation_id="listVehicleCosts")
-def list_vehicle_costs(vehicle_id: str, db: DbSession, user: Current):
+def list_vehicle_costs(
+    vehicle_id: str,
+    db: DbSession,
+    user: Current,
+    start: date | None = None,
+    end: date | None = None,
+):
+    """Newest spend first, optionally limited to the days it was spent on."""
     require(user.role == "owner")
+    require(not (start and end) or start <= end, 422, "INVALID_DATE", "Choose a valid period.")
     get(db, Vehicle, vehicle_id)
-    rows = list(
-        db.scalars(
+    rows = [
+        row
+        for row in db.scalars(
             select(Entry).where(Entry.kind == "costs", Entry.vehicle_id == vehicle_id)
         )
-    )
+        if (start is None or cost_day(row) >= start) and (end is None or cost_day(row) <= end)
+    ]
+    rows.sort(key=lambda row: (cost_day(row), row.created_at, row.id), reverse=True)
     total_paise = sum(int(row.data.get("amount_paise", 0)) for row in rows)
     return {"items": [public(row) for row in rows], "total_paise": total_paise}
 
@@ -798,27 +817,50 @@ def update_fine_attribution(
     return public(entry)
 
 
-@router.post("/vehicles/{vehicle_id}/{category}")
-def fleet_entry(vehicle_id: str, category: str, body: Event, db: DbSession, user: Current):
+@router.post("/vehicles/{vehicle_id}/{category}", status_code=201)
+def fleet_entry(
+    vehicle_id: str,
+    category: str,
+    body: Event,
+    db: DbSession,
+    user: Current,
+    key: OptionalKey = None,
+):
     office(user)
     require(category in ("costs", "fines"))
     require(category != "costs" or user.role == "owner")
-    get(db, Vehicle, vehicle_id)
-    data = body.model_dump(mode="json")
-    if category == "fines" and body.occurred_at:
-        match = db.scalar(
-            select(Booking).where(
-                Booking.vehicle_id == vehicle_id,
-                Booking.starts_at <= body.occurred_at,
-                Booking.ends_at > body.occurred_at,
-                Booking.status.in_(("scheduled", "complete")),
+
+    def work():
+        get(db, Vehicle, vehicle_id)
+        data = body.model_dump(mode="json")
+        if category == "fines":
+            del data["category"], data["odometer_km"]
+        if category == "fines" and body.occurred_at:
+            match = db.scalar(
+                select(Booking).where(
+                    Booking.vehicle_id == vehicle_id,
+                    Booking.starts_at <= body.occurred_at,
+                    Booking.ends_at > body.occurred_at,
+                    Booking.status.in_(("scheduled", "complete")),
+                )
             )
+            data["possible_booking_id"] = match.id if match else None
+        row = Entry(kind=category, vehicle_id=vehicle_id, author=user.id, data=data)
+        db.add(row)
+        db.flush()
+        return public(row)
+
+    if key:
+        return run_idempotent(
+            db,
+            actor_id=user.id,
+            key=key,
+            payload=[category, vehicle_id, body.model_dump()],
+            work=work,
         )
-        data["possible_booking_id"] = match.id if match else None
-    row = Entry(kind=category, vehicle_id=vehicle_id, author=user.id, data=data)
-    db.add(row)
+    result = work()
     db.commit()
-    return public(row)
+    return result
 
 
 @router.post("/instructors/{instructor_id}/absences")
@@ -1027,6 +1069,7 @@ def fleet_summary(db: DbSession, user: Current):
     entries = list(
         db.scalars(select(Entry).where(Entry.kind.in_(("incident", "costs", "fines"))))
     )
+    papers = all_papers(db)
     items = []
     for car in sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label)):
         mine = [e for e in entries if e.vehicle_id == car.id]
@@ -1035,8 +1078,8 @@ def fleet_summary(db: DbSession, user: Current):
             **public(car),
             "due": [
                 {"what": what, "date": str(due), "days": (due - today).days}
-                for what, due in (("Insurance", car.insurance_due), ("Service", car.service_due))
-                if due and (due - today).days <= 30
+                for what, due in due_dates(car, papers.get(car.id, {}))
+                if (due - today).days <= 30
             ],
             "breakdowns": len(incidents),
             "breakdowns_90d": sum((now() - e.created_at).days <= 90 for e in incidents),
@@ -1046,6 +1089,8 @@ def fleet_summary(db: DbSession, user: Current):
         }
         if user.role == "instructor":
             item["can_report"] = _teaches_in(db, user, car.id)
+        else:
+            item["papers"] = papers.get(car.id, {})
         if user.role == "owner":
             item["cost_paise"] = sum(
                 int(e.data.get("amount_paise", 0)) for e in mine if e.kind == "costs"

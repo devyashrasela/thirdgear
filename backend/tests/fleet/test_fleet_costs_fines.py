@@ -5,9 +5,11 @@ from fastapi.testclient import TestClient
 
 from app.core.settings import Settings
 from app.db.session import get_session
+from app.jobs.reminders import enqueue_vehicle_alerts
 from app.main import create_app
-from app.models import Booking, Entry, Revoked, User, Vehicle
-from app.modules.scheduling.rules import IST
+from app.models import Action, Booking, Entry, Revoked, User, Vehicle
+from app.modules.scheduling.rules import IST, TimeInterval, intervals_overlap
+from app.modules.scheduling.service import _load_vehicle_blocks
 from app.security import issue, passwords
 
 
@@ -20,6 +22,7 @@ class InMemorySession:
             Vehicle: {},
             Booking: {},
             Entry: {},
+            Action: {},
             Revoked: {},
         }
         self.pending: list[object] = []
@@ -145,7 +148,7 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
             json={"note": "Brake pads", "amount_paise": 250000},
             headers=owner_hdr,
         ).status_code
-        == 200
+        == 201
     )
     assert (
         client.post(
@@ -153,7 +156,7 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
             json={"note": "Fuel", "amount_paise": 150000},
             headers=owner_hdr,
         ).status_code
-        == 200
+        == 201
     )
     assert (
         client.get(f"/api/v1/vehicles/{car.id}/costs", headers=learner_hdr).status_code
@@ -180,7 +183,7 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
         },
         headers=desk_hdr,
     )
-    assert fine_res.status_code == 200
+    assert fine_res.status_code == 201
     fine = fine_res.json()
     assert fine["data"]["possible_booking_id"] == booking.id
     assert fine["learner_id"] is None
@@ -213,3 +216,46 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
     assert confirmed.json()["learner_id"] == learner.learner_id
     assert confirmed.json()["data"]["status"] == "confirmed"
     assert confirmed.json()["data"]["attribution_reviewed_by"] == desk.id
+
+
+def test_due_dates_block_alert_once_and_costs_use_spend_day() -> None:
+    db = InMemorySession()
+    app, client = make_app_and_client(db)
+    owner = User(id=str(uuid4()), email="o@x.test", name="Owner", password_hash="x", role="owner", active=True)
+    today = datetime.now(IST).date()
+    car = Vehicle(id=str(uuid4()), label="Car 9", vehicle_class="car", status="available", insurance_due=today + timedelta(days=5))
+    db.add(owner)
+    db.add(car)
+    db.commit()
+    hdr = auth_headers(app, owner)
+
+    saved = client.patch(f"/api/v1/vehicles/{car.id}", json={"puc_due": str(today - timedelta(days=1)), "dual_controls": True}, headers=hdr)
+    assert saved.status_code == 200
+    assert saved.json()["papers"]["dual_controls"] is True
+    due = client.get("/api/v1/fleet/summary", headers=hdr).json()["items"][0]["due"]
+    assert {(d["what"], d["days"]) for d in due} == {("Insurance", 5), ("PUC", -1)}
+
+    tomorrow = datetime.now(IST) + timedelta(days=1)
+    lesson = TimeInterval(starts_at=tomorrow, ends_at=tomorrow + timedelta(minutes=45))
+    assert any(v == car.id and intervals_overlap(lesson, b) for v, b in _load_vehicle_blocks(db))
+
+    assert enqueue_vehicle_alerts(db) == 2
+    assert enqueue_vehicle_alerts(db) == 0
+
+    url = f"/api/v1/vehicles/{car.id}/costs"
+    spent = today - timedelta(days=40)
+    body = {"note": "Diesel", "amount_paise": 500, "category": "fuel", "odometer_km": 1200, "occurred_at": f"{spent}T12:00:00+05:30"}
+    first = client.post(url, json=body, headers={**hdr, "Idempotency-Key": "c1"})
+    again = client.post(url, json=body, headers={**hdr, "Idempotency-Key": "c1"})
+    assert first.status_code == again.status_code == 201
+    assert first.json()["id"] == again.json()["id"]
+    assert client.post(url, json={"note": "Free", "amount_paise": 0}, headers=hdr).status_code == 422
+    assert client.get(url, headers=hdr).json()["total_paise"] == 500
+    assert client.get(f"{url}?start={today}", headers=hdr).json()["total_paise"] == 0
+    assert client.get(f"{url}?start={spent}&end={spent}", headers=hdr).json()["total_paise"] == 500
+
+    # The owner's report counts the cost on the day it was spent, not the day it was typed.
+    report = "/api/v1/reports/summary"
+    assert client.get(f"{report}?start={today}&end={today}", headers=hdr).json()["vehicle_costs"] == {}
+    spent_day = client.get(f"{report}?start={spent}&end={spent}", headers=hdr)
+    assert spent_day.json()["vehicle_costs"] == {"Car 9": 500}

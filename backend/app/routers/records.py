@@ -8,6 +8,7 @@ from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learne
 from app.parents import child_ids
 from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
+from app.modules.fleet.papers import cost_day
 from app.modules.licences.cases import booked_test_outside,current_case
 from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
@@ -263,7 +264,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
     costs={};income={};hours={};first={}
     for e in entries(db,"costs"):
-        if within(e):
+        if start<=cost_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;costs[label]=costs.get(label,0)+e.data["amount_paise"]
     for e in pays:
         for a in e.data.get("allocations",[]):

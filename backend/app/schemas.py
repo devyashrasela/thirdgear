@@ -193,8 +193,11 @@ class Licence(BaseModel):
 
 class Event(BaseModel):
     note: Text
-    amount_paise: int = Field(default=0, ge=0)
+    amount_paise: int = Field(gt=0, le=100_000_000)
     occurred_at: datetime | None = None
+    # Vehicle costs only.
+    category: Literal["fuel", "service", "repair", "insurance"] | None = None
+    odometer_km: int | None = Field(default=None, ge=0, le=5_000_000)
 
 
 class LinkRequest(BaseModel):

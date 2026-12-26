@@ -36,6 +36,12 @@ class VehicleUpdate(BaseModel):
     status: VehicleStatus | None = None
     insurance_due: date | None = None
     service_due: date | None = None
+    puc_due: date | None = None
+    fitness_due: date | None = None
+    permit_due: date | None = None
+    policy_number: str | None = Field(default=None, max_length=60)
+    registration_number: str | None = Field(default=None, max_length=30)
+    dual_controls: bool | None = None
 
 
 class VehicleBlockCreate(BaseModel):
