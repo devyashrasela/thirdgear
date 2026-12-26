@@ -71,8 +71,11 @@ def test_slot_search_uses_the_saved_instructor_choice(school):  # noqa: F811
     en = enrolment(db, rows)
     path = f"/api/v1/availability?enrollment_id={en.id}&date={day(3)}"
     names = lambda res: {slot["instructor_name"] for slot in res.json()["slots"]}  # noqa: E731
+    # Nothing booked for them, so no usual instructor sways the search.
     client.put(
-        f"/api/v1/learners/{rows['learner'].id}/preferences", json=CHOICE, headers=rows["desk"]
+        f"/api/v1/learners/{rows['learner'].id}/preferences",
+        json={**CHOICE, "auto_schedule": False},
+        headers=rows["desk"],
     )
     saved = client.get(path, headers=rows["desk"])
     assert saved.json()["woman_only"] and names(saved) == {"Priya"}

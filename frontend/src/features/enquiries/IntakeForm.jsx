@@ -130,7 +130,7 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
         <span>Where to pick them up</span>
         <input maxLength={250} value={form.pickup} onChange={typed('pickup')} placeholder="Kothrud, Pune" />
       </label>
-      <PreferenceFields value={form.preferences ?? { ...EMPTY_PREFERENCES, auto_schedule: true }} onChange={set('preferences')} />
+      <PreferenceFields value={form.preferences ?? EMPTY_PREFERENCES} onChange={set('preferences')} />
       <SearchSelect label="Source" value={form.source} onChange={set('source')}>
         <option value="walk-in">Walk-in</option>
         <option value="phone">Phone</option>

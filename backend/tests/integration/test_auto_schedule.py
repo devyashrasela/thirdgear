@@ -211,3 +211,73 @@ def test_calendar_filters_and_everyone_is_told_of_changes(school):  # noqa: F811
     later = str((datetime.now(IST) + timedelta(days=9)).date())
     assert shown(start=later, end=later) == {"items": [], "leave": []}
     assert "leave" not in shown(headers=mine, start=day, end=day)
+
+
+WISH = {
+    "days": [0, 1, 2, 3, 4, 5],
+    "time_from": "07:00",
+    "time_to": "12:00",
+    "lessons_per_week": 3,
+    "auto_schedule": True,
+}
+
+
+def test_saving_lesson_times_books_a_new_learner_at_once(school):  # noqa: F811
+    db, client, rows = school
+    enrolment(db, rows)
+    user = account(db, "learner", learner_id=rows["learner"].id)
+    headers = login_headers(client, user.email, "test-pass-1234")
+    res = client.put("/api/v1/me/preferences", json=WISH, headers=headers).json()["schedule"]
+    assert res["status"] == "booked"
+    assert res["booked"] == len(res["lessons"]) == len(lessons(db)) >= 3
+    again = client.put("/api/v1/me/preferences", json=WISH, headers=headers).json()["schedule"]
+    assert again["status"] == "up_to_date" and again["booked"] == 0
+
+
+def test_enrolling_books_when_the_times_came_first(school):  # noqa: F811
+    db, client, rows = school
+    learner, desk = rows["learner"].id, rows["desk"]
+    saved = client.put(f"/api/v1/learners/{learner}/preferences", json=WISH, headers=desk)
+    assert saved.json()["schedule"]["status"] == "no_lessons_left"
+    res = client.post(
+        f"/api/v1/learners/{learner}/enrol", json={"course_id": rows["course"].id}, headers=desk
+    )
+    assert res.status_code == 201 and res.json()["schedule"]["status"] == "booked"
+    assert lessons(db)
+
+
+def test_the_reason_is_given_when_nothing_is_booked(school):  # noqa: F811
+    db, client, rows = school
+    enrolment(db, rows)
+    path, desk = f"/api/v1/learners/{rows['learner'].id}/preferences", rows["desk"]
+
+    def outcome(**changes):
+        res = client.put(path, json={**WISH, **changes}, headers=desk)
+        assert res.status_code == 200, res.text
+        return res.json()["schedule"]
+
+    assert outcome(auto_schedule=False)["status"] == "opted_out"
+    sunday = outcome(days=[6], lessons_per_week=1)
+    assert sunday["status"] == "closed_days" and sunday["closed_days"] == [6]
+    for name in ("man", "woman"):
+        rows[name].shifts = [["15:00", "20:00"]]
+    full = outcome()
+    assert full["status"] == "full" and full["reason"] == "No instructor works at those times."
+    assert full["suggestion"]
+    client.put("/api/v1/schedule/settings", json={"book_new_learners": False}, headers=desk)
+    assert outcome()["status"] == "switched_off"
+    assert not lessons(db)
+
+
+def test_times_are_kept_when_booking_fails(school, monkeypatch):  # noqa: F811
+    db, client, rows = school
+    enrolment(db, rows)
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr("app.modules.scheduling.auto.run_schedule", broken)
+    path = f"/api/v1/learners/{rows['learner'].id}/preferences"
+    res = client.put(path, json=WISH, headers=rows["desk"])
+    assert res.status_code == 200 and res.json()["schedule"]["status"] == "failed"
+    assert client.get(path, headers=rows["desk"]).json()["preferences"]["days"] == WISH["days"]
