@@ -279,6 +279,10 @@ class ConversationWorkflow:
             expected_version=expected_version,
             clock=self._clock,
         )
+        # The same action may already have been saved by an attempt that never answered.
+        pending.idempotency_key = state.unresolved_keys.get(
+            pending.action_hash, pending.idempotency_key
+        )
         state.intent = action
         state.arguments = dict(arguments)
         state.pending_confirmation = pending
@@ -314,6 +318,8 @@ class ConversationWorkflow:
             clock=self._clock,
         )
 
+        # A retry can arrive in a later turn; every attempt must carry the first key.
+        context = context.model_copy(update={"intent_id": pending.idempotency_key})
         args = state.arguments
         if pending.action == "book_lesson":
             if not context.bearer_token:

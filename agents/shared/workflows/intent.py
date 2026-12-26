@@ -136,7 +136,17 @@ class IntentRouter:
                 self._pool.execute(lambda slot: self._ask(slot, safe), channel="telegram"),
                 _BUDGET_SECONDS,
             )
-        except (GroqError, GroqProviderHttpError, OSError, TimeoutError, KeyError, ValueError) as exc:
+        except (
+            GroqError,
+            GroqProviderHttpError,
+            OSError,
+            TimeoutError,
+            # A reply that is empty, not JSON, or not the expected shape.
+            AttributeError,
+            LookupError,
+            TypeError,
+            ValueError,
+        ) as exc:
             logger.warning("Intent model unavailable error=%s", type(exc).__name__)
             return keyword_intent(text)
         return intent if intent in INTENTS and intent != "unknown" else keyword_intent(text)

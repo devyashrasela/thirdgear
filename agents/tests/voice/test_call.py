@@ -372,3 +372,105 @@ def test_code_starting_with_one_does_not_confirm_an_earlier_offer() -> None:
         assert len(transport.writes("/agent/session")) == 1
 
     asyncio.run(run())
+
+
+async def enquiry_with_lost_reply(monkeypatch):
+    """The API saves the enquiry, but the first answer never arrives."""
+    call, transport, said, _ = make()
+    answer = transport.handle_async_request
+
+    async def lose_first(request):
+        response = await answer(request)
+        if len(transport.writes("/enquiries")) == 1 and request.url.path.endswith("/enquiries"):
+            raise httpx.ReadTimeout("reply lost")
+        return response
+
+    monkeypatch.setattr(call.client._client._transport, "handle_async_request", lose_first)
+    await call.run_tool("list_courses")
+    await call.run_tool("create_enquiry", name="Ravi", course_ref="C1")
+    call.handle_utterance("हाँ")
+    await call.drain()
+    assert said[-1] == PHRASES["hi"]["uncertain"] and call.uncertain
+    return call, transport, said
+
+
+def test_question_after_a_lost_reply_keeps_the_key(monkeypatch) -> None:
+    async def run():
+        call, transport, said = await enquiry_with_lost_reply(monkeypatch)
+        assert call.handle_utterance("क्या हुआ") == "क्या हुआ"
+        assert call.uncertain and not call.unconfirmed
+
+        model = Scripted(["देखती हूँ"])
+        async with AgentSession(llm=model) as session:
+            await session.start(ReceptionistAgent(call))
+            await session.run(user_input="बताइए")
+        assert "outcome of an earlier change is unknown" in model.seen[0][1]
+        assert "nothing was booked" not in model.seen[0][1]
+
+        await call.run_tool("create_enquiry", name="Ravi", course_ref="C1")
+        call.handle_utterance("हाँ")
+        await call.drain()
+        sent = transport.writes("/enquiries")
+        assert len(sent) == 2
+        assert sent[0].headers["idempotency-key"] == sent[1].headers["idempotency-key"]
+        assert said[-1] == PHRASES["hi"]["enquiry_done"] and not call.uncertain
+
+        # A later, deliberate request is a new one.
+        await call.run_tool("create_enquiry", name="Ravi", course_ref="C1")
+        call.handle_utterance("हाँ")
+        await call.drain()
+        keys = [r.headers["idempotency-key"] for r in transport.writes("/enquiries")]
+        assert keys[2] != keys[1]
+
+    asyncio.run(run())
+
+
+def test_refusal_after_a_lost_reply_does_not_claim_nothing_changed(monkeypatch) -> None:
+    async def run():
+        call, transport, said = await enquiry_with_lost_reply(monkeypatch)
+        assert call.handle_utterance("नहीं") is None
+        assert said[-1] == PHRASES["hi"]["left_unknown"]
+        assert len(transport.writes("/enquiries")) == 1
+
+    asyncio.run(run())
+
+
+def test_questions_never_confirm() -> None:
+    for text in ("Is it confirmed?", "is that right", "ok?", "सही है?", "कर दो?"):
+        assert confirmation_reply(text) == "other", text
+    assert confirmation_reply("no?") == "no"
+
+
+def test_withheld_number_pressing_zero_is_asked_for_a_number() -> None:
+    call, transport, said, _ = make(caller="anonymous")
+    assert call.caller_number is None
+    assert call.identity.state.phone.startswith("call-")
+    call.handle_dtmf("0")
+    assert said[-1] == PHRASES["hi"]["need_number"]
+    assert not transport.writes("/assistance")
+
+
+def test_long_callback_reason_fits_the_api_limit() -> None:
+    async def run():
+        call, transport, _, _ = make()
+        assert await call.run_tool("request_callback", reason="x" * 400) is None
+        await key_in(call, "1")
+        assert len(json.loads(transport.writes("/assistance")[0].content)["reason"]) == 250
+
+    asyncio.run(run())
+
+
+def test_refresher_enquiry_needs_and_records_a_driving_licence() -> None:
+    async def run():
+        call, transport, said, _ = make(language="en")
+        courses = json.loads(await call.run_tool("list_courses"))
+        ref = next(c["ref"] for c in courses if c["name"] == "Refresher")
+        details = {"name": "Ravi", "course_ref": ref}
+        assert "driving licence" in await call.run_tool("create_enquiry", **details)
+        assert await call.run_tool("create_enquiry", **details, has_driving_licence=True) is None
+        assert "has a driving licence" in said[-1]
+        call.handle_utterance("yes")
+        await call.drain()
+        assert json.loads(transport.writes("/enquiries")[0].content)["licence_holder"] is True
+
+    asyncio.run(run())

@@ -22,8 +22,9 @@ from shared.channels.context import RequestContext
 from shared.client.api import ThirdGearClient
 from shared.client.errors import ApiClientError
 from shared.tools import catalogue, leads, learner, lessons
-from shared.workflows.confirmation import ConfirmationError
+from shared.workflows.confirmation import ConfirmationError, PendingConfirmation
 from shared.workflows.graph import LessonProposal, WorkflowError, WorkflowReply
+from shared.workflows.state import ConversationState
 from voice.language import (
     LANGUAGES,
     PHRASES,
@@ -39,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 MAX_CODE_ATTEMPTS = 3
 CODE_LENGTH = 6
+_REASON_LIMIT = 250  # the API refuses longer callback reasons
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _TEST_REFUSAL = "Only the office can change a driving test. Offer a call back."
 
@@ -103,9 +105,23 @@ class CallController:
     def verified(self) -> bool:
         return self.identity.state.verified
 
+    @property
+    def uncertain(self) -> bool:
+        """True while a write was sent but its outcome is still unknown."""
+        return bool(self.workflow.get_state(self.session.room_id).unresolved_keys)
+
+    def _pending_unresolved(self) -> bool:
+        state = self.workflow.get_state(self.session.room_id)
+        pending = state.pending_confirmation
+        return pending is not None and pending.action_hash in state.unresolved_keys
+
     def set_caller(self, number: str | None) -> None:
         """Record the SIP number. It is a contact and rate-limit key, never an identity."""
-        self.caller_number = number or None
+        try:
+            leads.normalize_phone(number or "")
+        except leads.InvalidPhoneError:
+            number = None  # withheld, or a label such as "anonymous"
+        self.caller_number = number
         self.identity.set_phone(number or f"call-{self.session.room_id}-{uuid4().hex[:8]}")
 
     def context(self, intent_id: str | None = None) -> RequestContext:
@@ -283,7 +299,7 @@ class CallController:
         elif self.caller_number:
             self.request_callback("Caller pressed 0 and asked the office to call back.")
         else:
-            self.speak("llm_down")
+            self.speak("need_number")
 
     # -- confirmation gate ----------------------------------------------------
 
@@ -308,9 +324,9 @@ class CallController:
         answer = confirmation_reply(clean, cancelling=self.proposal.cancelling)
         if answer == "other":
             # A correction or a question: the old offer is dead and must be proposed again.
+            self.unconfirmed = not self._pending_unresolved()
             self.workflow.discard_pending(self.session.room_id)
             self.proposal = None
-            self.unconfirmed = True
             return clean
         self._answer(answer)
         return None
@@ -319,9 +335,11 @@ class CallController:
         if self.executing:
             self.speak("one_moment")
         elif answer == "no":
+            # After a lost reply, "nothing was changed" could be false.
+            key = "left_unknown" if self._pending_unresolved() else "declined"
             self.workflow.discard_pending(self.session.room_id)
             self.proposal = None
-            self.speak("declined")
+            self.speak(key)
         elif not self.proposal.heard():
             # They answered over the read-back, so they have not heard all of it.
             self.proposal.handle = self.say(self.proposal.text)
@@ -344,6 +362,7 @@ class CallController:
                     token=pending.token,
                 )
                 self._report(reply)
+            state.unresolved_keys.pop(pending.action_hash, None)
             self.proposal = None
         except ConfirmationError:
             self.workflow.discard_pending(self.session.room_id)
@@ -357,18 +376,21 @@ class CallController:
                 else:
                     await self.expire_identity(exc)
             elif exc.status_code >= 500:
-                self._uncertain()  # pending stays, so a retry reuses the same key
+                self._uncertain(state, pending)
             else:
+                state.unresolved_keys.pop(pending.action_hash, None)
                 self.workflow.discard_pending(self.session.room_id)
                 self.proposal = None
                 self.speak("failed")
         except (httpx.HTTPError, ValidationError) as exc:
             logger.warning("Write outcome unknown error=%s", type(exc).__name__)
-            self._uncertain()
+            self._uncertain(state, pending)
         finally:
             self.executing = False
 
-    def _uncertain(self) -> None:
+    def _uncertain(self, state: ConversationState, pending: PendingConfirmation) -> None:
+        """Keep the key: a retry, or the same change proposed again, must reuse it."""
+        state.unresolved_keys[pending.action_hash] = pending.idempotency_key
         if self.proposal:
             self.proposal.handle = self.speak("uncertain")
 
@@ -481,6 +503,7 @@ class CallController:
         course_ref: str,
         phone: str = "",
         has_learner_licence: bool | None = None,
+        has_driving_licence: bool | None = None,
         preferred_time: str = "",
         pickup_area: str = "",
         trial_requested: bool = False,
@@ -492,6 +515,11 @@ class CallController:
             return "Call list_courses first and use one of its refs."
         if not name.strip() or any(c in name for c in "[]<>{}_"):
             return "Ask for the caller's name."
+        if course.name == "Refresher" and not has_driving_licence:
+            return (
+                "Refresher is only for people who already hold a driving licence. Ask whether "
+                "they do; if not, suggest another course."
+            )
         own = not phone.strip()
         if own and not self.caller_number:
             return "Ask for a 10-digit Indian mobile number to call back on."
@@ -503,6 +531,7 @@ class CallController:
             "phone": number,
             "course_id": str(course.id),
             "has_learner_licence": has_learner_licence,
+            "licence_holder": bool(has_driving_licence),
             "preferred_time": preferred_time,
             "pickup_area": pickup_area,
             "trial_requested": trial_requested,
@@ -541,7 +570,15 @@ class CallController:
                 "en": "a woman instructor",
             }
             extras.append(woman[lang])
-        if a["has_learner_licence"] is not None:
+        if a["licence_holder"]:
+            holds = {
+                "mix": "driving licence है",
+                "hi": "ड्राइविंग लाइसेंस है",
+                "mr": "ड्रायव्हिंग लायसन्स आहे",
+                "en": "has a driving licence",
+            }
+            extras.append(holds[lang])
+        elif a["has_learner_licence"] is not None:
             yes = a["has_learner_licence"]
             extras.append(
                 {
@@ -581,7 +618,7 @@ class CallController:
         self.workflow.propose_action(
             self.context(),
             action="request_callback",
-            arguments={"contact": number, "reason": reason.strip()[:500] or "Call back"},
+            arguments={"contact": number, "reason": reason.strip()[:_REASON_LIMIT] or "Call back"},
             summary="Callback.",
         )
         contact = self._contact(number, own)

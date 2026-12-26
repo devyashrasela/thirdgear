@@ -27,6 +27,8 @@ class ChatSession:
     choices: dict[str, Choice] = field(default_factory=dict)
     # Set only while the bot is waiting for a typed answer or an enquiry step.
     flow: dict[str, Any] | None = None
+    # Phone -> (write key, expiry) of a callback request that has not been confirmed yet.
+    callback_keys: dict[str, tuple[str, float]] = field(default_factory=dict)
 
 
 class BotSessions:
@@ -56,6 +58,14 @@ class BotSessions:
         token = TOKEN_PREFIX + secrets.token_hex(8)
         chat.choices[token] = Choice(sender, now + CHOICE_TTL_SECONDS, action, data)
         return label, token
+
+    def callback_key(self, conversation_id: str, phone: str, new_key: str) -> str:
+        """The key of a recent unconfirmed request for this number, else new_key."""
+        keys = self.chat(conversation_id).callback_keys
+        now = self._clock()
+        if phone not in keys or keys[phone][1] <= now:
+            keys[phone] = (new_key, now + CHOICE_TTL_SECONDS)
+        return keys[phone][0]
 
     def resolve(self, conversation_id: str, sender: str, token: str) -> Choice | None:
         choice = self.chat(conversation_id).choices.get(token)

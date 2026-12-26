@@ -20,6 +20,8 @@ class ConversationState(BaseModel):
     offered_slots: dict[str, AvailabilitySlot] = Field(default_factory=dict)
     pending_confirmation: PendingConfirmation | None = None
     committed_intent_ids: set[str] = Field(default_factory=set)
+    # Action hash -> key of a write whose outcome is unknown, so repeating it cannot write twice.
+    unresolved_keys: dict[str, str] = Field(default_factory=dict)
 
     def clear_pending(self) -> None:
         """Discard any pending confirmation on correction, timeout, or hangup."""
@@ -34,3 +36,4 @@ class ConversationState(BaseModel):
             self.clear_pending()
             self.offered_slot_ids.clear()
             self.offered_slots.clear()
+            self.unresolved_keys.clear()
