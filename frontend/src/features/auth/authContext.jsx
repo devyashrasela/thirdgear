@@ -4,6 +4,16 @@ import { apiRequest, setSessionRenewer } from '../../api/client.js'
 import { Feedback } from '../../components/Feedback.jsx'
 
 const AuthContext = createContext(null)
+
+function validateSession(data) {
+  const user = data?.user
+  if (typeof data?.access_token !== 'string' || !data.access_token || typeof user?.id !== 'string'
+    || typeof user.name !== 'string' || !['owner', 'receptionist', 'instructor', 'learner', 'parent'].includes(user.role)) {
+    throw new Error('Could not read your session. Please try again.')
+  }
+  return data
+}
+
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [restoring, setRestoring] = useState(true)
@@ -37,6 +47,7 @@ export function AuthProvider({ children }) {
           queryClient.clear()
         }
         renewing.current ??= apiRequest('/auth/session', { credentials: 'include' })
+          .then(validateSession)
           .then((data) => {
             if (sessionRef.current !== current) return null
             // Another tab signed in as someone else and replaced the cookie.
@@ -68,7 +79,7 @@ export function AuthProvider({ children }) {
           signal: controller.signal,
         })
         if (!controller.signal.aborted) {
-          updateSession(data)
+          updateSession(validateSession(data))
         }
       } catch (error) {
         if (!controller.signal.aborted && error.status !== 401) {
@@ -83,11 +94,11 @@ export function AuthProvider({ children }) {
   }, [restoreAttempt, updateSession])
 
   const login = useCallback(async (email, password) => {
-    const data = await apiRequest('/auth/login', {
+    const data = validateSession(await apiRequest('/auth/login', {
       method: 'POST',
       credentials: 'include',
       body: { email, password },
-    })
+    }))
     updateSession(data)
     return data.user
   }, [updateSession])

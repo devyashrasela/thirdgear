@@ -64,7 +64,7 @@ test('disabling an account requires confirmation and shows a failed save', async
   expect(writes).toBe(0)
   page.once('dialog', dialog => dialog.accept())
   await disable.click()
-  await expect(page.getByRole('alert')).toHaveText('Account update failed')
+  await expect(page.getByRole('alert')).toHaveText('This action conflicts with the current record. Review it and try again.')
   await expect(disable).toBeVisible()
   expect(writes).toBe(1)
 })
