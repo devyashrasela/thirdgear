@@ -45,7 +45,11 @@ export default function PracticePage() {
       )}
 
       <Panel title="My licence">
-        {card ? (
+        {licence.isError ? (
+          <Feedback title="Couldn’t load your licence" action="Try again" onAction={() => licence.refetch()}>{licence.error.message}</Feedback>
+        ) : licence.isPending ? (
+          <p role="status">Loading your licence…</p>
+        ) : card ? (
           <div className="booking">
             <p>Test allowed from <strong>{formatIstDate(card.eligible_on)}</strong> · Licence expires <strong>{formatIstDate(card.expires_on)}</strong></p>
             <p>Stage: {STAGE[card.stage] ?? card.stage} <LicenceBadge licence={licence.data.items[0]} /></p>
