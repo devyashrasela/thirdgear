@@ -10,10 +10,19 @@ import { formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 import { EnrolAndLogin } from './EnrolAndLogin.jsx'
+import { InstructorLearnerProfile } from './InstructorViews.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
 
 export default function LearnerDetailPage() {
+  const { learnerId } = useParams()
+  const { user } = useAuth()
+  return user?.role === 'instructor'
+    ? <InstructorLearnerProfile learnerId={learnerId} />
+    : <OfficeLearnerProfile />
+}
+
+function OfficeLearnerProfile() {
   const { learnerId } = useParams()
   const { token } = useAuth()
   const queryClient = useQueryClient()

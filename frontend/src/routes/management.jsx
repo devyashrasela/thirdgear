@@ -68,7 +68,7 @@ export const managementRoutes = [
     element: <LearnersPage />,
     handle: {
       title: 'Learners',
-      roles: ['owner', 'receptionist'],
+      roles: ['owner', 'receptionist', 'instructor'],
       navigation: { label: 'Learners', icon: Users },
     },
   },
