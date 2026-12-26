@@ -227,7 +227,7 @@ def test_car7_breakdown_reassign_and_recovery() -> None:
     assert booked.status_code == 201
     booking_id = booked.json()["id"]
 
-    # Car 7 breaks down -> garage + affected booking stranded + notice queued
+    # Car 7 breaks down -> garage, and the lesson moves to a free car on its own
     incident = client.post(
         f"/api/v1/vehicles/{car7.id}/incidents",
         json={"reason": "Clutch cable snapped"},
@@ -237,23 +237,12 @@ def test_car7_breakdown_reassign_and_recovery() -> None:
     incident_id = incident.json()["id"]
     assert car7.status == "garage"
 
-    listed = client.get("/api/v1/incidents", headers=desk_hdr)
-    assert listed.status_code == 200
-    assert listed.json()["items"][0]["affected_bookings"][0]["id"] == booking_id
-
-    # Reassign stranded booking onto Car 2 keeping instructor and time
-    moved = client.post(
-        f"/api/v1/bookings/{booking_id}/reassign",
-        json={
-            "expected_version": 2,
-            "slot_id": slot_id_for(start, inst.id, car2.id),
-        },
-        headers={**desk_hdr, "Idempotency-Key": "b08-reassign-1"},
-    )
-    assert moved.status_code == 200
-    assert moved.json()["status"] == "scheduled"
-    assert moved.json()["vehicle_label"] == "Car 2"
-    assert moved.json()["version"] == 3
+    moved = db.get(Booking, booking_id)
+    assert (moved.vehicle_id, moved.status, moved.version) == (car2.id, "scheduled", 2)
+    assert moved.instructor_id == inst.id
+    change = incident.json()["data"]["changes"][0]
+    assert (change["from_vehicle"], change["to_vehicle"]) == ("Car 7", "Car 2")
+    assert any("now in Car 2" in n.message for n in db.tables[Notice].values())
 
     # Resolve incident -> Car 7 returns to available
     resolved = client.post(f"/api/v1/incidents/{incident_id}/resolve", headers=desk_hdr)
