@@ -11,6 +11,7 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime, formatIstTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { BreakdownAlerts } from './BreakdownAlerts.jsx'
+import { DashboardList } from './DashboardList.jsx'
 import { OfficeAlerts } from './OfficeAlerts.jsx'
 import { isActive } from '../scheduling/BookingCard.jsx'
 
@@ -124,49 +125,60 @@ export default function Dashboard() {
       </section>
 
       <div className="dashboard-grid">
-        <Panel title="Open enquiries" description="Recent leads awaiting trial or conversion" actions={<span className="chart-total"><strong>{openEnquiries.length}</strong> open</span>}>
-          {openEnquiries.length === 0 ? (
-            <p className="attention-action">No open enquiries in the queue.</p>
-          ) : (
-            openEnquiries.slice(0, 5).map((item) => (
+        <Panel className="dashboard-panel--list" title="Open enquiries" description="Recent leads awaiting trial or conversion" actions={<span className="chart-total"><strong>{openEnquiries.length}</strong> open</span>}>
+          <DashboardList
+            items={openEnquiries}
+            emptyMessage="No open enquiries in the queue."
+            renderItem={(item) => (
               <div className="attention-row" key={item.id}>
                 <div>
                   <strong><Link to={`/app/enquiries/${item.id}`}>{item.name}</Link></strong>
                   <p>{item.course} · {item.stage} · {item.phone}</p>
                 </div>
               </div>
-            ))
-          )}
+            )}
+          />
         </Panel>
 
-        <Panel id="attention" title="Needs attention" description="Lessons requiring reassignment" actions={<span className="attention-count">{flagged.length}</span>}>
-          {flagged.map((lesson) => (
-            <div className="attention-row" key={lesson.id}>
-              <span className="attention-icon"><CarFront size={18} aria-hidden="true" /></span>
-              <div>
-                <strong><Link to="/app/schedule">{lesson.vehicle_label || 'Vehicle'} · reassign</Link></strong>
-                <p>{lesson.learner_name || lesson.learner_id} · {formatIstTime(lesson.starts_at)} IST</p>
+        <Panel id="attention" className="dashboard-panel--list" title="Needs attention" description="Lessons requiring reassignment" actions={<span className="attention-count">{flagged.length}</span>}>
+          <DashboardList
+            items={flagged}
+            emptyMessage="All scheduled lessons have an assigned vehicle."
+            footer={flagged.length > 0 && (
+              <Link className="attention-action dashboard-list__footer-link" to="/app#lessons" onClick={() => setOnlyAttention(true)}>
+                View affected lessons <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            )}
+            renderItem={(lesson) => (
+              <div className="attention-row" key={lesson.id}>
+                <span className="attention-icon"><CarFront size={18} aria-hidden="true" /></span>
+                <div>
+                  <strong><Link to="/app/schedule">{lesson.vehicle_label || 'Vehicle'} · reassign</Link></strong>
+                  <p>{lesson.learner_name || lesson.learner_id} · {formatIstTime(lesson.starts_at)} IST</p>
+                </div>
               </div>
-            </div>
-          ))}
-          {flagged.length ? (
-            <Link className="attention-action" to="/app#lessons" onClick={() => setOnlyAttention(true)}>
-              View affected lessons <ArrowRight size={15} aria-hidden="true" />
-            </Link>
-          ) : (
-            <p className="attention-action">All scheduled lessons have an assigned vehicle.</p>
-          )}
+            )}
+          />
         </Panel>
 
-        {['owner', 'receptionist'].includes(user?.role) && <Panel title="Expiring licences" description="Expired, or expiring within 30 days" actions={<span className="attention-count">{expiringLicences.length}</span>}>
-          {expiringLicencesQuery.isPending ? (
-            <Feedback title="Loading licences…" busy />
-          ) : expiringLicencesQuery.isError ? (
-            <Feedback title="Couldn’t load licences" action="Try again" onAction={() => expiringLicencesQuery.refetch()} />
-          ) : expiringLicences.length === 0 ? (
-            <p className="attention-action">No learner licences expired or expiring within 30 days.</p>
-          ) : (
-            expiringLicences.slice(0, 5).map((item) => (
+      </div>
+
+      <div className="dashboard-grid dashboard-grid--equal">
+        {['owner', 'receptionist'].includes(user?.role) && <Panel className="dashboard-panel--list" title="Expiring licences" description="Expired, or expiring within 30 days" actions={<span className="attention-count">{expiringLicences.length}</span>}>
+          <DashboardList
+            items={expiringLicencesQuery.isError ? [] : expiringLicences}
+            emptyMessage="No learner licences expired or expiring within 30 days."
+            emptyState={expiringLicencesQuery.isPending ? (
+              <Feedback title="Loading licences…" busy />
+            ) : expiringLicencesQuery.isError ? (
+              <Feedback title="Couldn’t load licences" action="Try again" onAction={() => expiringLicencesQuery.refetch()} />
+            ) : undefined}
+            footer={expiringLicences.length > 0 && (
+              <Link className="attention-action dashboard-list__footer-link" to="/app/licences">
+                View all on Licences <ArrowRight size={15} aria-hidden="true" />
+              </Link>
+            )}
+            renderItem={(item) => (
               <div className="attention-row" key={item.id}>
                 <div>
                   <strong><Link to={`/app/learners/${item.learner_id}`}>{item.learner_name}</Link></strong>
@@ -177,17 +189,12 @@ export default function Dashboard() {
                   {item.alert_level}
                 </StatusBadge>
               </div>
-            ))
-          )}
-          {expiringLicences.length > 0 && (
-            <Link className="attention-action" to="/app/licences">
-              View all on Licences <ArrowRight size={15} aria-hidden="true" />
-            </Link>
-          )}
+            )}
+          />
         </Panel>}
-      </div>
 
-      <BreakdownAlerts />
+        <BreakdownAlerts />
+      </div>
 
       {['owner', 'receptionist'].includes(user?.role) && <OfficeAlerts />}
 

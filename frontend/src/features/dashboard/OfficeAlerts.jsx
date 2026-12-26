@@ -3,6 +3,7 @@ import { Panel } from '../../components/Panel.jsx'
 import { DueBadge } from '../fleet/DueBadge.jsx'
 import { useApi } from '../../components/useAction.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
+import { DashboardList } from './DashboardList.jsx'
 import { Link } from 'react-router-dom'
 
 // Things that fall due or wait on the front desk.
@@ -18,36 +19,59 @@ export function OfficeAlerts() {
   const down = (fleet.data?.items ?? []).filter((car) => car.status !== 'available')
   const calls = callbacks.data?.items ?? []
   const fined = (fleet.data?.items ?? []).filter((car) => car.unassigned_fines > 0)
+  const vehicleItems = [
+    ...down.map((car) => ({ type: 'breakdown', id: car.id, car })),
+    ...due.map((item) => ({ type: 'due', id: `${item.carId}-${item.what}`, due: item })),
+    ...fined.map((car) => ({ type: 'fine', id: car.id, car })),
+  ]
 
   return (
     <div className="dashboard-grid">
-      <Panel title="Vehicles to act on" description="Off the road, papers due within 30 days, or unassigned fines">
+      <Panel className="dashboard-panel--list" title="Vehicles to act on" description="Off the road, papers due within 30 days, or unassigned fines">
         {fleet.isPending && <Feedback title="Loading vehicles…" busy />}
         {fleet.isError && <Feedback title="Couldn’t load vehicles" action="Try again" onAction={() => fleet.refetch()} />}
-        {down.map((car) => {
-          const report = incident(car.open_incident_id)
-          return (
-            <div className="booking" key={car.id}>
-              <strong><Link to={`/app/fleet?vehicle=${car.id}`}>{car.label}</Link></strong>
-              <p>Off the road{report && `: ${report.data.reason} · reported by ${report.reporter_name ?? 'unknown'}`}</p>
-            </div>
-          )
-        })}
-        {due.map((d) => (
-          <div className="booking" key={d.carId + d.what}><strong><Link to={`/app/fleet?vehicle=${d.carId}`}>{d.car}</Link></strong><p><DueBadge due={d} /></p></div>
-        ))}
-        {fined.map((car) => (
-          <div className="booking" key={car.id}><strong><Link to={`/app/fleet?vehicle=${car.id}`}>{car.label}</Link></strong><p>{car.unassigned_fines} unassigned {car.unassigned_fines === 1 ? 'fine' : 'fines'}</p></div>
-        ))}
-        {fleet.data && !down.length && !due.length && !fined.length && <p className="attention-action">Nothing due.</p>}
+        <DashboardList
+          items={vehicleItems}
+          emptyMessage="Nothing due."
+          emptyState={fleet.data ? undefined : null}
+          renderItem={(item) => {
+            if (item.type === 'breakdown') {
+              const report = incident(item.car.open_incident_id)
+              return (
+                <div className="booking" key={`${item.type}-${item.id}`}>
+                  <strong><Link to={`/app/fleet?vehicle=${item.car.id}`}>{item.car.label}</Link></strong>
+                  <p>Off the road{report && `: ${report.data.reason} · reported by ${report.reporter_name ?? 'unknown'}`}</p>
+                </div>
+              )
+            }
+            if (item.type === 'due') {
+              return (
+                <div className="booking" key={`${item.type}-${item.id}`}>
+                  <strong><Link to={`/app/fleet?vehicle=${item.due.carId}`}>{item.due.car}</Link></strong>
+                  <p><DueBadge due={item.due} /></p>
+                </div>
+              )
+            }
+            return (
+              <div className="booking" key={`${item.type}-${item.id}`}>
+                <strong><Link to={`/app/fleet?vehicle=${item.car.id}`}>{item.car.label}</Link></strong>
+                <p>{item.car.unassigned_fines} unassigned {item.car.unassigned_fines === 1 ? 'fine' : 'fines'}</p>
+              </div>
+            )
+          }}
+        />
       </Panel>
-      <Panel title="Callback requests" description="From phone and Telegram">
-        {calls.slice(0, 5).map((c) => (
-          <div className="booking" key={c.id}><strong>{c.data.contact}</strong><p>{c.data.reason} · {formatIstDateTime(c.created_at)}</p></div>
-        ))}
+      <Panel className="dashboard-panel--list" title="Callback requests" description="From phone and Telegram">
         {callbacks.isPending && <Feedback title="Loading callbacks…" busy />}
         {callbacks.isError && <Feedback title="Couldn’t load callbacks" action="Try again" onAction={() => callbacks.refetch()} />}
-        {callbacks.data && !calls.length && <p className="attention-action">No callbacks waiting.</p>}
+        <DashboardList
+          items={calls}
+          emptyMessage="No callbacks waiting."
+          emptyState={callbacks.data ? undefined : null}
+          renderItem={(c) => (
+            <div className="booking" key={c.id}><strong>{c.data.contact}</strong><p>{c.data.reason} · {formatIstDateTime(c.created_at)}</p></div>
+          )}
+        />
       </Panel>
     </div>
   )
