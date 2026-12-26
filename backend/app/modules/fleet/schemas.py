@@ -12,5 +12,7 @@ class FineAttributionUpdate(BaseModel):
 
     status: FineStatus
     confirmed_learner_id: str | None = None
+    # For a fine picked up while staff were driving.
+    confirmed_instructor_id: str | None = None
     confirmed_booking_id: str | None = None
     note: str | None = Field(default=None, max_length=250)

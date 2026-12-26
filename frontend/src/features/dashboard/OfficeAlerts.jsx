@@ -17,10 +17,11 @@ export function OfficeAlerts() {
     .sort((a, b) => a.days - b.days)
   const down = (fleet.data?.items ?? []).filter((car) => car.status !== 'available')
   const calls = callbacks.data?.items ?? []
+  const fined = (fleet.data?.items ?? []).filter((car) => car.unassigned_fines > 0)
 
   return (
     <div className="dashboard-grid">
-      <Panel title="Vehicles to act on" description="Off the road, or papers due within 30 days">
+      <Panel title="Vehicles to act on" description="Off the road, papers due within 30 days, or unassigned fines">
         {fleet.isPending && <Feedback title="Loading vehicles…" busy />}
         {fleet.isError && <Feedback title="Couldn’t load vehicles" action="Try again" onAction={() => fleet.refetch()} />}
         {down.map((car) => {
@@ -35,7 +36,10 @@ export function OfficeAlerts() {
         {due.map((d) => (
           <div className="booking" key={d.carId + d.what}><strong><Link to={`/app/fleet?vehicle=${d.carId}`}>{d.car}</Link></strong><p><DueBadge due={d} /></p></div>
         ))}
-        {fleet.data && !down.length && !due.length && <p className="attention-action">Nothing due.</p>}
+        {fined.map((car) => (
+          <div className="booking" key={car.id}><strong><Link to={`/app/fleet?vehicle=${car.id}`}>{car.label}</Link></strong><p>{car.unassigned_fines} unassigned {car.unassigned_fines === 1 ? 'fine' : 'fines'}</p></div>
+        ))}
+        {fleet.data && !down.length && !due.length && !fined.length && <p className="attention-action">Nothing due.</p>}
       </Panel>
       <Panel title="Callback requests" description="From phone and Telegram">
         {calls.slice(0, 5).map((c) => (

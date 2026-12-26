@@ -7,7 +7,16 @@ from app.core.settings import Settings
 from app.db.session import get_session
 from app.jobs.reminders import enqueue_vehicle_alerts
 from app.main import create_app
-from app.models import Action, Booking, Entry, Revoked, User, Vehicle
+from app.models import (
+    Action,
+    Booking,
+    Entry,
+    Instructor,
+    Learner,
+    Revoked,
+    User,
+    Vehicle,
+)
 from app.modules.scheduling.rules import IST, TimeInterval, intervals_overlap
 from app.modules.scheduling.service import _load_vehicle_blocks
 from app.security import issue, passwords
@@ -23,6 +32,8 @@ class InMemorySession:
             Booking: {},
             Entry: {},
             Action: {},
+            Instructor: {},
+            Learner: {},
             Revoked: {},
         }
         self.pending: list[object] = []
@@ -133,7 +144,8 @@ def test_vehicle_costs_and_fine_attribution_flow() -> None:
         status="complete",
         version=2,
     )
-    for obj in (desk, owner, learner, car, booking):
+    person = Learner(id=learner.learner_id, name="Aarav", phone="+919800000010")
+    for obj in (desk, owner, learner, car, booking, person):
         db.add(obj)
     db.commit()
 
@@ -259,3 +271,51 @@ def test_due_dates_block_alert_once_and_costs_use_spend_day() -> None:
     assert client.get(f"{report}?start={today}&end={today}", headers=hdr).json()["vehicle_costs"] == {}
     spent_day = client.get(f"{report}?start={spent}&end={spent}", headers=hdr)
     assert spent_day.json()["vehicle_costs"] == {"Car 9": 500}
+
+
+def test_fine_matching_review_and_reporting() -> None:
+    db = InMemorySession()
+    app, client = make_app_and_client(db)
+    owner = User(id=str(uuid4()), email="o@x.test", name="Owner", password_hash="x", role="owner", active=True)
+    car = Vehicle(id=str(uuid4()), label="Car 4", vehicle_class="car", status="available")
+    other = Vehicle(id=str(uuid4()), label="Car 5", vehicle_class="car", status="available")
+    learner = Learner(id=str(uuid4()), name="Asha", phone="+919800000009")
+    teacher = Instructor(id=str(uuid4()), name="Priya")
+    start = datetime.now(IST) - timedelta(minutes=30)
+    lesson = Booking(id=str(uuid4()), learner_id=learner.id, instructor_id=teacher.id, vehicle_id=other.id, starts_at=start, ends_at=start + timedelta(minutes=45), status="in_progress", version=2, kind="lesson")
+    # The lesson left Car 4 for Car 5 ten minutes in.
+    swap = Entry(id=str(uuid4()), kind="vehicle_swap", vehicle_id=car.id, author="system", data={"booking_id": lesson.id, "at": (start + timedelta(minutes=10)).isoformat()})
+    for row in (owner, car, other, learner, teacher, lesson, swap):
+        db.add(row)
+    db.commit()
+    hdr = auth_headers(app, owner)
+
+    url = f"/api/v1/vehicles/{car.id}/fines"
+    body = {"note": "Signal jump", "amount_paise": 50050, "occurred_at": (start + timedelta(minutes=5)).isoformat()}
+    headers = {**hdr, "Idempotency-Key": "f1"}
+    fine = client.post(url, json=body, headers=headers).json()
+    assert client.post(url, json=body, headers=headers).json()["id"] == fine["id"]
+    assert fine["data"]["possible_booking_id"] == lesson.id
+    assert fine["data"]["status"] == "unassigned"
+    after_swap = {**body, "occurred_at": (start + timedelta(minutes=20)).isoformat()}
+    assert client.post(url, json=after_swap, headers=hdr).json()["data"]["possible_booking_id"] is None
+    for bad in ({**body, "occurred_at": "2026-01-01T10:00:00"}, {"note": "x", "amount_paise": 5}):
+        assert client.post(url, json=bad, headers=hdr).status_code == 422
+    assert client.get("/api/v1/fleet/summary", headers=hdr).json()["items"][0]["unassigned_fines"] + client.get("/api/v1/fleet/summary", headers=hdr).json()["items"][1]["unassigned_fines"] == 2
+
+    patch = f"/api/v1/fines/{fine['id']}"
+    for wrong, code in (
+        ({"status": "confirmed", "confirmed_learner_id": "nobody"}, 404),
+        ({"status": "confirmed", "confirmed_booking_id": "nothing"}, 404),
+        ({"status": "confirmed"}, 422),
+        ({"status": "confirmed", "confirmed_learner_id": learner.id, "confirmed_instructor_id": teacher.id}, 422),
+    ):
+        assert client.patch(patch, json=wrong, headers=hdr).status_code == code
+    disputed = client.patch(patch, json={"status": "disputed", "note": "Learner denies it"}, headers=hdr).json()
+    assert (disputed["data"]["status"], disputed["data"]["note"], disputed["data"]["review_note"]) == ("disputed", "Signal jump", "Learner denies it")
+    staff = client.patch(patch, json={"status": "resolved", "confirmed_instructor_id": teacher.id}, headers=hdr).json()
+    assert (staff["driver_name"], staff["learner_id"], staff["instructor_id"]) == ("Priya", None, teacher.id)
+
+    today = datetime.now(IST).date()
+    report = client.get(f"/api/v1/reports/summary?start={today - timedelta(days=1)}&end={today}", headers=hdr).json()
+    assert report["fines"] == {"count": 2, "total_paise": 100100, "unassigned": 1, "by_vehicle": {"Car 4": 100100}}

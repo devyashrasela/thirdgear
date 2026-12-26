@@ -24,7 +24,14 @@ from app.models import (
     public,
 )
 from app.modules.fleet.papers import FIELDS, all_papers, cost_day, due_dates, save_papers
-from app.modules.fleet.fines import SWAP_KIND
+from app.modules.fleet.fines import (
+    SWAP_KIND,
+    drove,
+    fine_status,
+    fine_view,
+    lesson_in_car,
+    swaps_by_booking,
+)
 from app.modules.fleet.schemas import FineAttributionUpdate
 from app.modules.licences.rules import expiry_alert_level
 from app.modules.notifications.email import email_configured, send_due_emails
@@ -836,12 +843,12 @@ def list_vehicle_costs(
 def list_vehicle_fines(vehicle_id: str, db: DbSession, user: Current):
     office(user)
     get(db, Vehicle, vehicle_id)
-    rows = list(
-        db.scalars(
-            select(Entry).where(Entry.kind == "fines", Entry.vehicle_id == vehicle_id)
-        )
+    rows = sorted(
+        db.scalars(select(Entry).where(Entry.kind == "fines", Entry.vehicle_id == vehicle_id)),
+        key=lambda row: (cost_day(row), row.created_at, row.id),
+        reverse=True,
     )
-    return {"items": [public(row) for row in rows]}
+    return {"items": [fine_view(db, row) for row in rows]}
 
 
 @router.patch("/fines/{fine_id}", operation_id="updateFineAttribution")
@@ -855,11 +862,72 @@ def update_fine_attribution(
     entry = get(db, Entry, fine_id, True)
     require(entry.kind == "fines", 404, "NOT_FOUND", "Fine record not found.")
     updates = body.model_dump(exclude_unset=True)
-    entry.data = {**entry.data, **updates, "attribution_reviewed_by": user.id}
-    if "confirmed_learner_id" in updates:
-        entry.learner_id = updates["confirmed_learner_id"]
+    learner_id = updates.get("confirmed_learner_id")
+    instructor_id = updates.get("confirmed_instructor_id")
+    booking_id = updates.get("confirmed_booking_id")
+    require(
+        not (learner_id and instructor_id), 422, "INVALID_DRIVER", "Choose one driver, not two."
+    )
+    if learner_id:
+        get(db, Learner, learner_id)
+    if instructor_id:
+        get(db, Instructor, instructor_id)
+    if booking_id:
+        booking = get(db, Booking, booking_id)
+        raw = entry.data.get("occurred_at")
+        matches = (
+            drove(
+                booking,
+                entry.vehicle_id,
+                datetime.fromisoformat(raw).astimezone(IST),
+                swaps_by_booking(db),
+            )
+            if raw
+            else booking.vehicle_id == entry.vehicle_id
+        )
+        require(
+            matches,
+            422,
+            "BOOKING_MISMATCH",
+            "That lesson was not in this vehicle at the time of the offence.",
+        )
+        require(
+            (not learner_id or booking.learner_id == learner_id)
+            and (not instructor_id or booking.instructor_id == instructor_id),
+            422,
+            "BOOKING_MISMATCH",
+            "That driver was not on this lesson.",
+        )
+
+    data = {**entry.data, "status": body.status, "attribution_reviewed_by": user.id}
+    if "note" in updates:
+        # Kept apart from the offence description.
+        data["review_note"] = updates["note"]
+    if body.status == "unassigned":
+        data.update(
+            confirmed_learner_id=None, confirmed_instructor_id=None, confirmed_booking_id=None
+        )
+    elif learner_id or instructor_id:
+        data.update(
+            confirmed_learner_id=learner_id,
+            confirmed_instructor_id=instructor_id,
+            confirmed_booking_id=booking_id,
+        )
+    elif booking_id:
+        data["confirmed_booking_id"] = booking_id
+    require(
+        body.status != "confirmed"
+        or data.get("confirmed_learner_id")
+        or data.get("confirmed_instructor_id"),
+        422,
+        "DRIVER_REQUIRED",
+        "Choose who was driving.",
+    )
+    entry.data = data
+    entry.learner_id = data.get("confirmed_learner_id")
+    entry.instructor_id = data.get("confirmed_instructor_id")
     db.commit()
-    return public(entry)
+    return fine_view(db, entry)
 
 
 @router.post("/vehicles/{vehicle_id}/{category}", status_code=201)
@@ -875,21 +943,21 @@ def fleet_entry(
     require(category in ("costs", "fines"))
     require(category != "costs" or user.role == "owner")
 
+    require(
+        category != "fines" or body.occurred_at,
+        422,
+        "OFFENCE_TIME",
+        "Enter when the offence happened.",
+    )
+
     def work():
         get(db, Vehicle, vehicle_id)
         data = body.model_dump(mode="json")
         if category == "fines":
             del data["category"], data["odometer_km"]
-        if category == "fines" and body.occurred_at:
-            match = db.scalar(
-                select(Booking).where(
-                    Booking.vehicle_id == vehicle_id,
-                    Booking.starts_at <= body.occurred_at,
-                    Booking.ends_at > body.occurred_at,
-                    Booking.status.in_(("scheduled", "complete")),
-                )
-            )
+            match = lesson_in_car(db, vehicle_id, body.occurred_at.astimezone(IST))
             data["possible_booking_id"] = match.id if match else None
+            data["status"] = "unassigned"
         row = Entry(kind=category, vehicle_id=vehicle_id, author=user.id, data=data)
         db.add(row)
         db.flush()
@@ -1136,6 +1204,9 @@ def fleet_summary(db: DbSession, user: Current):
             item["can_report"] = _teaches_in(db, user, car.id)
         else:
             item["papers"] = papers.get(car.id, {})
+            item["unassigned_fines"] = sum(
+                e.kind == "fines" and fine_status(e) == "unassigned" for e in mine
+            )
         if user.role == "owner":
             item["cost_paise"] = sum(
                 int(e.data.get("amount_paise", 0)) for e in mine if e.kind == "costs"

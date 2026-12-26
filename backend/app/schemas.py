@@ -2,7 +2,7 @@ import re
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints
 
 Text = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)
@@ -194,7 +194,8 @@ class Licence(BaseModel):
 class Event(BaseModel):
     note: Text
     amount_paise: int = Field(gt=0, le=100_000_000)
-    occurred_at: datetime | None = None
+    # A time without a zone cannot be matched to a lesson.
+    occurred_at: AwareDatetime | None = None
     # Vehicle costs only.
     category: Literal["fuel", "service", "repair", "insurance"] | None = None
     odometer_km: int | None = Field(default=None, ge=0, le=5_000_000)

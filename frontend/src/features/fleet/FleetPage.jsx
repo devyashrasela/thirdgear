@@ -1,4 +1,3 @@
-import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/Button.jsx'
@@ -12,60 +11,10 @@ import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 import { VEHICLE_DOCUMENTS } from '../documents/upload.js'
 import { Blocks } from './Blocks.jsx'
 import { DueBadge } from './DueBadge.jsx'
+import { Fines } from './Fines.jsx'
 import { Money } from './Money.jsx'
 import { Papers } from './Papers.jsx'
 import { VehicleEditor } from './VehicleEditor.jsx'
-
-function Fines({ id, run, busy }) {
-  const fines = useApi(['fines', id], `/vehicles/${id}/fines`)
-  const schedule = useApi(['schedule'], '/schedule')
-  const [note, setNote] = useState('')
-  const [amount, setAmount] = useState('')
-  const [offenceDate, setOffenceDate] = useState('')
-  const [offenceTime, setOffenceTime] = useState('')
-  const booking = (bookingId) => schedule.data?.items.find((b) => b.id === bookingId)
-
-  return (
-    <Panel title="Traffic fines" description="Matched to the lesson at that time, confirmed by a person">
-      <form
-        className="stack-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          run({
-            path: `/vehicles/${id}/fines`,
-            body: { note, amount_paise: Math.round(Number(amount) * 100), occurred_at: `${offenceDate}T${offenceTime}:00+05:30` },
-            done: 'Fine recorded.',
-            then: () => { setNote(''); setAmount('') },
-          })
-        }}
-      >
-        <label className="field"><span>Offence</span><input required value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <label className="field"><span>Amount (INR)</span><input required type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-        <CalendarField label="Date of offence" required value={offenceDate} onChange={setOffenceDate} />
-        <label className="field"><span>Time of offence (IST)</span><input required type="time" value={offenceTime} onChange={(e) => setOffenceTime(e.target.value)} /></label>
-        <Button type="submit" variant="primary" disabled={busy}>Trace fine</Button>
-      </form>
-      {(fines.data?.items ?? []).map((f) => {
-        const match = booking(f.data.possible_booking_id)
-        return (
-          <div className="booking" key={f.id}>
-            <p>{f.data.note} · <strong>{formatInr(f.data.amount_paise)}</strong> · {formatIstDateTime(f.data.occurred_at)}</p>
-            {f.data.attribution_reviewed_by ? (
-              <p>Driver confirmed.</p>
-            ) : match ? (
-              <>
-                <p>Likely driver: {match.learner_name} with {match.instructor_name}</p>
-                <Button onClick={() => run({ path: `/fines/${f.id}`, method: 'PATCH', body: { status: 'confirmed', confirmed_learner_id: match.learner_id, confirmed_booking_id: match.id }, done: 'Driver confirmed.' })} disabled={busy}>Confirm driver</Button>
-              </>
-            ) : (
-              <p>No lesson was booked in this car at that time.</p>
-            )}
-          </div>
-        )
-      })}
-    </Panel>
-  )
-}
 
 function Manage({ car, office, owner, run, busy }) {
   const [reason, setReason] = useState('')
@@ -185,6 +134,7 @@ export default function FleetPage() {
                   <p>Insurance {formatIstDate(c.insurance_due)} · Service {formatIstDate(c.service_due)}</p>
                   <p>{c.breakdowns} breakdowns ({c.breakdowns_90d} in 90 days){owner && ` · Cost to run ${formatInr(c.cost_paise)}`}</p>
                   {c.due.map((d) => <p key={d.what}><DueBadge due={d} /></p>)}
+                  {c.unassigned_fines > 0 && <p><StatusBadge tone="warn">{c.unassigned_fines} {c.unassigned_fines === 1 ? 'fine' : 'fines'} unassigned</StatusBadge></p>}
                 </div>
                 <StatusBadge tone={c.status === 'available' ? 'ok' : 'warn'}>{c.status}</StatusBadge>
               </div>

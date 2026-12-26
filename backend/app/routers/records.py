@@ -8,6 +8,7 @@ from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learne
 from app.parents import child_ids
 from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
+from app.modules.fleet.fines import fine_status
 from app.modules.fleet.papers import cost_day
 from app.modules.licences.cases import booked_test_outside,current_case
 from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
@@ -286,6 +287,12 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
     for e in enquiries:
         row=funnel.setdefault(e.source,{"enquiries":0,"trials":0,"learners":0})
         row["enquiries"]+=1;row["trials"]+=e.stage=="trial";row["learners"]+=e.stage=="converted"
+    fines={"count":0,"total_paise":0,"unassigned":0,"by_vehicle":{}}
+    for e in entries(db,"fines"):
+        if start<=cost_day(e)<=end:
+            label=get(db,Vehicle,e.vehicle_id).label;amount=e.data["amount_paise"]
+            fines["count"]+=1;fines["total_paise"]+=amount;fines["unassigned"]+=fine_status(e)=="unassigned"
+            fines["by_vehicle"][label]=fines["by_vehicle"].get(label,0)+amount
     breakdowns={}
     for e in entries(db,"incident"):
         if within(e):
@@ -299,7 +306,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
         if due>0:
             learner=get(db,Learner,learner_id);debtors.append({"learner_id":learner_id,"name":learner.name,"phone":learner.phone,"due_paise":due})
     results=[e.data["result"] for e in first.values() if within(e) and e.data["result"]!="pending"]
-    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":-sum(v for v in owed.values() if v<0),"income_by_course":income,"vehicle_costs":costs,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"debtors":debtors}
+    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":-sum(v for v in owed.values() if v<0),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"debtors":debtors}
 
 @router.get("/reports/export")
 def export(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
