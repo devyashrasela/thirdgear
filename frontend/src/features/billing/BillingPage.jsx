@@ -6,10 +6,12 @@ import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
+import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useIntentKey } from '../../components/useIntentKey.js'
 import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { Toast } from '../../components/Toast.jsx'
 
 export default function BillingPage() {
   const { token } = useAuth()
@@ -29,6 +31,7 @@ export default function BillingPage() {
   const [refundReference, setRefundReference] = useState('')
   const [formError, setFormError] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
+  const [paymentOpen, setPaymentOpen] = useState(false)
 
   const paymentKey = useIntentKey()
   const chargeKey = useIntentKey()
@@ -198,6 +201,15 @@ export default function BillingPage() {
             </SearchSelect>
           )}
           {selectedLearnerId && (
+            <Button
+              variant="primary"
+              onClick={() => setPaymentOpen(true)}
+              disabled={billingQuery.isPending || billingQuery.isError}
+            >
+              Record payment
+            </Button>
+          )}
+          {selectedLearnerId && (
             <Button variant="primary" onClick={() => invoiceMutation.mutate()} disabled={invoiceMutation.isPending}>
               {invoiceMutation.isPending ? 'Issuing…' : 'Issue invoice'}
             </Button>
@@ -205,8 +217,8 @@ export default function BillingPage() {
         </div>
       </div>
 
-      {formError && <p className="form-error" role="alert">{formError}</p>}
-      {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
+      {!paymentOpen && formError && <p className="form-error" role="alert">{formError}</p>}
+      {!paymentOpen && <Toast message={statusMessage} onClose={() => setStatusMessage('')} />}
 
       {billingQuery.isPending ? (
         <PageLoading />
@@ -214,6 +226,88 @@ export default function BillingPage() {
         <Feedback title="Couldn’t load billing" description={billingQuery.error.message} action="Retry" onAction={() => billingQuery.refetch()} />
       ) : (
         <>
+          <SidePanel
+            open={paymentOpen}
+            title="Record payment"
+            subtitle="Rejects overpayments automatically"
+            closeLabel="Close payment form"
+            onClose={() => setPaymentOpen(false)}
+          >
+            {formError && <p className="form-error" role="alert">{formError}</p>}
+            <Toast message={statusMessage} onClose={() => setStatusMessage('')} />
+            <form
+              className="stack-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                paymentMutation.mutate({
+                  learner_id: selectedLearnerId,
+                  amount_paise: Math.round(Number(amountRupees) * 100),
+                  description: description.trim(),
+                  method,
+                  reference: reference.trim() || null,
+                })
+              }}
+            >
+              <label className="field">
+                <span>Amount (INR)</span>
+                <input required type="number" min="0.01" step="0.01" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
+              </label>
+              <SearchSelect label="Method" value={method} onChange={setMethod}>
+                <option value="upi">UPI</option>
+                <option value="cash">Cash</option>
+                <option value="card">Card</option>
+              </SearchSelect>
+              <label className="field">
+                <span>Reference (optional)</span>
+                <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UPI-REF-123" />
+              </label>
+              <label className="field">
+                <span>Description</span>
+                <input required value={description} onChange={(e) => setDescription(e.target.value)} />
+              </label>
+              <Button type="submit" variant="primary" disabled={paymentMutation.isPending || billing.due_paise <= 0}>
+                {paymentMutation.isPending ? 'Recording…' : 'Record payment'}
+              </Button>
+            </form>
+
+            {billing.due_paise < 0 && (
+              <form
+                className="stack-form"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const paise = Math.round(Number(refundRupees) * 100)
+                  if (!window.confirm(`Record that ${formatInr(paise)} was handed back to the learner?`)) return
+                  refundMutation.mutate({
+                    learner_id: selectedLearnerId,
+                    amount_paise: paise,
+                    description: 'Refund',
+                    method: refundMethod,
+                    reference: refundReference.trim() || null,
+                  })
+                }}
+              >
+                <h2>Record refund</h2>
+                <p>Up to {formatInr(-billing.due_paise)}. Hand the money back first; this only records it.</p>
+                <label className="field">
+                  <span>Refund amount (INR)</span>
+                  <input required type="number" min="0.01" max={-billing.due_paise / 100} step="0.01" value={refundRupees} onChange={(e) => setRefundRupees(e.target.value)} />
+                </label>
+                <SearchSelect label="Refunded by" value={refundMethod} onChange={setRefundMethod}>
+                  <option value="cash">Cash</option>
+                  <option value="upi">UPI</option>
+                  <option value="card">Card</option>
+                </SearchSelect>
+                <label className="field">
+                  <span>Reference (optional)</span>
+                  <input value={refundReference} onChange={(e) => setRefundReference(e.target.value)} />
+                </label>
+                <Button type="submit" variant="secondary" disabled={refundMutation.isPending}>
+                  {refundMutation.isPending ? 'Recording…' : 'Record refund'}
+                </Button>
+              </form>
+            )}
+          </SidePanel>
+
           <section className="stats" aria-label="Account balance summary">
             <div className="stat"><h2>Total charged</h2><strong>{formatInr(billing.charged_paise)}</strong><p>Course & fees</p></div>
             <div className="stat"><h2>Total paid</h2><strong>{formatInr(billing.paid_paise)}</strong><p>Recorded receipts</p></div>
@@ -222,79 +316,7 @@ export default function BillingPage() {
           </section>
 
           <div className="management-grid">
-            <Panel title="Record payment" description="Rejects overpayments automatically">
-              <form
-                className="stack-form"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  paymentMutation.mutate({
-                    learner_id: selectedLearnerId,
-                    amount_paise: Math.round(Number(amountRupees) * 100),
-                    description: description.trim(),
-                    method,
-                    reference: reference.trim() || null,
-                  })
-                }}
-              >
-                <label className="field">
-                  <span>Amount (INR)</span>
-                  <input required type="number" min="0.01" step="0.01" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
-                </label>
-                <SearchSelect label="Method" value={method} onChange={setMethod}>
-                  <option value="upi">UPI</option>
-                  <option value="cash">Cash</option>
-                  <option value="card">Card</option>
-                </SearchSelect>
-                <label className="field">
-                  <span>Reference (optional)</span>
-                  <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UPI-REF-123" />
-                </label>
-                <label className="field">
-                  <span>Description</span>
-                  <input required value={description} onChange={(e) => setDescription(e.target.value)} />
-                </label>
-                <Button type="submit" variant="primary" disabled={paymentMutation.isPending || billing.due_paise <= 0}>
-                  {paymentMutation.isPending ? 'Recording…' : 'Record payment'}
-                </Button>
-              </form>
-
-              {billing.due_paise < 0 && (
-                <form
-                  className="stack-form"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    const paise = Math.round(Number(refundRupees) * 100)
-                    if (!window.confirm(`Record that ${formatInr(paise)} was handed back to the learner?`)) return
-                    refundMutation.mutate({
-                      learner_id: selectedLearnerId,
-                      amount_paise: paise,
-                      description: 'Refund',
-                      method: refundMethod,
-                      reference: refundReference.trim() || null,
-                    })
-                  }}
-                >
-                  <h2>Record refund</h2>
-                  <p>Up to {formatInr(-billing.due_paise)}. Hand the money back first; this only records it.</p>
-                  <label className="field">
-                    <span>Refund amount (INR)</span>
-                    <input required type="number" min="0.01" max={-billing.due_paise / 100} step="0.01" value={refundRupees} onChange={(e) => setRefundRupees(e.target.value)} />
-                  </label>
-                  <SearchSelect label="Refunded by" value={refundMethod} onChange={setRefundMethod}>
-                    <option value="cash">Cash</option>
-                    <option value="upi">UPI</option>
-                    <option value="card">Card</option>
-                  </SearchSelect>
-                  <label className="field">
-                    <span>Reference (optional)</span>
-                    <input value={refundReference} onChange={(e) => setRefundReference(e.target.value)} />
-                  </label>
-                  <Button type="submit" variant="secondary" disabled={refundMutation.isPending}>
-                    {refundMutation.isPending ? 'Recording…' : 'Record refund'}
-                  </Button>
-                </form>
-              )}
-
+            <Panel title="Add charge" description="Record additional course or government charges">
               <form
                 className="stack-form"
                 onSubmit={(e) => {
@@ -307,7 +329,6 @@ export default function BillingPage() {
                   })
                 }}
               >
-                <h2>Add charge</h2>
                 <label className="field">
                   <span>Charge total (INR)</span>
                   <input required type="number" min="0.01" step="0.01" value={chargeRupees} onChange={(e) => setChargeRupees(e.target.value)} placeholder="450" />

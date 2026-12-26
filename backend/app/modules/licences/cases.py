@@ -20,26 +20,30 @@ def lock_licence(db: Session, learner_id: str) -> None:
     )
 
 
-def attempts_on(db: Session, case: Entry) -> list[Entry]:
+def attempts_on(db: Session, case: Entry, rows: list[Entry] | None = None) -> list[Entry]:
     """Test attempts made on the licence now on file, oldest first."""
     renewal = len(case.data.get("history", []))
-    rows = db.scalars(
-        select(Entry).where(Entry.kind == "attempt", Entry.learner_id == case.learner_id)
-    )
+    if rows is None:
+        rows = db.scalars(
+            select(Entry).where(Entry.kind == "attempt", Entry.learner_id == case.learner_id)
+        )
     return sorted(
         (
             row
             for row in rows
-            if row.data.get("licence_id") == case.id and row.data.get("renewal", 0) == renewal
+            if row.learner_id == case.learner_id
+            and row.data.get("licence_id") == case.id and row.data.get("renewal", 0) == renewal
         ),
         key=lambda row: (row.created_at, row.id),
     )
 
 
-def passed_classes(db: Session, case: Entry) -> set[str]:
+def passed_classes(
+    db: Session, case: Entry, attempts: list[Entry] | None = None
+) -> set[str]:
     """Vehicle classes already passed on the licence now on file."""
     classes = set()
-    for attempt in attempts_on(db, case):
+    for attempt in attempts_on(db, case) if attempts is None else attempts:
         if attempt.data.get("result") != "passed":
             continue
         booking = db.get(Booking, attempt.data["booking_id"])

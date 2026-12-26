@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
+import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 import { formatIstDate, formatIstDateTime, istDate } from '../../utils/format.js'
@@ -89,6 +90,7 @@ export default function LicencesPage() {
   const [learnerId, setLearnerId] = useState('')
   const [issued, setIssued] = useState(() => istDate())
   const [printed, setPrinted] = useState('')
+  const [recordLicenceOpen, setRecordLicenceOpen] = useState(false)
 
   if (licences.isPending) return <PageLoading />
   if (licences.isError) return <Feedback title="Couldn’t load licences" action="Try again" onAction={() => licences.refetch()}>{licences.error.message}</Feedback>
@@ -120,33 +122,52 @@ export default function LicencesPage() {
           <h1>Licences and tests</h1>
           <p>Tests open 30 days after the learner&apos;s licence is issued. The default expiry is 6 months after issue.</p>
         </div>
+        <Button variant="primary" onClick={() => setRecordLicenceOpen(true)}>Record a learner&apos;s licence</Button>
       </div>
-      {action.notices}
+      {!recordLicenceOpen && action.notices}
       {failed.length > 0 && (
         <Feedback title="Some details didn’t load" action="Try again" onAction={() => failed.forEach((query) => query.refetch())}>
           Learners, phone warnings or reviews may be missing. {failed[0].error.message}
         </Feedback>
       )}
+      <SidePanel
+        open={recordLicenceOpen}
+        title="Record a learner's licence"
+        subtitle="Enter the issue date and any printed expiry date"
+        closeLabel="Close licence form"
+        onClose={() => setRecordLicenceOpen(false)}
+      >
+        {action.notices}
+        <form
+          className="stack-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            action.run({
+              path: '/licences',
+              body: { learner_id: learnerId, issued_on: issued, expires_on: printed || null },
+              done: 'Licence dates saved.',
+              then: () => {
+                setLearnerId('')
+                setIssued(istDate())
+                setPrinted('')
+              },
+            })
+          }}
+        >
+          <SearchSelect label="Learner" required value={learnerId} onChange={chooseLearner}>
+            <option value="">Choose…</option>
+            {(learners.data?.items ?? []).map((l) => <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>)}
+          </SearchSelect>
+          {onFile && <p>Dates already on file: issued {formatIstDate(onFile.issued_on)}, expires {formatIstDate(onFile.expires_on)}. Saving replaces them.</p>}
+          <CalendarField label="Issued on" required max={istDate()} value={issued} onChange={changeIssued} />
+          <CalendarField label="Printed expiry date (optional)" min={earliestExpiry} value={printed} onChange={setPrinted} />
+          <Button type="submit" variant="primary" disabled={action.busy}>Save</Button>
+        </form>
+      </SidePanel>
+
       <div className="management-grid">
         <div className="column">
-          <Panel title="Record a learner's licence">
-            <form
-              className="stack-form"
-              onSubmit={(e) => {
-                e.preventDefault()
-                action.run({ path: '/licences', body: { learner_id: learnerId, issued_on: issued, expires_on: printed || null }, done: 'Licence dates saved.', then: () => { setLearnerId(''); setIssued(istDate()); setPrinted('') } })
-              }}
-            >
-              <SearchSelect label="Learner" required value={learnerId} onChange={chooseLearner}>
-                <option value="">Choose…</option>
-                {(learners.data?.items ?? []).map((l) => <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>)}
-              </SearchSelect>
-              {onFile && <p>Dates already on file: issued {formatIstDate(onFile.issued_on)}, expires {formatIstDate(onFile.expires_on)}. Saving replaces them.</p>}
-              <CalendarField label="Issued on" required max={istDate()} value={issued} onChange={changeIssued} />
-              <CalendarField label="Printed expiry date (optional)" min={earliestExpiry} value={printed} onChange={setPrinted} />
-              <Button type="submit" variant="primary" disabled={action.busy}>Save</Button>
-            </form>
-          </Panel>
+
           <Panel title="Learner reviews" description="From learners after their course">
             {(reviews.data?.items ?? []).map((r) => (
               <div className="booking" key={r.id}><strong>{r.learner_name} · {r.data.rating}/5</strong><p>{r.data.comment}</p></div>

@@ -2,6 +2,16 @@ import { useState } from 'react'
 
 const PAGE_SIZE = 3
 
+export function Pager({ page, pageCount, onChange, label = 'List pagination' }) {
+  return (
+    <nav className="dashboard-list__pagination" aria-label={label}>
+      <button type="button" className="dashboard-list__page-button" disabled={page === 0} onClick={() => onChange(page - 1)}>Previous</button>
+      <span aria-live="polite">Page {page + 1} of {pageCount}</span>
+      <button type="button" className="dashboard-list__page-button" disabled={page === pageCount - 1} onClick={() => onChange(page + 1)}>Next</button>
+    </nav>
+  )
+}
+
 export function DashboardList({ items = [], renderItem, emptyMessage, emptyState, footer }) {
   const [page, setPage] = useState(0)
   const pageCount = Math.ceil(items.length / PAGE_SIZE)
@@ -23,25 +33,7 @@ export function DashboardList({ items = [], renderItem, emptyMessage, emptyState
         <div className="dashboard-list__footer">
           {footer}
           {pageCount > 1 && (
-            <nav className="dashboard-list__pagination" aria-label="List pagination">
-              <button
-                type="button"
-                className="dashboard-list__page-button"
-                disabled={currentPage === 0}
-                onClick={() => setPage(currentPage - 1)}
-              >
-                Previous
-              </button>
-              <span aria-live="polite">Page {currentPage + 1} of {pageCount}</span>
-              <button
-                type="button"
-                className="dashboard-list__page-button"
-                disabled={currentPage === pageCount - 1}
-                onClick={() => setPage(currentPage + 1)}
-              >
-                Next
-              </button>
-            </nav>
+            <Pager page={currentPage} pageCount={pageCount} onChange={setPage} />
           )}
         </div>
       )}

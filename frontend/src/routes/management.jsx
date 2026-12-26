@@ -1,4 +1,3 @@
-import { lazy } from 'react'
 import {
   BarChart3,
   BookOpen,
@@ -11,18 +10,19 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../features/auth/authContext.jsx'
 import { Feedback } from '../components/Feedback.jsx'
+import { lazyPage } from '../utils/lazyPage.js'
 
-const Dashboard = lazy(() => import('../features/dashboard/Dashboard.jsx'))
-const EnquiriesPage = lazy(() => import('../features/enquiries/EnquiriesPage.jsx'))
-const EnquiryDetailPage = lazy(() => import('../features/enquiries/EnquiryDetailPage.jsx'))
-const LearnersPage = lazy(() => import('../features/learners/LearnersPage.jsx'))
-const LearnerDetailPage = lazy(() => import('../features/learners/LearnerDetailPage.jsx'))
-const CoursesPage = lazy(() => import('../features/courses/CoursesPage.jsx'))
-const UsersPage = lazy(() => import('../features/users/UsersPage.jsx'))
-const BillingPage = lazy(() => import('../features/billing/BillingPage.jsx'))
-const InvoiceDetailPage = lazy(() => import('../features/billing/InvoiceDetailPage.jsx'))
-const ReportsPage = lazy(() => import('../features/reports/ReportsPage.jsx'))
-const DebtorsPage = lazy(() => import('../features/reports/DebtorsPage.jsx'))
+const Dashboard = lazyPage(() => import('../features/dashboard/Dashboard.jsx'))
+const EnquiriesPage = lazyPage(() => import('../features/enquiries/EnquiriesPage.jsx'))
+const EnquiryDetailPage = lazyPage(() => import('../features/enquiries/EnquiryDetailPage.jsx'))
+const LearnersPage = lazyPage(() => import('../features/learners/LearnersPage.jsx'))
+const LearnerDetailPage = lazyPage(() => import('../features/learners/LearnerDetailPage.jsx'))
+const CoursesPage = lazyPage(() => import('../features/courses/CoursesPage.jsx'))
+const UsersPage = lazyPage(() => import('../features/users/UsersPage.jsx'))
+const BillingPage = lazyPage(() => import('../features/billing/BillingPage.jsx'))
+const InvoiceDetailPage = lazyPage(() => import('../features/billing/InvoiceDetailPage.jsx'))
+const ReportsPage = lazyPage(() => import('../features/reports/ReportsPage.jsx'))
+const DebtorsPage = lazyPage(() => import('../features/reports/DebtorsPage.jsx'))
 
 function OwnerOnly({ children }) {
   const { user } = useAuth()

@@ -6,8 +6,8 @@ from typing import Literal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from starlette.middleware.base import RequestResponseEndpoint
 
@@ -19,6 +19,7 @@ from app.core.errors import (
     register_error_handlers,
 )
 from app.core.settings import Settings
+from app.db.session import make_engine
 from app.modules.scheduling.auto import weekly_clock
 from app.routers import files, management, operations
 
@@ -37,11 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = None
         app.state.session_factory = None
         if settings.database_url is not None:
-            engine = create_engine(
-                settings.database_url.get_secret_value(),
-                pool_pre_ping=True,
-                hide_parameters=True,
-            )
+            engine = make_engine(settings.database_url.get_secret_value())
             app.state.session_factory = sessionmaker(
                 bind=engine, expire_on_commit=False
             )
@@ -57,6 +54,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="ThirdGear API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     register_error_handlers(app)
+    # Added first so it sits innermost: it then sees whole bodies and can skip small ones.
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)
 
     @app.middleware("http")
     async def attach_request_id(
@@ -81,6 +80,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
         expose_headers=["X-Request-ID", "Retry-After"],
+        # Browsers otherwise repeat the preflight request every ten minutes.
+        max_age=7200,
     )
 
     @app.get(

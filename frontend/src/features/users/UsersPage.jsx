@@ -5,6 +5,7 @@ import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
+import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 
@@ -18,6 +19,7 @@ export default function UsersPage() {
   const [learnerId, setLearnerId] = useState('')
   const [instructorId, setInstructorId] = useState('')
   const [formError, setFormError] = useState('')
+  const [provisionOpen, setProvisionOpen] = useState(false)
 
   const usersQuery = useQuery({
     queryKey: ['users'],
@@ -75,6 +77,7 @@ export default function UsersPage() {
           <h1>Users & roles</h1>
           <p>Provision staff, instructor, learner, and parent accounts (Owner only).</p>
         </div>
+        <Button variant="primary" onClick={() => setProvisionOpen(true)}>Provision account</Button>
       </div>
 
       <div className="management-grid">
@@ -178,10 +181,27 @@ export default function UsersPage() {
                   </td>
                 </tr>
               ))}
-            </tbody>
-          </table>
-        </Panel>
-      </div>
+            </SearchSelect>
+          )}
+          {role === 'instructor' && (
+            <SearchSelect label="Instructor profile" required value={instructorId} onChange={setInstructorId}>
+              <option value="">
+                {instructorsQuery.isPending
+                  ? 'Loading…'
+                  : unlinkedInstructors.length
+                    ? 'Choose a profile'
+                    : 'No profile without a login'}
+              </option>
+              {unlinkedInstructors.map((i) => (
+                <option key={i.id} value={i.id}>{i.name}</option>
+              ))}
+            </SearchSelect>
+          )}
+          <Button type="submit" variant="primary" disabled={createMutation.isPending}>
+            {createMutation.isPending ? 'Creating…' : 'Create account'}
+          </Button>
+        </form>
+      </SidePanel>
     </>
   )
 }
