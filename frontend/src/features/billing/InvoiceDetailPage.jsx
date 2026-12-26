@@ -65,7 +65,7 @@ export default function InvoiceDetailPage() {
       </div>
 
       <Panel title={data.name || 'Learner invoice'} description={`${data.course ? `${data.course} only · ` : ''}Invoice ID: ${invoice.id}`}>
-        {!registered && <p>No school GSTIN is configured, so this is not a tax invoice.</p>}
+        {!registered && <p className="panel-note">No school GSTIN is configured, so this is not a tax invoice.</p>}
         <dl className="detail-list">
           {registered && (
             <>
