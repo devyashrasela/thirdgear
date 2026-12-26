@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from secrets import randbelow, token_urlsafe
+from uuid import uuid4
 
 from fastapi import APIRouter, Header, Request, Response
 from sqlalchemy import select, text
@@ -20,8 +21,10 @@ from app.models import (
     now,
     public,
 )
-from app.modules.licences.rules import compute_licence_dates
+from app.modules.finance.gst import included_gst
+from app.modules.licences.rules import compute_licence_dates, merge_licence
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
+from app.modules.scheduling.service import extra_lesson_paise
 from app.schemas import (
     Account,
     AssistanceRequest,
@@ -43,9 +46,10 @@ from app.schemas import (
     UserUpdate,
 )
 from app.security import (
-    ACCESS_TOKEN_LIFETIME,
+    SESSION_LIFETIME,
     Current,
     actor,
+    authenticate,
     channel,
     get,
     issue,
@@ -59,6 +63,8 @@ router = APIRouter(tags=["School"])
 GOVERNMENT_FEE_PAISE = {"Car + Licence": 100_000}
 SESSION_COOKIE = "thirdgear_session"
 SESSION_COOKIE_PATH = "/api/v1/auth"
+# Marks the enquiry row behind a direct enrolment, so it is not counted as a lead.
+DIRECT_SOURCE = "direct"
 TELEGRAM_CODE_LIFETIME = timedelta(minutes=5)
 VOICE_CODE_LIFETIMES = {
     "1h": timedelta(hours=1),
@@ -118,12 +124,13 @@ def login(body: Login, request: Request, response: Response, db: DbSession):
         "INVALID_LOGIN",
         "Check your email and password.",
     )
-    token = issue(request, user)
+    session_id = str(uuid4())
+    token = issue(request, user, sid=session_id)
     settings = request.app.state.settings
     response.set_cookie(
         SESSION_COOKIE,
-        token,
-        max_age=int(ACCESS_TOKEN_LIFETIME.total_seconds()),
+        issue(request, user, SESSION_LIFETIME, sid=session_id, use="session"),
+        max_age=int(SESSION_LIFETIME.total_seconds()),
         path=SESSION_COOKIE_PATH,
         httponly=True,
         secure=settings.app_env != "development" or settings.web_origin.scheme == "https",
@@ -135,9 +142,10 @@ def login(body: Login, request: Request, response: Response, db: DbSession):
 
 @router.get("/auth/session", operation_id="getBrowserSession")
 def browser_session(request: Request, response: Response, db: DbSession):
-    token = request.cookies.get(SESSION_COOKIE)
-    require(token, 401, "UNAUTHENTICATED", "Please sign in again.")
-    user = actor(request, db, authorization=f"Bearer {token}")
+    cookie = request.cookies.get(SESSION_COOKIE)
+    require(cookie, 401, "UNAUTHENTICATED", "Please sign in again.")
+    user = authenticate(request, db, cookie, session=True)
+    token = issue(request, user, sid=request.state.claims["sid"])
     response.headers["Cache-Control"] = "no-store"
     return {"access_token": token, "token_type": "bearer", "user": public(user)}
 
@@ -149,7 +157,8 @@ def me(user: Current):
 
 @router.post("/auth/logout")
 def logout(request: Request, response: Response, user: Current, db: DbSession):
-    db.add(Revoked(token_id=request.state.claims["jti"]))
+    claims = request.state.claims
+    db.add(Revoked(token_id=claims.get("sid") or claims["jti"]))
     db.commit()
     response.delete_cookie(SESSION_COOKIE, path=SESSION_COOKIE_PATH)
     return {"status": "signed_out"}
@@ -267,6 +276,7 @@ def enquiries(db: DbSession, user: Current):
         select(Enquiry, Learner, Course)
         .join(Learner, Enquiry.learner_id == Learner.id)
         .join(Course, Enquiry.course_id == Course.id)
+        .where(Enquiry.source != DIRECT_SOURCE)
         .order_by(Enquiry.created_at.desc())
     )
     return {
@@ -320,14 +330,25 @@ def lead(
         db.flush()
         if body.learner_licence_issued_on:
             dates = compute_licence_dates(body.learner_licence_issued_on)
-            db.add(
-                Entry(
-                    kind="licence",
-                    learner_id=person.id,
-                    author=author,
-                    data={**{k: str(v) for k, v in dates.items()}, "stage": "learner_licence"},
-                )
+            case = db.scalar(
+                select(Entry)
+                .where(Entry.kind == "licence", Entry.learner_id == person.id)
+                .order_by(Entry.created_at.desc())
+                .limit(1)
             )
+            if case is None:
+                db.add(
+                    Entry(
+                        kind="licence",
+                        learner_id=person.id,
+                        author=author,
+                        data=merge_licence(None, dates),
+                    )
+                )
+            elif str(dates["issued_on"]) > case.data["expires_on"]:
+                # Only a newer licence replaces dates already on file; the office
+                # corrects mistakes through POST /licences.
+                case.data = merge_licence(case.data, dates)
         row = Enquiry(
             learner_id=person.id,
             course_id=body.course_id,
@@ -480,16 +501,16 @@ def trial(
 
 
 @router.post("/enquiries/{enquiry_id}/convert")
-def convert(enquiry_id: str, db: DbSession, user: Current):
+def convert(enquiry_id: str, request: Request, db: DbSession, user: Current):
     office(user)
     row = get(db, Enquiry, enquiry_id, True)
     existing = db.scalar(select(Enrollment).where(Enrollment.enquiry_id == row.id))
     if existing:
         return public(existing)
-    return save(db, enrol(db, user, row))
+    return save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
 
 
-def enrol(db, user, row) -> Enrollment:
+def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
     """Turn an enquiry into an enrollment and raise its course bill, without committing."""
     course_row = get(db, Course, row.course_id)
     require(
@@ -507,6 +528,8 @@ def enrol(db, user, row) -> Enrollment:
     db.add(en)
     db.flush()
     row.stage = "converted"
+    government = GOVERNMENT_FEE_PAISE.get(course_row.name, 0)
+    _, cgst, sgst = included_gst(course_row.fee_paise - government, gst_rate_percent)
     db.add(
         Entry(
             kind="charge",
@@ -514,8 +537,8 @@ def enrol(db, user, row) -> Enrollment:
             author=user.id,
             data={
                 "amount_paise": course_row.fee_paise,
-                "government_paise": GOVERNMENT_FEE_PAISE.get(course_row.name, 0),
-                "gst_paise": 0,
+                "government_paise": government,
+                "gst_paise": cgst + sgst,
                 "description": course_row.name,
                 "course_id": course_row.id,
                 "enrollment_id": en.id,
@@ -526,7 +549,9 @@ def enrol(db, user, row) -> Enrollment:
 
 
 @router.post("/learners/{learner_id}/enrol", status_code=201)
-def enrol_learner(learner_id: str, body: EnrolRequest, user: Current, db: DbSession):
+def enrol_learner(
+    learner_id: str, body: EnrolRequest, request: Request, user: Current, db: DbSession
+):
     """Enrol someone already on file, for a walk-in or a next course."""
     office(user)
     get(db, Learner, learner_id, True)
@@ -542,10 +567,25 @@ def enrol_learner(learner_id: str, body: EnrolRequest, user: Current, db: DbSess
         "ALREADY_ENROLLED",
         "This learner still has lessons left on that course.",
     )
-    row = Enquiry(learner_id=learner_id, course_id=body.course_id, source="walk-in")
-    db.add(row)
-    db.flush()
-    return save(db, enrol(db, user, row))
+    # An open enquiry for this course is a real conversion. Otherwise the
+    # enrolment still needs a row to hang from, which reports leave out.
+    row = next(
+        (
+            e
+            for e in db.scalars(
+                select(Enquiry).where(
+                    Enquiry.learner_id == learner_id, Enquiry.course_id == body.course_id
+                )
+            )
+            if e.stage not in ("converted", "lost")
+        ),
+        None,
+    )
+    if row is None:
+        row = Enquiry(learner_id=learner_id, course_id=body.course_id, source=DIRECT_SOURCE)
+        db.add(row)
+        db.flush()
+    return save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
 
 
 @router.post("/learners/{learner_id}/account", status_code=201)
@@ -629,6 +669,13 @@ def grant_parent(
             "EMAIL_EXISTS",
             "This email already belongs to a non-parent account.",
         )
+        require(
+            existing.learner_id in (None, learner_id),
+            409,
+            "PARENT_LINKED",
+            "This email already follows another learner. Use a different email, "
+            "or ask the owner to move that account.",
+        )
         existing.learner_id = learner_id
         existing.name = body.name
         existing.active = True
@@ -663,10 +710,12 @@ def enrollments(db: DbSession, user: Current):
     items = []
     for e in db.scalars(q):
         summary = credit_summary(db, e)
+        course_row = get(db, Course, e.course_id)
         items.append(
             {
                 **public(e),
-                "course": get(db, Course, e.course_id).name,
+                "course": course_row.name,
+                "extra_lesson_paise": extra_lesson_paise(course_row),
                 "name": get(db, Learner, e.learner_id).name,
                 "remaining": summary["remaining_unreserved"],
                 "credit_summary": summary,
@@ -683,9 +732,11 @@ def enrollment_detail(identifier: str, db: DbSession, user: Current):
     else:
         office(user)
     summary = credit_summary(db, en)
+    course_row = get(db, Course, en.course_id)
     return {
         **public(en),
-        "course": get(db, Course, en.course_id).name,
+        "course": course_row.name,
+        "extra_lesson_paise": extra_lesson_paise(course_row),
         "name": get(db, Learner, en.learner_id).name,
         "remaining": summary["remaining_unreserved"],
         "credit_summary": summary,

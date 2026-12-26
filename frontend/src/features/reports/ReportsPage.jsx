@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
-import { apiRequest } from '../../api/client.js'
+import { apiFetch, apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
@@ -9,7 +9,6 @@ import { formatInr, istDate } from '../../utils/format.js'
 import { MoreReports } from './MoreReports.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 
-const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1').replace(/\/$/, '')
 
 function formatRatio(numerator, denominator) {
   if (!denominator) return 'Unavailable'
@@ -47,9 +46,7 @@ export default function ReportsPage() {
     setExportError('')
     setExporting(true)
     try {
-      const response = await fetch(`${baseUrl}/reports/export?start=${start}&end=${end}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
+      const response = await apiFetch(`/reports/export?start=${start}&end=${end}`, { token })
       if (!response.ok) throw new Error('Could not export CSV.')
       const blob = await response.blob()
       const url = URL.createObjectURL(blob)

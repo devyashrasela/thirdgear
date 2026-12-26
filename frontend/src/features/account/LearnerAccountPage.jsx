@@ -5,7 +5,7 @@ import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
-import { formatIstDateTime } from '../../utils/format.js'
+import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
@@ -233,7 +233,7 @@ export default function LearnerAccountPage() {
         <Panel title="My enrollments" description={`${enrollments.length} enrollments`}>
           {enrollments.some((en) => !en.signed_at) && (
             <div className="stack-form">
-              <p>Enrolment form: I, {profile.name} ({profile.phone}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons cost ₹450 each. My documents are true.</p>
+              <p>Enrolment form: I, {profile.name} ({profile.phone}), join the course listed below. Lessons cancelled less than 3 hours ahead still count. Extra lessons are charged per lesson ({enrollments.filter((en) => !en.signed_at).map((en) => `${en.course} ${formatInr(en.extra_lesson_paise)}`).join(', ')}). My documents are true.</p>
               <label className="field">
                 <span>Type your full name to sign</span>
                 <input value={signature} onChange={(e) => setSignature(e.target.value)} autoComplete="name" />

@@ -5,7 +5,8 @@ import { formatIstTime, istDate } from '../../utils/format.js'
 // Free times for one day. `path` is any availability endpoint; the date is appended.
 export function SlotPicker({ path, onPick, busy = false, action = 'Book' }) {
   const [day, setDay] = useState(() => istDate(1))
-  const url = `${path}${path.includes('?') ? '&' : '?'}date=${day}`
+  const [womanOnly, setWomanOnly] = useState(false)
+  const url = `${path}${path.includes('?') ? '&' : '?'}date=${day}${womanOnly ? '&preference=female' : ''}`
   const slots = useApi(['slots', url], url, Boolean(day))
 
   return (
@@ -13,6 +14,10 @@ export function SlotPicker({ path, onPick, busy = false, action = 'Book' }) {
       <label className="field">
         <span>Date</span>
         <input type="date" min={istDate()} value={day} onChange={(e) => setDay(e.target.value)} />
+      </label>
+      <label className="checkbox-field">
+        <input type="checkbox" checked={womanOnly} onChange={(e) => setWomanOnly(e.target.checked)} />
+        <span>Woman instructor only</span>
       </label>
       {slots.data?.practice_vehicle && <p>Practice car: {slots.data.practice_vehicle}</p>}
       {slots.isFetching && <p role="status">Looking for free times…</p>}

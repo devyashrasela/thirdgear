@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
-import { formatIstDateTime } from '../../utils/format.js'
+import { formatInr, formatIstDateTime } from '../../utils/format.js'
 import { BookingCard, isActive } from './BookingCard.jsx'
 import { SlotPicker } from './SlotPicker.jsx'
 
@@ -55,7 +55,7 @@ export default function LearnerLessonsPage() {
           {!current ? (
             <Feedback title="No course yet">Ask reception to enrol you.</Feedback>
           ) : current.remaining <= 0 ? (
-            <Feedback title="All lessons booked">Reception can add an extra lesson for ₹450.</Feedback>
+            <Feedback title="All lessons booked">Reception can add an extra lesson for {formatInr(current.extra_lesson_paise)}.</Feedback>
           ) : (
             <>
               <div className="stack-form">

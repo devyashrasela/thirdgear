@@ -32,7 +32,7 @@ export default function InvoiceDetailPage() {
 
   const invoice = invoiceQuery.data
   const data = invoice.data ?? {}
-  const government = (data.charges ?? []).reduce((sum, c) => sum + (c.data?.amount_paise ? c.data.government_paise ?? 0 : 0), 0)
+  const tax = data.tax ?? {}
 
   return (
     <>
@@ -53,9 +53,12 @@ export default function InvoiceDetailPage() {
 
       <Panel title={data.name || 'Learner invoice'} description={`Invoice ID: ${invoice.id}`}>
         <dl className="detail-list">
-          <div><dt>Total charged</dt><dd><strong>{formatInr(data.charged_paise)}</strong></dd></div>
-          <div><dt>School fees</dt><dd>{formatInr((data.charged_paise ?? 0) - government)}</dd></div>
-          <div><dt>Government licence fees (included)</dt><dd>{formatInr(government)}</dd></div>
+          <div><dt>School GSTIN</dt><dd>{tax.gstin || 'Not set'}</dd></div>
+          <div><dt>School fees, taxable value</dt><dd>{formatInr(tax.taxable_paise)}</dd></div>
+          <div><dt>CGST ({tax.rate_percent / 2}%)</dt><dd>{formatInr(tax.cgst_paise)}</dd></div>
+          <div><dt>SGST ({tax.rate_percent / 2}%)</dt><dd>{formatInr(tax.sgst_paise)}</dd></div>
+          <div><dt>Government licence fees (no GST)</dt><dd>{formatInr(tax.government_paise)}</dd></div>
+          <div><dt>Total charged, GST included</dt><dd><strong>{formatInr(data.charged_paise)}</strong></dd></div>
           <div><dt>Total paid</dt><dd><strong>{formatInr(data.paid_paise)}</strong></dd></div>
           <div><dt>Balance due</dt><dd><strong>{formatInr(data.due_paise)}</strong></dd></div>
         </dl>

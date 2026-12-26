@@ -1,9 +1,12 @@
 export function formatInr(paise) {
   if (typeof paise !== 'number') return '—'
+  // Paise are shown only when there are some, as on GST lines.
+  const digits = paise % 100 === 0 ? 0 : 2
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   }).format(paise / 100)
 }
 

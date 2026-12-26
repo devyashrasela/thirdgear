@@ -42,8 +42,10 @@ from app.modules.scheduling.service import (
     complete_booking_tx,
     course_for_booking,
     create_booking_tx,
+    driving_test_rules,
     move_booking_tx,
     replacement_vehicle,
+    require_test_date,
     run_idempotent,
     search_availability,
 )
@@ -123,18 +125,18 @@ def availability(
 @router.get("/schedule")
 @router.get("/bookings")
 def bookings(db: DbSession, user: Current):
-    return {"items": [describe(db, r) for r in db.scalars(roster(db, user))]}
+    return {"items": [describe(db, r, viewer=user) for r in db.scalars(roster(db, user))]}
 
 
 @router.get("/bookings/{booking_id}")
 def detail(booking_id: str, db: DbSession, user: Current):
     row = db.scalar(roster(db, user).where(Booking.id == booking_id))
     require(row, 404, "NOT_FOUND", "Booking not found.")
-    return describe(db, row)
+    return describe(db, row, viewer=user)
 
 
 @router.post("/bookings", status_code=201, operation_id="createBooking")
-def reserve(body: Book, db: DbSession, user: Current, key: Key):
+def reserve(body: Book, request: Request, db: DbSession, user: Current, key: Key):
     return run_idempotent(
         db,
         actor_id=user.id,
@@ -143,6 +145,7 @@ def reserve(body: Book, db: DbSession, user: Current, key: Key):
         work=lambda: create_booking_tx(
             db,
             user=user,
+            gst_rate_percent=request.app.state.settings.gst_rate_percent,
             enrollment_id=body.enrollment_id,
             slot_id=body.slot_id,
             pickup_requested=body.pickup_requested,
@@ -411,10 +414,19 @@ def list_incidents(db: DbSession, user: Current):
     )
     items = []
     for entry in incidents:
+        if user.role == "instructor" and entry.data.get("changes"):
+            # Learner phones reach instructors only on their own pickup lessons.
+            changes = [
+                {k: v for k, v in change.items() if k != "learner_phone"}
+                for change in entry.data["changes"]
+            ]
+            record = {**public(entry), "data": {**entry.data, "changes": changes}}
+        else:
+            record = public(entry)
         affected = [
             public(b) for b in stranded if b.vehicle_id == entry.vehicle_id
         ]
-        items.append({**public(entry), "affected_bookings": affected})
+        items.append({**record, "affected_bookings": affected})
     return {"items": items}
 
 
@@ -720,9 +732,19 @@ def get_instructor_pay_report(
 
 
 @router.get("/bookings/{booking_id}/slots", operation_id="listReplacementSlots")
-def replacement_slots(booking_id: str, date: date, db: DbSession, user: Current):
+def replacement_slots(
+    booking_id: str,
+    date: date,
+    db: DbSession,
+    user: Current,
+    preference: str | None = None,
+):
     row = db.scalar(roster(db, user).where(Booking.id == booking_id))
     require(row, 404, "NOT_FOUND", "Booking not found.")
+    car_id = None
+    if row.kind == "test":
+        case, car_id = driving_test_rules(db, row)
+        require_test_date(case, date)
     return {
         "slots": search_availability(
             db,
@@ -730,12 +752,20 @@ def replacement_slots(booking_id: str, date: date, db: DbSession, user: Current)
             course=course_for_booking(db, row),
             day=date,
             ignore_booking_id=row.id,
+            gender_preference=preference,
+            vehicle_id=car_id,
         )
     }
 
 
 @router.get("/enquiries/{enquiry_id}/slots", operation_id="listTrialSlots")
-def trial_slots(enquiry_id: str, date: date, db: DbSession, user: Current):
+def trial_slots(
+    enquiry_id: str,
+    date: date,
+    db: DbSession,
+    user: Current,
+    preference: str | None = None,
+):
     office(user)
     enquiry = get(db, Enquiry, enquiry_id)
     return {
@@ -744,6 +774,7 @@ def trial_slots(enquiry_id: str, date: date, db: DbSession, user: Current):
             learner_id=enquiry.learner_id,
             course=get(db, Course, enquiry.course_id),
             day=date,
+            gender_preference=preference,
         )
     }
 

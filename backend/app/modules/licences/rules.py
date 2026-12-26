@@ -30,6 +30,18 @@ def compute_licence_dates(
     }
 
 
+def merge_licence(existing: dict | None, dates: dict[str, date]) -> dict:
+    """Licence case data with new dates, keeping the learner's place in the pipeline.
+
+    A licence issued after the old one expired starts again, unless a test is booked.
+    """
+    fresh = {key: str(value) for key, value in dates.items()}
+    stage = (existing or {}).get("stage", "learner_licence")
+    if existing and stage != "booked" and fresh["issued_on"] > existing["expires_on"]:
+        stage = "learner_licence"
+    return {**(existing or {}), **fresh, "stage": stage}
+
+
 def expiry_alert_level(expires_on: date, *, today: date) -> str | None:
     """Return 'expired', '1d', '7d', '30d', or None based on days remaining."""
     days_remaining = (expires_on - today).days
