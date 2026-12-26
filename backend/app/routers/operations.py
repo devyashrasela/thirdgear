@@ -1304,6 +1304,16 @@ def create_learner_review(
     user: Current,
 ):
     require(user.role == "learner" and user.learner_id)
+    passed = any(
+        e.data.get("stage") == "passed"
+        or e.data.get("result") == "passed"
+        or any(past.get("stage") == "passed" for past in e.data.get("history", []))
+        for kind in ("licence", "attempt")
+        for e in db.scalars(
+            select(Entry).where(Entry.kind == kind, Entry.learner_id == user.learner_id)
+        )
+    )
+    require(passed, 409, "TEST_STATUS", "You can leave a review once you have passed your test.")
     entry = Entry(
         kind="review",
         learner_id=user.learner_id,

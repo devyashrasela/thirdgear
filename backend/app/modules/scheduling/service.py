@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.modules.finance.gst import included_gst
 from app.modules.fleet.papers import all_papers, due_dates
+from app.modules.licences import cases as licence_cases
 from app.modules.notifications.staff import booking_changed
 from app.modules.scheduling import grace
 from app.modules.scheduling.preferences import wants_woman
@@ -703,6 +704,8 @@ def move_booking_tx(
         "Ask reception to change your driving test.",
     )
     current = clock_now if clock_now is not None else now()
+    if row.kind == "test":
+        licence_cases.lock_licence(db, row.learner_id)
     if (
         user.role == "learner"
         and not can_learner_reschedule(row.starts_at, at=current, status=row.status)
@@ -763,6 +766,9 @@ def complete_booking_tx(
 ) -> dict[str, object]:
     """Mark a started scheduled lesson complete once with feedback."""
     row = get(db, Booking, booking_id, lock=True)
+    require(
+        row.kind != "test", 409, "TEST_STATUS", "Record the test result on Licences instead."
+    )
     require(
         row.status in ACTIVE_BOOKING_STATUSES,
         409,
@@ -872,9 +878,11 @@ def _release_test_attempt(db: Session, row: Booking) -> None:
     """Cancelling a test lets reception book another date."""
     for attempt in db.scalars(select(Entry).where(Entry.kind == "attempt")):
         if attempt.data.get("booking_id") == row.id and attempt.data.get("result") == "pending":
+            licence_cases.lock_licence(db, row.learner_id)
             attempt.data = {**attempt.data, "result": "cancelled"}
-            case = get(db, Entry, attempt.data["licence_id"])
-            case.data = {**case.data, "stage": "learner_licence"}
+            case = get(db, Entry, attempt.data["licence_id"], lock=True)
+            db.flush()
+            case.data = {**case.data, "stage": licence_cases.stage_from_attempts(db, case)}
 
 
 def practice_vehicle_id(db: Session, learner_id: str, vehicle_class: str) -> str | None:
@@ -938,11 +946,13 @@ def require_test_date(case: dict | None, starts_at: datetime | date) -> None:
     if case is None:
         return
     day = starts_at.astimezone(IST).date() if isinstance(starts_at, datetime) else starts_at
+    first, last = case["eligible_on"], case["expires_on"]
     require(
-        case["eligible_on"] <= str(day) <= case["expires_on"],
+        first <= str(day) <= last,
         409,
         "TEST_DATE",
-        f"Test dates run from {case['eligible_on']} to {case['expires_on']}.",
+        f"Test dates run from {date.fromisoformat(first):%d %b %Y}"
+        f" to {date.fromisoformat(last):%d %b %Y}.",
     )
 
 

@@ -5,8 +5,56 @@ from datetime import date
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
-from app.models import Booking, Entry
+from app.models import Booking, Entry, Vehicle
 from app.modules.scheduling.rules import IST
+
+
+def lock_licence(db: Session, learner_id: str) -> None:
+    """Serialise writers of one learner's licence.
+
+    Take it after any existing booking lock and before the licence row and resource locks.
+    """
+    db.execute(
+        text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),
+        {"s": "licence:" + learner_id},
+    )
+
+
+def attempts_on(db: Session, case: Entry) -> list[Entry]:
+    """Test attempts made on the licence now on file, oldest first."""
+    renewal = len(case.data.get("history", []))
+    rows = db.scalars(
+        select(Entry).where(Entry.kind == "attempt", Entry.learner_id == case.learner_id)
+    )
+    return sorted(
+        (
+            row
+            for row in rows
+            if row.data.get("licence_id") == case.id and row.data.get("renewal", 0) == renewal
+        ),
+        key=lambda row: (row.created_at, row.id),
+    )
+
+
+def passed_classes(db: Session, case: Entry) -> set[str]:
+    """Vehicle classes already passed on the licence now on file."""
+    classes = set()
+    for attempt in attempts_on(db, case):
+        if attempt.data.get("result") != "passed":
+            continue
+        booking = db.get(Booking, attempt.data["booking_id"])
+        if booking is not None:
+            classes.add(db.get(Vehicle, booking.vehicle_id).vehicle_class)
+    return classes
+
+
+def stage_from_attempts(db: Session, case: Entry) -> str:
+    """Where the learner stands once a pending test is withdrawn."""
+    results = [row.data.get("result") for row in attempts_on(db, case)]
+    if "pending" in results:
+        return "booked"
+    graded = [result for result in results if result in ("passed", "failed")]
+    return graded[-1] if graded else "learner_licence"
 
 
 def current_case(db: Session, learner_id: str) -> Entry | None:
@@ -15,10 +63,7 @@ def current_case(db: Session, learner_id: str) -> Entry | None:
     No database constraint keeps it to one per learner, so every writer must call
     this first: the advisory lock stops two of them both finding nothing.
     """
-    db.execute(
-        text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),
-        {"s": "licence:" + learner_id},
-    )
+    lock_licence(db, learner_id)
     return db.scalar(
         select(Entry)
         .where(Entry.kind == "licence", Entry.learner_id == learner_id)

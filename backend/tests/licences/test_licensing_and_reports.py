@@ -209,6 +209,15 @@ def test_expiring_licences_quizzes_reviews_and_instructor_pay() -> None:
     assert attempts.status_code == 200
     assert [row["id"] for row in attempts.json()["items"]] == [quiz_a.id]
 
+    db.add(
+        Entry(
+            kind="licence",
+            learner_id=learner.learner_id,
+            author=desk.id,
+            data={"stage": "passed"},
+        )
+    )
+
     # Reviews allowed for learner, denied for desk
     assert (
         client.post(

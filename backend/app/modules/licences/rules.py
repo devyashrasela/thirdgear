@@ -23,9 +23,12 @@ def compute_licence_dates(
     resolved_expiry = expires_on if expires_on is not None else add_months(issued_on, 6)
     if resolved_expiry <= issued_on:
         raise ValueError("Expiry date must be after issue date.")
+    eligible_on = issued_on + timedelta(days=30)
+    if resolved_expiry < eligible_on:
+        raise ValueError("Expiry date must be on or after the first day a test is allowed.")
     return {
         "issued_on": issued_on,
-        "eligible_on": issued_on + timedelta(days=30),
+        "eligible_on": eligible_on,
         "expires_on": resolved_expiry,
     }
 
@@ -34,13 +37,18 @@ def merge_licence(existing: dict | None, dates: dict[str, date]) -> dict:
     """Licence case data with new dates, keeping the learner's place in the pipeline.
 
     A licence issued after the old one expired starts again, unless a test is booked.
+    The old dates and stage are kept in ``history``.
     """
     fresh = {key: str(value) for key, value in dates.items()}
-    stage = (existing or {}).get("stage", "learner_licence")
-    expired_on = (existing or {}).get("expires_on")
+    old = existing or {}
+    stage = old.get("stage", "learner_licence")
+    expired_on = old.get("expires_on")
+    merged = {**old, **fresh, "stage": stage}
     if expired_on and stage != "booked" and fresh["issued_on"] > expired_on:
-        stage = "learner_licence"
-    return {**(existing or {}), **fresh, "stage": stage}
+        past = {key: old.get(key) for key in ("issued_on", "eligible_on", "expires_on")}
+        merged["history"] = [*old.get("history", []), {**past, "stage": stage}]
+        merged["stage"] = "learner_licence"
+    return merged
 
 
 def licence_reminder(data: dict, *, today: date) -> dict[str, object]:
