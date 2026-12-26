@@ -1,0 +1,176 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useParams } from 'react-router-dom'
+import { apiRequest } from '../../api/client.js'
+import { Button } from '../../components/Button.jsx'
+import { Feedback, PageLoading } from '../../components/Feedback.jsx'
+import { Panel } from '../../components/Panel.jsx'
+import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { formatIstDateTime } from '../../utils/format.js'
+import { useAuth } from '../auth/authContext.jsx'
+
+const DOCUMENT_KINDS = ['identity', 'address', 'photo']
+
+export default function LearnerDetailPage() {
+  const { learnerId } = useParams()
+  const { token } = useAuth()
+  const queryClient = useQueryClient()
+  const [pickup, setPickup] = useState(null)
+  const [statusMessage, setStatusMessage] = useState('')
+  const [errorMessage, setErrorMessage] = useState('')
+
+  const learnerQuery = useQuery({
+    queryKey: ['learners', learnerId],
+    queryFn: () => apiRequest(`/learners/${learnerId}`, { token }),
+    enabled: Boolean(token && learnerId),
+  })
+
+  const enrollmentsQuery = useQuery({
+    queryKey: ['enrollments'],
+    queryFn: () => apiRequest('/enrollments', { token }),
+    enabled: Boolean(token),
+  })
+
+  const updateMutation = useMutation({
+    mutationFn: (payload) =>
+      apiRequest(`/learners/${learnerId}`, { method: 'PATCH', token, body: payload }),
+    onSuccess: () => {
+      setErrorMessage('')
+      setStatusMessage('Learner profile updated.')
+      queryClient.invalidateQueries({ queryKey: ['learners'] })
+    },
+    onError: (err) => setErrorMessage(err.message || 'Update failed.'),
+  })
+
+  const docMutation = useMutation({
+    mutationFn: (kind) =>
+      apiRequest(`/learners/${learnerId}/documents/${kind}`, { method: 'PUT', token }),
+    onSuccess: () => {
+      setErrorMessage('')
+      setStatusMessage('Document checklist updated.')
+      queryClient.invalidateQueries({ queryKey: ['learners'] })
+    },
+    onError: (err) => setErrorMessage(err.message || 'Document update failed.'),
+  })
+
+  if (learnerQuery.isPending) return <PageLoading />
+  if (learnerQuery.isError) {
+    return <Feedback title="Couldn’t load learner" description={learnerQuery.error.message} action="Back to learners" to="/app/learners" />
+  }
+
+  const learner = learnerQuery.data
+  const learnerEnrollments = (enrollmentsQuery.data?.items ?? []).filter(
+    (e) => e.learner_id === learnerId,
+  )
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <h1>{learner.name}</h1>
+          <p>{learner.phone} · Pickup: {learner.pickup || 'Not set'}</p>
+        </div>
+        <Button to="/app/learners">All learners</Button>
+      </div>
+
+      {errorMessage && <p className="form-error" role="alert">{errorMessage}</p>}
+      {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
+
+      <div className="management-grid">
+        <Panel title="Profile & pickup" description="Update pickup area or licence status">
+          <form
+            className="stack-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              updateMutation.mutate({ pickup: (pickup ?? learner.pickup).trim() })
+            }}
+          >
+            <label className="field">
+              <span>Pickup area</span>
+              <input
+                value={pickup ?? learner.pickup}
+                onChange={(e) => setPickup(e.target.value)}
+                placeholder="Kothrud, Pune"
+              />
+            </label>
+            <div className="dashboard-actions">
+              <Button type="submit" variant="primary" disabled={updateMutation.isPending}>
+                Save pickup
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => updateMutation.mutate({ licence_holder: !learner.licence_holder })}
+                disabled={updateMutation.isPending}
+              >
+                {learner.licence_holder ? 'Mark as new learner' : 'Mark as licence holder'}
+              </Button>
+            </div>
+          </form>
+        </Panel>
+
+        <Panel title="Document checklist" description="Record verified physical/digital documents">
+          <div className="checklist">
+            {DOCUMENT_KINDS.map((kind) => {
+              const checkedAt = learner.documents?.[kind]
+              return (
+                <div className="attention-row" key={kind}>
+                  <div>
+                    <strong style={{ textTransform: 'capitalize' }}>{kind}</strong>
+                    <p>{checkedAt ? `Verified ${formatIstDateTime(checkedAt)}` : 'Pending verification'}</p>
+                  </div>
+                  <Button
+                    variant={checkedAt ? 'secondary' : 'primary'}
+                    onClick={() => docMutation.mutate(kind)}
+                    disabled={docMutation.isPending}
+                  >
+                    {checkedAt ? 'Re-verify' : 'Verify'}
+                  </Button>
+                </div>
+              )
+            })}
+          </div>
+        </Panel>
+
+        <Panel title="Enrollments & credits" description={`${learnerEnrollments.length} active or past enrollments`}>
+          {learnerEnrollments.length === 0 ? (
+            <Feedback title="No enrollments yet" description="Convert an enquiry to create an enrollment." />
+          ) : (
+            <table className="lesson-table">
+              <thead>
+                <tr>
+                  <th scope="col">Course</th>
+                  <th scope="col">Total</th>
+                  <th scope="col">Reserved</th>
+                  <th scope="col">Consumed</th>
+                  <th scope="col">Remaining</th>
+                </tr>
+              </thead>
+              <tbody>
+                {learnerEnrollments.map((en) => {
+                  const summary = en.credit_summary ?? {
+                    total: en.credits,
+                    reserved: 0,
+                    consumed: 0,
+                    remaining_unreserved: en.remaining,
+                  }
+                  return (
+                    <tr key={en.id}>
+                      <td>
+                        <strong>{en.course}</strong>
+                        <small>{en.signed_at ? `Acknowledged ${formatIstDateTime(en.signed_at)}` : 'Awaiting acknowledgement'}</small>
+                      </td>
+                      <td>{summary.total}</td>
+                      <td>{summary.reserved}</td>
+                      <td>{summary.consumed}</td>
+                      <td><StatusBadge tone="ok">{summary.remaining_unreserved}</StatusBadge></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          )}
+        </Panel>
+      </div>
+    </>
+  )
+}
