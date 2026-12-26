@@ -1,6 +1,7 @@
 import { Feedback } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { useApi } from '../../components/useAction.jsx'
+import { DashboardList } from './DashboardList.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
 
 // Staff alerts and lessons already moved off a broken-down car.
@@ -16,29 +17,37 @@ export function BreakdownAlerts() {
   if (!failed && !items.length && !moved.length) return null
 
   return (
-    <div className="dashboard-grid">
+    <>
       {failed && (
         <Panel title="Alerts">
           <Feedback title="Couldn’t load alerts" action="Try again" onAction={() => { alerts.refetch(); incidents.refetch() }} />
         </Panel>
       )}
       {items.length > 0 && (
-        <Panel title="Alerts" description="Last 14 days">
-          {items.slice(0, 5).map((a) => (
-            <div className="booking" key={a.id}><p>{a.message}</p><small>{formatIstDateTime(a.created_at)}</small></div>
-          ))}
+        <Panel className="dashboard-panel--list" title="Alerts" description="Last 14 days">
+          <DashboardList
+            items={items}
+            emptyMessage="No recent alerts."
+            renderItem={(a) => (
+              <div className="booking" key={a.id}><p>{a.message}</p><small>{formatIstDateTime(a.created_at)}</small></div>
+            )}
+          />
         </Panel>
       )}
       {moved.length > 0 && (
-        <Panel title="Moved after a breakdown" description="Upcoming lessons now in another car">
-          {moved.map((c) => (
-            <div className="booking" key={c.booking_id + c.from_vehicle}>
-              <strong>{c.learner_name} · {formatIstDateTime(c.starts_at)}</strong>
-              <p>{c.from_vehicle} → {c.to_vehicle}: {c.reason}</p>
-            </div>
-          ))}
+        <Panel className="dashboard-panel--list" title="Moved after a breakdown" description="Upcoming lessons now in another car">
+          <DashboardList
+            items={moved}
+            emptyMessage="No upcoming lessons have moved after a breakdown."
+            renderItem={(c) => (
+              <div className="booking" key={c.booking_id + c.from_vehicle}>
+                <strong>{c.learner_name} · {formatIstDateTime(c.starts_at)}</strong>
+                <p>{c.from_vehicle} → {c.to_vehicle}: {c.reason}</p>
+              </div>
+            )}
+          />
         </Panel>
       )}
-    </div>
+    </>
   )
 }
