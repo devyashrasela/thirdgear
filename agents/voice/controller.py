@@ -281,10 +281,7 @@ class CallController:
         if self.executing:
             self.speak("one_moment")
         elif self.caller_number:
-            try:
-                self.request_callback("Caller pressed 0 and asked the office to call back.")
-            except leads.InvalidPhoneError:  # a withheld or unreadable caller number
-                self.speak("llm_down")
+            self.request_callback("Caller pressed 0 and asked the office to call back.")
         else:
             self.speak("llm_down")
 
@@ -493,7 +490,7 @@ class CallController:
         course = self._courses.get(course_ref.strip().upper())
         if course is None:
             return "Call list_courses first and use one of its refs."
-        if len(name) > 250 or not any(c.isalpha() for c in name) or any(c in name for c in "[]<>{}_"):
+        if not name.strip() or any(c in name for c in "[]<>{}_"):
             return "Ask for the caller's name."
         own = not phone.strip()
         if own and not self.caller_number:
@@ -584,7 +581,7 @@ class CallController:
         self.workflow.propose_action(
             self.context(),
             action="request_callback",
-            arguments={"contact": number, "reason": reason.strip()[:250] or "Call back"},
+            arguments={"contact": number, "reason": reason.strip()[:500] or "Call back"},
             summary="Callback.",
         )
         contact = self._contact(number, own)

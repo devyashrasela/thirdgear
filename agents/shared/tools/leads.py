@@ -28,8 +28,6 @@ def normalize_phone(raw: str) -> str:
     digits = re.sub(r"[\s\-().]", "", text)
     if not re.fullmatch(r"\+?\d+", digits):
         raise InvalidPhoneError("Please give the phone number using digits only.")
-    # Hindi and Marathi keyboards type their own numerals.
-    digits = "".join(c if c == "+" else str(int(c)) for c in digits)
     if not digits.startswith("+"):
         if len(digits) == 11 and digits.startswith("0"):
             digits = digits[1:]
@@ -37,9 +35,6 @@ def normalize_phone(raw: str) -> str:
             digits = "+91" + digits
         elif len(digits) == 12 and digits.startswith("91"):
             digits = "+" + digits
-    # Indian mobiles are ten digits starting 6 to 9; nothing else can be called back.
-    if digits.startswith("+91") and not re.fullmatch(r"\+91[6-9]\d{9}", digits):
-        raise InvalidPhoneError("Please give a 10-digit mobile number.")
     if not re.fullmatch(r"\+[1-9]\d{7,14}", digits):
         raise InvalidPhoneError("Please give a 10-digit mobile number.")
     return digits
