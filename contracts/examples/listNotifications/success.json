@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "id": "55555555-5555-4555-8555-555555555501",
+      "learner_id": "66666666-6666-4666-8666-666666666601",
+      "dedupe": "reminder:59ab839f-a7fd-4048-91b0-757ff2880972:1",
+      "message": "Reminder: your driving lesson is scheduled for 04 Jan at 07:00 IST.",
+      "status": "pending",
+      "lease_until": null,
+      "created_at": "2026-12-26T08:00:00Z"
+    }
+  ]
+}

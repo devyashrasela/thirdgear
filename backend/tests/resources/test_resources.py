@@ -69,7 +69,10 @@ class InMemorySession:
         for criterion in getattr(stmt, "_where_criteria", ()):
             col_name = criterion.left.name
             val = criterion.right.value
-            rows = [r for r in rows if getattr(r, col_name) == val]
+            if getattr(criterion.operator, "__name__", "") == "in_op":
+                rows = [r for r in rows if getattr(r, col_name) in val]
+            else:
+                rows = [r for r in rows if getattr(r, col_name) == val]
         for order in getattr(stmt, "_order_by_clauses", ()):
             col_name = order.name
             rows.sort(key=lambda r: getattr(r, col_name))

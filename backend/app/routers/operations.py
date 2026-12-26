@@ -1,7 +1,8 @@
 from datetime import date, time
 from typing import Annotated
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core_deps import DbSession
@@ -12,6 +13,12 @@ from app.models import (
     Vehicle,
     now,
     public,
+)
+from app.modules.notifications.service import (
+    ack_notification,
+    claim_notifications,
+    list_notifications,
+    mark_notification_read,
 )
 from app.modules.resources.schemas import (
     InstructorUpdate,
@@ -36,10 +43,21 @@ from app.scheduling import (
     roster,
 )
 from app.schemas import Asset, Book, Change, Completion, Event, Incident, Teacher
-from app.security import Current, get, office, require
+from app.security import Current, channel, get, office, require
 
 router = APIRouter(tags=["Operations"])
 Key = Annotated[str, Header(alias="Idempotency-Key")]
+AgentKey = Annotated[str, Header(alias="X-Agent-Key")]
+
+
+class ClaimNotificationsRequest(BaseModel):
+    limit: int = Field(default=20, ge=1, le=100)
+    lease_seconds: int = Field(default=60, ge=10, le=600)
+
+
+class AckNotificationRequest(BaseModel):
+    delivered: bool
+    error: str | None = Field(default=None, max_length=250)
 
 
 def _validate_non_overlapping_shifts(shifts: list[list[str]]) -> None:
@@ -230,7 +248,10 @@ def create_vehicle_block(
     db.add(entry)
     candidates = db.scalars(
         select(Booking)
-        .where(Booking.vehicle_id == car.id, Booking.status == "scheduled")
+        .where(
+            Booking.vehicle_id == car.id,
+            Booking.status.in_(("scheduled", "in_progress")),
+        )
         .with_for_update()
     )
     affected = [
@@ -321,6 +342,76 @@ def disrupt(db, rows, message):
         notify(db, row, message)
 
 
+@router.get("/incidents", operation_id="listIncidents")
+def list_incidents(db: DbSession, user: Current):
+    require(user.role in ("owner", "receptionist", "instructor"))
+    incidents = db.scalars(select(Entry).where(Entry.kind == "incident"))
+    stranded = list(
+        db.scalars(select(Booking).where(Booking.status == "needs_reassignment"))
+    )
+    items = []
+    for entry in incidents:
+        affected = [
+            public(b) for b in stranded if b.vehicle_id == entry.vehicle_id
+        ]
+        items.append({**public(entry), "affected_bookings": affected})
+    return {"items": items}
+
+
+@router.get("/notifications", operation_id="listNotifications")
+def my_notifications(db: DbSession, user: Current):
+    if user.role in ("owner", "receptionist"):
+        return {"items": list_notifications(db)}
+    require(user.role == "learner" and user.learner_id)
+    return {"items": list_notifications(db, learner_id=user.learner_id)}
+
+
+@router.post("/notifications/{notification_id}/read", operation_id="markNotificationRead")
+def read_notification(notification_id: str, db: DbSession, user: Current):
+    return mark_notification_read(db, notification_id=notification_id, user=user)
+
+
+def _require_telegram_worker(request: Request, agent_key: str) -> None:
+    name = channel(request, agent_key)
+    require(name == "telegram", 403, "FORBIDDEN", "Telegram worker credential required.")
+
+
+@router.post("/agent/notifications/claim", operation_id="claimAgentNotifications")
+def agent_claim_notifications(
+    request: Request,
+    db: DbSession,
+    body: ClaimNotificationsRequest,
+    agent_key: AgentKey = "",
+):
+    _require_telegram_worker(request, agent_key)
+    return {
+        "items": claim_notifications(
+            db,
+            limit=body.limit,
+            lease_seconds=body.lease_seconds,
+        )
+    }
+
+
+@router.post(
+    "/agent/notifications/{notification_id}/ack",
+    operation_id="ackAgentNotification",
+)
+def agent_ack_notification(
+    request: Request,
+    notification_id: str,
+    body: AckNotificationRequest,
+    db: DbSession,
+    agent_key: AgentKey = "",
+):
+    _require_telegram_worker(request, agent_key)
+    return ack_notification(
+        db,
+        notification_id=notification_id,
+        delivered=body.delivered,
+    )
+
+
 @router.post("/vehicles/{vehicle_id}/incidents")
 def breakdown(vehicle_id: str, body: Incident, db: DbSession, user: Current):
     require(user.role in ("owner", "receptionist", "instructor"))
@@ -340,7 +431,7 @@ def breakdown(vehicle_id: str, body: Incident, db: DbSession, user: Current):
             .where(
                 Booking.vehicle_id == car.id,
                 Booking.ends_at > now(),
-                Booking.status == "scheduled",
+                Booking.status.in_(("scheduled", "in_progress")),
             )
             .with_for_update()
         ),
@@ -419,7 +510,7 @@ def absence(instructor_id: str, date: date, db: DbSession, user: Current):
                 select(Booking)
                 .where(
                     Booking.instructor_id == instructor_id,
-                    Booking.status == "scheduled",
+                    Booking.status.in_(("scheduled", "in_progress")),
                 )
                 .with_for_update()
             )
