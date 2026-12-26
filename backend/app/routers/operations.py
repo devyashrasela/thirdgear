@@ -44,6 +44,7 @@ from app.modules.scheduling.service import (
     create_booking_tx,
     driving_test_rules,
     move_booking_tx,
+    replacement_instructor,
     replacement_vehicle,
     require_test_date,
     run_idempotent,
@@ -398,11 +399,36 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
     return changes
 
 
-def disrupt(db, rows, message):
-    for row in rows:
-        row.status = "needs_reassignment"
+def cover_absence(db, rows) -> dict[str, int]:
+    """Hand each lesson of an absent instructor to a free colleague and tell the learner.
+
+    Time and car stay the same. Lessons nobody can take are flagged for reception.
+    """
+    moved = flagged = 0
+    for row in list(rows):
+        new = replacement_instructor(db, row)
+        when = f"{row.starts_at.astimezone(IST):%d %b at %H:%M} IST"
         row.version += 1
-        notify(db, row, message)
+        if new:
+            row.instructor_id = new.id
+            row.status = "scheduled"
+            db.flush()
+            moved += 1
+            notify(
+                db,
+                row,
+                f"Your instructor is away. Your {when} lesson is now with {new.name}, "
+                "same time and car.",
+            )
+        else:
+            row.status = "needs_reassignment"
+            flagged += 1
+            notify(
+                db,
+                row,
+                f"Your instructor is away for your {when} lesson. Reception is arranging a replacement.",
+            )
+    return {"reassigned": moved, "needs_reassignment": flagged}
 
 
 @router.get("/incidents", operation_id="listIncidents")
@@ -629,7 +655,8 @@ def absence(instructor_id: str, date: date, db: DbSession, user: Current):
                 data={"date": str(date)},
             )
         )
-    disrupt(
+    db.flush()
+    covered = cover_absence(
         db,
         (
             b
@@ -639,14 +666,14 @@ def absence(instructor_id: str, date: date, db: DbSession, user: Current):
                     Booking.instructor_id == instructor_id,
                     Booking.status.in_(("scheduled", "in_progress")),
                 )
+                .order_by(Booking.starts_at)
                 .with_for_update()
             )
             if b.starts_at.astimezone(IST).date() == date
         ),
-        "Your instructor is absent. Reception will update the timetable.",
     )
     db.commit()
-    return {"status": "recorded"}
+    return {"status": "recorded", **covered}
 
 
 @router.get("/licences/expiring", operation_id="listExpiringLicences")

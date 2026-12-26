@@ -104,15 +104,22 @@ def invoice(learner_id:str,request:Request,user:Current,db:DbSession,idempotency
         from fastapi.encoders import jsonable_encoder
         account=balance(db,learner_id)
         require(account["charges"] or account["payments"],422,"NOTHING_TO_INVOICE","There is nothing to bill yet.")
-        return public(record(db,user,"invoice",jsonable_encoder({"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
+        numbering=next_invoice_number(db)
+        return public(record(db,user,"invoice",jsonable_encoder({**numbering,"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
     return once(db,user.id,idempotency_key,["invoice",learner_id],work)
+
+def next_invoice_number(db):
+    """A running invoice number. The lock is held until commit, so two cannot share one."""
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),{"s":"invoice-number"})
+    sequence=max((row.data.get("sequence",0) for row in entries(db,"invoice")),default=0)+1
+    return {"sequence":sequence,"number":f"TG-{sequence:05d}"}
 
 def invoice_tax(request,charges):
     settings=request.app.state.settings
     return tax_summary(charges,rate_percent=settings.gst_rate_percent,gstin=settings.school_gstin)
 
 def invoice_list(db,learner_id):
-    return {"items":[{"id":row.id,"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",learner_id)]}
+    return {"items":[{"id":row.id,"number":row.data.get("number"),"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",learner_id)]}
 
 @router.get("/learners/{learner_id}/invoices",operation_id="listLearnerInvoices")
 def learner_invoices(learner_id:str,db:DbSession,user:Current):

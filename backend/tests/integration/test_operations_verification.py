@@ -288,6 +288,38 @@ def test_instructor_sickness_disrupts_and_allows_free_cancellation() -> None:
     assert credit_summary(db, enrollment)["consumed"] == 0
 
 
+@pytest.mark.parametrize(
+    ("away", "cover", "moved"),
+    [("male", "female", 1), ("female", "female", 1), ("female", "male", 0)],
+)
+def test_sick_instructor_lessons_go_to_a_suitable_colleague(away, cover, moved) -> None:
+    db = InMemorySession()
+    day, _learner, learner_user, desk, enrollment, inst, car7, _car2 = seed_scenario(db)
+    inst.gender = away
+    other = Instructor(
+        id=str(uuid4()), name="Zoya", qualification="both", gender=cover, shifts=inst.shifts
+    )
+    db.add(other)
+    start = datetime.combine(day, time(7, 0), tzinfo=IST)
+    booked = create_booking_tx(
+        db,
+        user=learner_user,
+        enrollment_id=enrollment.id,
+        slot_id=slot_id_for(start, inst.id, car7.id),
+        clock_now=start - timedelta(hours=10),
+    )
+    app, client = make_app_and_client(db)
+    res = client.post(
+        f"/api/v1/instructors/{inst.id}/absences",
+        params={"date": str(day)},
+        headers=auth_headers(app, desk),
+    )
+    assert res.json()["reassigned"] == moved
+    booking = db.get(Booking, booked["id"])
+    assert booking.instructor_id == (other.id if moved else inst.id)
+    assert booking.status == ("scheduled" if moved else "needs_reassignment")
+
+
 def test_failed_move_and_exact_180_minute_boundary() -> None:
     db = InMemorySession()
     day, _learner, learner_user, _desk, enrollment, inst, car7, _car2 = seed_scenario(db)

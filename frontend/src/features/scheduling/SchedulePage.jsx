@@ -85,7 +85,7 @@ function Absence({ run, busy }) {
         className="stack-form"
         onSubmit={(e) => {
           e.preventDefault()
-          run({ path: `/instructors/${id}/absences?date=${day}`, done: 'Absence recorded and learners notified.' })
+          run({ path: `/instructors/${id}/absences?date=${day}`, done: 'Absence recorded. Lessons moved to free instructors where possible and learners notified.' })
         }}
       >
         <SearchSelect label="Instructor" required value={id} onChange={setId}>
