@@ -1,0 +1,20 @@
+.profile-identity { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.profile-identity h1 { overflow-wrap: anywhere; }
+.profile-avatar { flex: none; width: 52px; height: 52px; font-size: 1rem; }
+.stat .stat-text { font-size: 20px; line-height: 34px; }
+.profile-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }
+.profile-tabs button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); padding: 10px 14px; font: inherit; font-size: .875rem; font-weight: 550; cursor: pointer; }
+.profile-tabs button[aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
+.profile-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.profile-stack { display: grid; gap: 16px; min-width: 0; }
+.profile-narrow { max-width: 620px; }
+.enrollment { padding: 14px 16px; border-top: 1px solid var(--border); }
+.enrollment-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.enrollment-head small { display: block; margin-top: 3px; }
+.credit-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 12px 0; border: 1px solid var(--border); border-radius: 8px; text-align: center; }
+.credit-grid > div { padding: 8px 4px; }
+.credit-grid > div + div { border-left: 1px solid var(--border); }
+.credit-grid dt { color: var(--muted); font-size: .72rem; }
+.credit-grid dd { margin: 2px 0 0; font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.enrollment .signing-link { margin-top: 0; }
+@media (max-width: 900px) { .profile-columns { grid-template-columns: minmax(0, 1fr); } }
