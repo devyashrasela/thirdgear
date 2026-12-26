@@ -703,6 +703,17 @@ def list_expiring_licences(
     # Opening the office dashboard is enough to remind learners, with no worker running.
     _queue_reminders(request, db, background)
     today = now().astimezone(IST).date()
+    # Learners no reminder can reach: the office has to phone them.
+    logins = {
+        u.id: u.learner_id
+        for u in db.scalars(select(User).where(User.role == "learner"))
+        if u.active and u.learner_id
+    }
+    on_telegram = {
+        logins.get(link.user_id)
+        for link in db.scalars(select(Link).where(Link.channel == "telegram"))
+    }
+    emailed = set(logins.values()) if email_configured(request.app.state.settings) else set()
     items = []
     for entry in db.scalars(select(Entry).where(Entry.kind == "licence")):
         raw_expiry = entry.data.get("expires_on")
@@ -719,6 +730,8 @@ def list_expiring_licences(
             {
                 **public(entry),
                 "learner_name": learner.name if learner else "Learner",
+                "learner_phone": learner.phone if learner else None,
+                "no_outreach": entry.learner_id not in emailed | on_telegram,
                 "days_remaining": (expires_on - today).days,
                 "alert_level": level,
             }

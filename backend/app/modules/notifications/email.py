@@ -2,7 +2,7 @@
 
 import logging
 import smtplib
-from datetime import timedelta
+from datetime import datetime, timedelta
 from email.message import EmailMessage
 
 from sqlalchemy import select
@@ -10,7 +10,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
-from app.models import Action, Booking, Notice, User, now
+from app.models import Action, Booking, Entry, Notice, User, now
+from app.modules.licences.rules import licence_reminder
+from app.modules.scheduling.rules import IST
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +20,9 @@ logger = logging.getLogger(__name__)
 REMINDER_PREFIXES = ("reminder:", "licence:")
 # Older notices stay unsent, so switching email on does not flush a backlog.
 MAX_AGE = timedelta(hours=24)
+# A licence alert stays worth sending while its warning tier still applies, so a
+# longer mail outage does not lose it.
+LICENCE_MAX_AGE = timedelta(days=30)
 
 
 def email_configured(settings: Settings) -> bool:
@@ -41,7 +46,16 @@ def send_email(settings: Settings, to: str, subject: str, body: str) -> None:
 
 
 def _still_current(db: Session, notice: Notice) -> bool:
-    """A reminder for a lesson since moved, cancelled or started is not worth sending."""
+    """Skip a lesson since moved, cancelled or started, and an outdated licence warning."""
+    if notice.dedupe.startswith("licence:"):
+        _, case_id, expires_on, level = notice.dedupe.split(":")
+        case = db.get(Entry, case_id)
+        today = datetime.now(IST).date()
+        return bool(
+            case
+            and case.data.get("expires_on") == expires_on
+            and licence_reminder(case.data, today=today)["alert_level"] == level
+        )
     if not notice.dedupe.startswith("reminder:"):
         return True
     _, booking_id, version = notice.dedupe.split(":")
@@ -64,12 +78,13 @@ def send_due_emails(db: Session, settings: Settings) -> int:
         if user.active and user.learner_id
     }
     claimed = set(db.scalars(select(Action.scope).where(Action.digest == "email")))
-    cutoff = now() - MAX_AGE
+    current = now()
     due = [
         notice
         for notice in db.scalars(select(Notice))
         if notice.dedupe.startswith(REMINDER_PREFIXES)
-        and notice.created_at >= cutoff
+        and notice.created_at
+        >= current - (LICENCE_MAX_AGE if notice.dedupe.startswith("licence:") else MAX_AGE)
         and notice.learner_id in addresses
         and f"email:{notice.id}" not in claimed
         and _still_current(db, notice)

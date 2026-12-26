@@ -7,7 +7,7 @@ from app.core.settings import Settings
 from app.db.session import get_session
 from app.jobs.reminders import enqueue_lesson_reminders
 from app.main import create_app
-from app.models import Booking, Entry, Notice, Revoked, User, Vehicle
+from app.models import Booking, Entry, Link, Notice, Revoked, User, Vehicle
 from app.modules.notifications.service import claim_notifications
 from app.modules.scheduling.rules import IST
 from app.security import issue, passwords
@@ -57,7 +57,11 @@ class InMemorySession:
         for criterion in getattr(stmt, "_where_criteria", ()):
             col_name = criterion.left.name
             val = criterion.right.value
-            rows = [r for r in rows if getattr(r, col_name) == val]
+            many = getattr(criterion.operator, "__name__", "") == "in_op"
+            rows = [
+                r for r in rows
+                if (getattr(r, col_name) in val if many else getattr(r, col_name) == val)
+            ]
         for order in getattr(stmt, "_order_by_clauses", ()):
             col_name = order.name
             rows.sort(key=lambda r: getattr(r, col_name))
@@ -176,7 +180,9 @@ def test_notifications_scoping_and_telegram_claim_ack_flow() -> None:
         message="Your lesson is booked.",
         status="pending",
     )
-    for obj in (learner_a, learner_b, notice):
+    # Only learners with a linked chat are leased to the worker.
+    link = Link(channel="telegram", external="4242", user_id=learner_a.id)
+    for obj in (learner_a, learner_b, notice, link):
         db.add(obj)
     db.commit()
 
