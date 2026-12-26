@@ -11,6 +11,8 @@ from app.models import Entry, Vehicle
 # Not imported from scheduling, whose package imports this module.
 IST = ZoneInfo("Asia/Kolkata")
 KIND = "vehicle_papers"
+# This many breakdowns in the period marks a car as repeatedly failing.
+REPEAT_BREAKDOWNS = 2
 FIELDS = (
     "puc_due",
     "fitness_due",
@@ -51,8 +53,8 @@ def due_dates(car: Vehicle, papers: dict) -> list[tuple[str, date]]:
     return [(what, due) for what, due in dates if due]
 
 
-def cost_day(entry: Entry) -> date:
-    """The day money was spent, which may be before it was typed in."""
+def entry_day(entry: Entry) -> date:
+    """The day a cost, fine or breakdown happened, which may be before it was typed in."""
     raw = entry.data.get("occurred_at")
     when = datetime.fromisoformat(raw) if raw else entry.created_at
     if when.tzinfo is None:

@@ -23,7 +23,14 @@ from app.models import (
     now,
     public,
 )
-from app.modules.fleet.papers import FIELDS, all_papers, cost_day, due_dates, save_papers
+from app.modules.fleet.papers import (
+    FIELDS,
+    REPEAT_BREAKDOWNS,
+    all_papers,
+    due_dates,
+    entry_day,
+    save_papers,
+)
 from app.modules.fleet.fines import (
     SWAP_KIND,
     drove,
@@ -597,7 +604,7 @@ def list_incidents(db: DbSession, user: Current):
     require(user.role in ("owner", "receptionist", "instructor"))
     incidents = sorted(
         db.scalars(select(Entry).where(Entry.kind == "incident")),
-        key=lambda e: (e.created_at, e.id),
+        key=lambda e: (entry_day(e), e.created_at, e.id),
         reverse=True,
     )
     stranded = _stranded(db)
@@ -735,6 +742,12 @@ def breakdown(
     key: OptionalKey = None,
 ):
     require(user.role in ("owner", "receptionist", "instructor"))
+    require(
+        body.occurred_at is None or body.occurred_at <= now(),
+        422,
+        "INVALID_DATE",
+        "A breakdown cannot be in the future.",
+    )
 
     def work():
         lock_vehicle_class(db, get(db, Vehicle, vehicle_id).vehicle_class)
@@ -757,7 +770,11 @@ def breakdown(
             kind="incident",
             vehicle_id=car.id,
             author=user.id,
-            data={"reason": body.reason, "status": "open"},
+            data={
+                "reason": body.reason,
+                "status": "open",
+                "occurred_at": (body.occurred_at or now()).isoformat(),
+            },
         )
         db.add(incident)
         db.flush()
@@ -791,7 +808,7 @@ def breakdown(
             db,
             actor_id=user.id,
             key=key,
-            payload=["breakdown", vehicle_id, body.reason],
+            payload=["breakdown", vehicle_id, body.model_dump()],
             work=work,
         )
     else:
@@ -832,9 +849,9 @@ def list_vehicle_costs(
         for row in db.scalars(
             select(Entry).where(Entry.kind == "costs", Entry.vehicle_id == vehicle_id)
         )
-        if (start is None or cost_day(row) >= start) and (end is None or cost_day(row) <= end)
+        if (start is None or entry_day(row) >= start) and (end is None or entry_day(row) <= end)
     ]
-    rows.sort(key=lambda row: (cost_day(row), row.created_at, row.id), reverse=True)
+    rows.sort(key=lambda row: (entry_day(row), row.created_at, row.id), reverse=True)
     total_paise = sum(int(row.data.get("amount_paise", 0)) for row in rows)
     return {"items": [public(row) for row in rows], "total_paise": total_paise}
 
@@ -845,7 +862,7 @@ def list_vehicle_fines(vehicle_id: str, db: DbSession, user: Current):
     get(db, Vehicle, vehicle_id)
     rows = sorted(
         db.scalars(select(Entry).where(Entry.kind == "fines", Entry.vehicle_id == vehicle_id)),
-        key=lambda row: (cost_day(row), row.created_at, row.id),
+        key=lambda row: (entry_day(row), row.created_at, row.id),
         reverse=True,
     )
     return {"items": [fine_view(db, row) for row in rows]}
@@ -1187,6 +1204,8 @@ def fleet_summary(db: DbSession, user: Current):
     for car in sorted(db.scalars(select(Vehicle)), key=lambda v: (len(v.label), v.label)):
         mine = [e for e in entries if e.vehicle_id == car.id]
         incidents = [e for e in mine if e.kind == "incident"]
+        # The last 90 IST calendar days, today included.
+        recent = sum(0 <= (today - entry_day(e)).days < 90 for e in incidents)
         item = {
             **public(car),
             "due": [
@@ -1195,7 +1214,8 @@ def fleet_summary(db: DbSession, user: Current):
                 if (due - today).days <= 30
             ],
             "breakdowns": len(incidents),
-            "breakdowns_90d": sum((now() - e.created_at).days <= 90 for e in incidents),
+            "breakdowns_90d": recent,
+            "repeat_breakdowns": recent >= REPEAT_BREAKDOWNS,
             "open_incident_id": next(
                 (e.id for e in incidents if e.data.get("status") == "open"), None
             ),

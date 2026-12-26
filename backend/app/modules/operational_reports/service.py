@@ -1,11 +1,13 @@
 """Operational analytics and instructor pay services (B07)."""
 
+from collections import Counter
 from datetime import date, datetime, time
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Booking, Entry, Instructor
+from app.modules.fleet.papers import entry_day
 from app.modules.scheduling.rules import IST
 from app.security import require
 
@@ -86,11 +88,13 @@ def operational_metrics(
     stranded_bookings = len(
         list(db.scalars(select(Booking).where(Booking.status == "needs_reassignment")))
     )
-    active_incidents = sum(
-        1
+    incidents = [
+        entry
         for entry in db.scalars(select(Entry).where(Entry.kind == "incident"))
-        if entry.data.get("status") == "open"
-    )
+        if start <= entry_day(entry) < end
+    ]
+    active_incidents = sum(1 for entry in incidents if entry.data.get("status") == "open")
+    by_vehicle = Counter(entry.vehicle_id for entry in incidents)
 
     first_attempts_by_learner: dict[str, Entry] = {}
     attempts = sorted(
@@ -116,6 +120,7 @@ def operational_metrics(
         "completed_lessons": completed_lessons,
         "taught_minutes": taught_minutes,
         "active_incidents": active_incidents,
+        "breakdowns_by_vehicle": dict(by_vehicle.most_common()),
         "stranded_bookings": stranded_bookings,
         "first_attempts": first_attempts,
         "first_passes": first_passes,

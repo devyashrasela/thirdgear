@@ -319,3 +319,31 @@ def test_fine_matching_review_and_reporting() -> None:
     today = datetime.now(IST).date()
     report = client.get(f"/api/v1/reports/summary?start={today - timedelta(days=1)}&end={today}", headers=hdr).json()
     assert report["fines"] == {"count": 2, "total_paise": 100100, "unassigned": 1, "by_vehicle": {"Car 4": 100100}}
+
+
+def test_breakdown_frequency_uses_the_day_it_happened() -> None:
+    db = InMemorySession()
+    app, client = make_app_and_client(db)
+    owner = User(id=str(uuid4()), email="o@x.test", name="Owner", password_hash="x", role="owner", active=True)
+    calm = Vehicle(id=str(uuid4()), label="Car 1", vehicle_class="car", status="available")
+    faulty = Vehicle(id=str(uuid4()), label="Car 2", vehicle_class="car", status="available")
+    for row in (owner, calm, faulty):
+        db.add(row)
+    now_ist = datetime.now(IST)
+    today = now_ist.date()
+    for car, days_ago in ((calm, 90), (faulty, 0), (faulty, 89), (faulty, -1)):
+        when = (now_ist - timedelta(days=days_ago)).isoformat()
+        db.add(Entry(id=str(uuid4()), kind="incident", vehicle_id=car.id, author=owner.id, data={"status": "resolved", "occurred_at": when}))
+    db.commit()
+    hdr = auth_headers(app, owner)
+
+    calm_row, faulty_row = client.get("/api/v1/fleet/summary", headers=hdr).json()["items"]
+    assert (calm_row["breakdowns"], calm_row["breakdowns_90d"], calm_row["repeat_breakdowns"]) == (1, 0, False)
+    assert (faulty_row["breakdowns"], faulty_row["breakdowns_90d"], faulty_row["repeat_breakdowns"]) == (3, 2, True)
+
+    report = client.get(f"/api/v1/reports/summary?start={today - timedelta(days=90)}&end={today}", headers=hdr).json()
+    assert list(report["breakdowns"].items()) == [("Car 2", 2), ("Car 1", 1)]
+    assert report["breakdown_stats"][0] == {"vehicle": "Car 2", "breakdowns": 2, "completed_lessons": 0, "per_100_lessons": None, "repeat": True}
+
+    future = client.post(f"/api/v1/vehicles/{calm.id}/incidents", json={"reason": "x", "occurred_at": (now_ist + timedelta(days=1)).isoformat()}, headers=hdr)
+    assert future.status_code == 422

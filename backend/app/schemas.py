@@ -183,6 +183,8 @@ class Payment(BaseModel):
 
 class Incident(BaseModel):
     reason: Text
+    # When the car failed, if that was before it was reported.
+    occurred_at: AwareDatetime | None = None
 
 
 class Licence(BaseModel):

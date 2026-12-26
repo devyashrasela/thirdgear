@@ -9,7 +9,7 @@ from app.parents import child_ids
 from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
 from app.modules.fleet.fines import fine_status
-from app.modules.fleet.papers import cost_day
+from app.modules.fleet.papers import REPEAT_BREAKDOWNS,entry_day
 from app.modules.licences.cases import booked_test_outside,current_case
 from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
@@ -265,7 +265,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
     costs={};income={};hours={};first={}
     for e in entries(db,"costs"):
-        if start<=cost_day(e)<=end:
+        if start<=entry_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;costs[label]=costs.get(label,0)+e.data["amount_paise"]
     for e in pays:
         for a in e.data.get("allocations",[]):
@@ -289,14 +289,21 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
         row["enquiries"]+=1;row["trials"]+=e.stage=="trial";row["learners"]+=e.stage=="converted"
     fines={"count":0,"total_paise":0,"unassigned":0,"by_vehicle":{}}
     for e in entries(db,"fines"):
-        if start<=cost_day(e)<=end:
+        if start<=entry_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;amount=e.data["amount_paise"]
             fines["count"]+=1;fines["total_paise"]+=amount;fines["unassigned"]+=fine_status(e)=="unassigned"
             fines["by_vehicle"][label]=fines["by_vehicle"].get(label,0)+amount
     breakdowns={}
     for e in entries(db,"incident"):
-        if within(e):
-            label=get(db,Vehicle,e.vehicle_id).label;breakdowns[label]=breakdowns.get(label,0)+1
+        if start<=entry_day(e)<=end:
+            breakdowns[e.vehicle_id]=breakdowns.get(e.vehicle_id,0)+1
+    taught={}
+    for b in db.scalars(select(Booking).where(Booking.status=="complete")):
+        if start<=b.starts_at.astimezone(IST).date()<=end:taught[b.vehicle_id]=taught.get(b.vehicle_id,0)+1
+    breakdown_stats=sorted(({"vehicle":get(db,Vehicle,car).label,"breakdowns":n,"completed_lessons":taught.get(car,0),
+        "per_100_lessons":round(n*100/taught[car],1) if taught.get(car) else None,"repeat":n>=REPEAT_BREAKDOWNS}
+        for car,n in breakdowns.items()),key=lambda row:(-row["breakdowns"],row["vehicle"]))
+    breakdowns={row["vehicle"]:row["breakdowns"] for row in breakdown_stats}
     owed={}
     for kind,sign in (("charge",1),("payment",-1)):
         for e in entries(db,kind):
@@ -306,7 +313,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
         if due>0:
             learner=get(db,Learner,learner_id);debtors.append({"learner_id":learner_id,"name":learner.name,"phone":learner.phone,"due_paise":due})
     results=[e.data["result"] for e in first.values() if within(e) and e.data["result"]!="pending"]
-    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":-sum(v for v in owed.values() if v<0),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"debtors":debtors}
+    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":-sum(v for v in owed.values() if v<0),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors}
 
 @router.get("/reports/export")
 def export(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
