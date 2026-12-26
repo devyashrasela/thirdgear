@@ -336,3 +336,39 @@ def test_model_outage_speaks_fixed_phrase() -> None:
             )
 
     asyncio.run(run())
+
+
+def test_common_spoken_answers() -> None:
+    for text in ("कर दो", "kar do", "हाँ पक्का", "हाँ वही वाला", "हाँ चलेगा", "yes, that is fine"):
+        assert confirmation_reply(text) == "yes", text
+    for text in ("नहीं रहने दो", "no thanks", "नको राहू द्या"):
+        assert confirmation_reply(text) == "no", text
+    for text in ("दो", "वही वाला", "कर दो कल"):
+        assert confirmation_reply(text) == "other", text
+
+
+def test_dropped_offer_is_flagged_until_the_next_read_back() -> None:
+    async def run():
+        call, _, _, _ = await verified_with_slot()
+        assert not call.unconfirmed
+        assert call.handle_utterance("कितने lesson बचे हैं") is not None
+        assert call.unconfirmed
+        assert call.handle_utterance("हाँ") == "हाँ" and call.unconfirmed
+        offered = json.loads(await call.run_tool("find_slots", date_iso="2026-12-28"))
+        await call.run_tool("book_slot", slot_ref=offered["free"][0]["ref"])
+        assert not call.unconfirmed
+
+    asyncio.run(run())
+
+
+def test_code_starting_with_one_does_not_confirm_an_earlier_offer() -> None:
+    async def run():
+        call, transport, _, _ = make()
+        await call.run_tool("list_courses")
+        await call.run_tool("create_enquiry", name="Ravi", course_ref="C1")
+        call.start_verification()
+        await key_in(call, "123456")
+        assert not transport.writes("/enquiries")
+        assert len(transport.writes("/agent/session")) == 1
+
+    asyncio.run(run())
