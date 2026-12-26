@@ -1329,6 +1329,56 @@
         }
       }
     },
+    "/api/v1/enrollments/{identifier}/balance": {
+      "get": {
+        "tags": [
+          "School"
+        ],
+        "summary": "Enrollment Balance",
+        "operationId": "enrollment_balance_api_v1_enrollments__identifier__balance_get",
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/enrollments/{identifier}/acknowledge": {
       "post": {
         "tags": [
@@ -5023,6 +5073,18 @@
             ],
             "title": "Method",
             "default": "cash"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
           }
         },
         "type": "object",
