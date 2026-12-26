@@ -8,8 +8,25 @@
       "instructor_name": "Rohan Deshmukh",
       "lessons_completed": 10,
       "taught_minutes": 450,
-      "earnings_paise": 225000
+      "earnings_paise": 225000,
+      "minutes_by_kind": {
+        "lesson": 450,
+        "extra": 0,
+        "test": 0,
+        "trial": 0
+      },
+      "hourly_rate_paise": 30000,
+      "hourly_rates_paise": [
+        30000
+      ]
     }
   ],
-  "total_earnings_paise": 225000
+  "total_earnings_paise": 225000,
+  "rates": [
+    {
+      "instructor_id": "22222222-2222-4222-8222-222222222201",
+      "instructor_name": "Rohan Deshmukh",
+      "hourly_rate_paise": null
+    }
+  ]
 }

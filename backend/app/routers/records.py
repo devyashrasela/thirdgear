@@ -196,17 +196,18 @@ def licences(db:DbSession,user:Current):
     items=[]
     for case in entries(db,"licence"):
         learner=db.get(Learner,case.learner_id)
-        # The newest course whose test is still to be passed on this licence.
+        # Offer the newest course whose vehicle class has not been passed.
         passed=passed_classes(db,case)
         enrolled=db.scalars(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()))
-        # Passed with no attempt on file: which class is unknown, so offer none.
         latest=None if case.data.get("stage")=="passed" and not passed else next((e for e in enrolled if get(db,Course,e.course_id).vehicle_class not in passed),None)
-        car=practice_vehicle_id(db,case.learner_id,get(db,Course,latest.course_id).vehicle_class) if latest else None
         mine=attempts_on(db,case)
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
+        enrollment=db.get(Enrollment,booked.enrollment_id) if booked and booked.enrollment_id else latest
+        car=practice_vehicle_id(db,case.learner_id,get(db,Course,enrollment.course_id).vehicle_class) if enrollment else None
         items.append({**public(case),**licence_reminder(case.data,today=today),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
             "test_enrollment_id":latest.id if latest else None,"attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
+            "test_ends_at":booked.ends_at if booked else None,"test_status":booked.status if booked else None,
             "failed_attempts":sum(a.data["result"]=="failed" for a in mine)})
     return {"items":items}
 
@@ -276,10 +277,10 @@ def test_result(identifier:str,result:str,db:DbSession,user:Current):
     booking=get(db,Booking,entry.data["booking_id"],True)
     lock_licence(db,entry.learner_id)
     case=get(db,Entry,entry.data["licence_id"],True);entry=get(db,Entry,identifier,True)
-    # Sending the same result again, say after a timeout, changes nothing.
     if entry.data["result"]==result:return public(entry)
-    require(entry.data["result"]=="pending" and booking.status!="cancelled",409,"TEST_STATUS","This test was already graded or cancelled.")
-    require(booking.starts_at<=now(),409,"NOT_STARTED","The test has not started.")
+    require(entry.data["result"]=="pending" and booking.kind=="test" and booking.status in ("scheduled","complete"),
+            409,"TEST_STATUS","Resolve the booking status before recording a test result.")
+    require(booking.ends_at<=now(),409,"TEST_NOT_ENDED","The test has not ended yet.")
     booking.status="complete";booking.version+=1
     case.data={**case.data,"stage":result};entry.data={**entry.data,"result":result}
     message="Congratulations! Leave a review or ask about another course." if result=="passed" else "Reception can arrange extra practice and a new test date."
@@ -367,7 +368,7 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     pays=[e for e in entries(db,"payment") if within(e)]
     fees=sum(e.data["amount_paise"] for e in pays);gov=sum(e.data.get("government_paise",0) for e in pays)
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
-    costs={};income={};hours={}
+    costs={};income={}
     for e in entries(db,"costs"):
         if not e.data.get("voided_at") and start<=entry_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;costs[label]=costs.get(label,0)+e.data["amount_paise"]
@@ -381,9 +382,6 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
         loose-=e.data.get("government_paise",0)-sum(a.get("government_paise",0) for a in parts)
         if loose:
             income["Other fees"]=income.get("Other fees",0)+loose
-    for b in db.scalars(select(Booking).where(Booking.status=="complete")):
-        if start<=b.starts_at.astimezone(IST).date()<=end:
-            label=get(db,Instructor,b.instructor_id).name;hours[label]=hours.get(label,0)+int((b.ends_at-b.starts_at).total_seconds()/60)
     methods={}
     for e in pays:
         method=e.data.get("method","cash");methods[method]=methods.get(method,0)+e.data["amount_paise"]
@@ -411,8 +409,12 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     taxable,cgst,sgst=included_gst(fees-gov,request.app.state.settings.gst_rate_percent)
     spent=sum(costs.values())
     payroll=instructor_pay_report(db,start=start,end=end,hourly_rate_paise=hourly_rate_paise)
+    hours={}
+    for row in payroll["items"]:
+        name=row["instructor_name"]
+        hours[name]=hours.get(name,0)+row["taught_minutes"]
     pay=payroll["total_earnings_paise"]
-    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"pay_by_instructor":payroll["items"],"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"running_costs":running_costs(db,start=start,end=end),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
+    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"pay_by_instructor":payroll["items"],"instructor_rates":payroll["rates"],"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"running_costs":running_costs(db,start=start,end=end),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
 
 def rupees(paise):
     return f"{Decimal(paise)/100:.2f}"
@@ -437,10 +439,14 @@ def csv_rows(key,value):
     elif key=="pay_by_instructor":
         for row in value:
             name=row["instructor_name"]
-            yield key,f"{name} taught_minutes",row["taught_minutes"],"minutes"
-            for kind,minutes in row["minutes_by_kind"].items():yield key,f"{name} {kind}_minutes",minutes,"minutes"
-            yield key,f"{name} hourly_rate",rupees(row["hourly_rate_paise"]),"INR per hour"
-            yield key,f"{name} earnings",rupees(row["earnings_paise"]),"INR"
+            identity=("", "", row["instructor_id"])
+            yield key,f"{name} taught_minutes",row["taught_minutes"],"minutes",*identity
+            yield key,f"{name} lessons_completed",row["lessons_completed"],"count",*identity
+            for kind,minutes in row["minutes_by_kind"].items():
+                yield key,f"{name} {kind}_minutes",minutes,"minutes",*identity
+            for rate in row["hourly_rates_paise"]:
+                yield key,f"{name} hourly_rate",rupees(rate),"INR per hour",*identity
+            yield key,f"{name} earnings",rupees(row["earnings_paise"]),"INR",*identity
     elif key=="running_costs":
         for row in [*value["vehicles"],{"vehicle":"Fleet",**value["fleet"]}]:
             for field,number in row.items():
@@ -467,12 +473,17 @@ def export(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     first,last=data.pop("period_start"),data.pop("period_end")
     out=io.StringIO()
     writer=csv.writer(out)
-    writer.writerow(["metric","category","value","unit","learner_id","phone"])
+    writer.writerow(["metric","category","value","unit","learner_id","phone","instructor_id"])
     writer.writerow(["period_start","",first,"IST date, included"])
     writer.writerow(["period_end","",last,"IST date, included"])
     writer.writerow(["instructor_hourly_rate","",rupees(data.pop("hourly_rate_paise")),"INR per hour, for instructors without their own rate"])
     writer.writerow(["net_earnings_definition","",NET_EARNINGS,""])
     writer.writerow(["balances_as_of","",last,"outstanding, credit and debtors"])
     writer.writerow(["receipts_by_method_basis","","Gross collections, government fees included",""])
-    for key,value in data.items():writer.writerows([*row,"",""][:6] for row in csv_rows(key,value))
+    data.pop("instructor_rates")
+    data.pop("instructor_minutes")
+    for row in data["pay_by_instructor"]:
+        writer.writerow(["instructor_minutes",row["instructor_name"],row["taught_minutes"],"minutes","","",row["instructor_id"]])
+    for key,value in data.items():
+        writer.writerows([*row,*([""]*(7-len(row)))] for row in csv_rows(key,value))
     return Response(out.getvalue(),media_type="text/csv",headers={"Content-Disposition":f"attachment; filename=thirdgear-report-{first}-to-{last}.csv"})

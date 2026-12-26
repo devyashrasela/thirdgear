@@ -1,6 +1,6 @@
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
@@ -24,6 +24,16 @@ function Case({ item, unreachedPhone, run, busy }) {
   const lapsed = expires < istDate()
   const expired = stage !== 'passed' && lapsed
   const early = eligible > istDate()
+  const [currentTime, setCurrentTime] = useState(Date.now)
+  const resultStatusAllowed = ['scheduled', 'complete'].includes(item.test_status)
+  const testEnd = Date.parse(item.test_ends_at)
+  const canRecordResult = resultStatusAllowed && testEnd <= currentTime
+
+  useEffect(() => {
+    if (!item.attempt_id || !resultStatusAllowed || !Number.isFinite(testEnd) || testEnd <= currentTime) return
+    const timer = setTimeout(() => setCurrentTime(Date.now()), Math.min(Math.max(testEnd - Date.now(), 0), 2147483647))
+    return () => clearTimeout(timer)
+  }, [item.attempt_id, resultStatusAllowed, testEnd, currentTime])
 
   return (
     <article className="booking">
@@ -43,13 +53,17 @@ function Case({ item, unreachedPhone, run, busy }) {
           <Button variant="primary" onClick={() => setBooking(!booking)}>{stage === 'passed' ? 'Book test for the other vehicle' : 'Book driving test'}</Button>
         )}
         {!lapsed && ['learner_licence', 'failed'].includes(stage) && !enrollmentId && <p>Enrol the learner in a course before booking a test.</p>}
-        {item.attempt_id && ['passed', 'failed'].map((result) => (
+        {!expired && eligible > expires && <p>Update the licence dates before booking a test.</p>}
+        {item.attempt_id && !canRecordResult && (
+          <p>{resultStatusAllowed ? `Results can be recorded from ${formatIstDateTime(item.test_ends_at)}.` : 'Resolve the booking status before recording a result.'}</p>
+        )}
+        {item.attempt_id && canRecordResult && ['passed', 'failed'].map((result) => (
           <Button key={result} disabled={busy} onClick={() => window.confirm(`Mark the test as ${result}?`) && run({ path: `/attempts/${item.attempt_id}?result=${result}`, method: 'PATCH', done: 'Result recorded and the learner told.' })}>
             Mark {result}
           </Button>
         ))}
       </div>
-      {booking && enrollmentId && stage !== 'booked' && (
+      {booking && enrollmentId && !lapsed && stage !== 'booked' && (
         <>
           {early && <p className="booking-actions">Pick a date on or after {formatIstDate(eligible)}.</p>}
           <SlotPicker
@@ -106,7 +120,7 @@ export default function LicencesPage() {
       <div className="page-heading">
         <div>
           <h1>Licences and tests</h1>
-          <p>Tests open 30 days after the learner&apos;s licence is issued. The licence lasts 6 months.</p>
+          <p>Tests open 30 days after the learner&apos;s licence is issued. The default expiry is 6 months after issue.</p>
         </div>
         <Button variant="primary" onClick={() => setRecordLicenceOpen(true)}>Record a learner&apos;s licence</Button>
       </div>

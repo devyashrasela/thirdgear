@@ -26,9 +26,10 @@ export function SlotPicker({ path, onPick, busy = false, action = 'Book', start 
   const womanOnly = womanChoice ?? slots.data?.woman_only ?? false
   const free = (slots.data?.slots ?? []).filter((slot) => !from || clock(minutesOf(slot.starts_at)) >= from)
 
+  if (closed) return <p role="alert">No dates are left in the allowed window.</p>
+
   return (
     <div className="stack-form">
-      {closed && <p className="form-error" role="alert">No dates are left in the allowed window.</p>}
       <CalendarField label="Date" min={first} max={maxDate} value={day} onChange={setDay} />
       {instructors && (
         <SearchSelect label="Instructor" placeholder="Anyone free" value={instructorId} onChange={setInstructorId}>

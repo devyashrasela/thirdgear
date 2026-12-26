@@ -125,6 +125,11 @@ def save_licence(client, rows, **dates):
 def test_licence_dates_are_validated(school):  # noqa: F811
     db, client, rows = school
     assert save_licence(client, rows, issued_on=day(1)).status_code == 422
+    too_short = save_licence(client, rows, issued_on=day(-30), expires_on=day(-1))
+    assert too_short.status_code == 422 and too_short.json()["error"]["code"] == "INVALID_DATE"
+    one_day = save_licence(client, rows, issued_on=day(-30), expires_on=day(0))
+    assert one_day.status_code == 200
+    assert one_day.json()["data"]["expires_on"] == one_day.json()["data"]["eligible_on"]
     first = save_licence(client, rows, issued_on=day(-60), expires_on=day(100))
     assert first.json()["data"]["expires_on"] == str(day(100))
     assert save_licence(client, rows, issued_on=day(-59)).status_code == 200

@@ -277,6 +277,38 @@ def test_test_can_move_to_another_car_while_practice_car_is_off_road(school):
     assert moved.status_code == 200, moved.text
 
 
+def test_result_requires_an_ended_test_without_pending_reassignment(school, monkeypatch):
+    db, client, rows = school
+    booking = booked_test(db, rows)
+    (attempt,) = entries(db, "attempt")
+    listed = client.get("/api/v1/licences", headers=rows["desk"])
+    assert listed.status_code == 200
+    case = listed.json()["items"][0]
+    assert case["attempt_id"] == attempt.id
+    assert datetime.fromisoformat(case["test_ends_at"]) == booking.ends_at
+    assert case["test_status"] == "scheduled"
+    path = f"/api/v1/attempts/{attempt.id}?result=passed"
+    monkeypatch.setattr("app.routers.records.now", lambda: booking.starts_at)
+
+    early = client.patch(path, headers=rows["desk"])
+    assert early.status_code == 409
+    assert early.json()["error"]["code"] == "TEST_NOT_ENDED"
+    assert attempt.data["result"] == "pending"
+
+    monkeypatch.setattr("app.routers.records.now", lambda: booking.ends_at)
+    booking.status = "needs_reassignment"
+    blocked = client.patch(path, headers=rows["desk"])
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "TEST_STATUS"
+    assert attempt.data["result"] == "pending"
+
+    booking.status = "scheduled"
+    recorded = client.patch(path, headers=rows["desk"])
+    assert recorded.status_code == 200
+    assert recorded.json()["data"]["result"] == "passed"
+    assert booking.status == "complete"
+
+
 def test_saving_licence_dates_again_keeps_the_stage(school):
     db, client, rows = school
     booked_test(db, rows)
