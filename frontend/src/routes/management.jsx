@@ -2,6 +2,7 @@ import { lazy } from 'react'
 import {
   BarChart3,
   BookOpen,
+  IndianRupee,
   LayoutDashboard,
   Receipt,
   ShieldCheck,
@@ -21,6 +22,7 @@ const UsersPage = lazy(() => import('../features/users/UsersPage.jsx'))
 const BillingPage = lazy(() => import('../features/billing/BillingPage.jsx'))
 const InvoiceDetailPage = lazy(() => import('../features/billing/InvoiceDetailPage.jsx'))
 const ReportsPage = lazy(() => import('../features/reports/ReportsPage.jsx'))
+const DebtorsPage = lazy(() => import('../features/reports/DebtorsPage.jsx'))
 
 function OwnerOnly({ children }) {
   const { user } = useAuth()
@@ -102,6 +104,15 @@ export const managementRoutes = [
     handle: {
       title: 'Invoice',
       roles: ['owner', 'receptionist'],
+    },
+  },
+  {
+    path: 'dues',
+    element: <DebtorsPage />,
+    handle: {
+      title: 'Dues',
+      roles: ['owner', 'receptionist'],
+      navigation: { label: 'Dues', icon: IndianRupee },
     },
   },
   {

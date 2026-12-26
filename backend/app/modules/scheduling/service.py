@@ -496,9 +496,25 @@ def run_idempotent(
         raise
 
 
-def extra_lesson_paise(course: Course) -> int:
+def extra_lesson_paise(db: Session, course: Course) -> int:
     """Price of one lesson beyond the course entitlement."""
+    own = [
+        entry
+        for entry in db.scalars(select(Entry).where(Entry.kind == "course_price"))
+        if entry.data.get("course_id") == course.id
+    ]
+    if own:
+        latest = max(own, key=lambda entry: (entry.created_at, entry.id))
+        if latest.data.get("extra_lesson_paise"):
+            return latest.data["extra_lesson_paise"]
     return extra_lesson_price(course_fee_paise=course.fee_paise, course_lessons=course.lessons)
+
+
+def set_extra_lesson_paise(db: Session, course: Course, paise: int | None, *, author: str) -> None:
+    """Each change is a new row, so charges already raised keep their price."""
+    data = {"course_id": course.id, "extra_lesson_paise": paise}
+    db.add(Entry(kind="course_price", author=author, data=data))
+    db.flush()
 
 
 def create_booking_tx(
@@ -523,7 +539,7 @@ def create_booking_tx(
     # Accepting the fee books a class outside the package, even with credits left.
     extra = used_up or accept_extra_paise > 0
     course = get(db, Course, enrollment.course_id)
-    price = extra_lesson_paise(course)
+    price = extra_lesson_paise(db, course)
     if extra:
         require(
             accept_extra_paise == price,
@@ -564,6 +580,7 @@ def create_booking_tx(
                     "amount_paise": price,
                     "government_paise": 0,
                     "gst_paise": cgst + sgst,
+                    "gst_rate_percent": gst_rate_percent,
                     "description": "Extra lesson on " + start.astimezone(IST).strftime("%d %b %H:%M"),
                     "course_id": course.id,
                     "enrollment_id": enrollment.id,

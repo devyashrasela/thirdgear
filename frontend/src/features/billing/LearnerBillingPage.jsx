@@ -57,7 +57,8 @@ export default function LearnerBillingPage() {
             <div className="attention-row" key={invoice.id}>
               <div>
                 <strong>Invoice #{invoice.number ?? invoice.id.slice(0, 8).toUpperCase()}</strong>
-                <p>{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
+                <p>{invoice.course ? `${invoice.course} · ` : ''}{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
+                <p>{invoice.due_paise > 0 ? `${formatInr(invoice.due_paise)} due when issued` : invoice.due_paise < 0 ? `${formatInr(-invoice.due_paise)} credit when issued` : 'Paid when issued'}</p>
               </div>
               <Button variant="secondary" to={`/me/invoices/${invoice.id}`}>View</Button>
             </div>
@@ -88,7 +89,7 @@ export default function LearnerBillingPage() {
                       {entry.data?.description || '—'}
                       {entry.kind === 'payment' && entry.data?.method && <small> {entry.data.method.toUpperCase()} {entry.data.reference || ''}</small>}
                     </td>
-                    <td><StatusBadge tone={entry.kind === 'payment' ? 'ok' : 'neutral'}>{entry.kind}</StatusBadge></td>
+                    <td><StatusBadge tone={entry.kind === 'payment' ? 'ok' : 'neutral'}>{entry.data?.refund ? 'refund' : entry.kind}</StatusBadge></td>
                     <td><strong>{formatInr(entry.data?.amount_paise)}</strong></td>
                   </tr>
                 ))}

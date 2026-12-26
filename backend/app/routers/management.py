@@ -27,8 +27,15 @@ from app.modules.licences.cases import booked_test_outside, current_case
 from app.modules.licences.rules import compute_licence_dates, merge_licence
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
 from app.modules.scheduling.rules import IST
-from app.modules.scheduling.service import extra_lesson_paise
+from app.modules.scheduling.service import extra_lesson_paise, set_extra_lesson_paise
 from app.scheduling import ACTIVE
+from app.parents import (
+    child_ids,
+    drop_links,
+    link_child,
+    parents_of,
+    unlink_child,
+)
 from app.schemas import (
     Account,
     AssistanceRequest,
@@ -238,13 +245,17 @@ def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
 
 @router.get("/courses", operation_id="listCourses")
 def courses(db: DbSession):
-    rows = [public(x) for x in db.scalars(select(Course).order_by(Course.created_at))]
+    rows = [course_view(db, x) for x in db.scalars(select(Course).order_by(Course.created_at))]
     return {"items": rows, "total": len(rows), "page": 1, "page_size": 20}
 
 
 @router.get("/courses/{course_id}")
 def course(course_id: str, db: DbSession):
-    return public(get(db, Course, course_id))
+    return course_view(db, get(db, Course, course_id))
+
+
+def course_view(db, row: Course) -> dict:
+    return {**public(row), "extra_lesson_paise": extra_lesson_paise(db, row)}
 
 
 @router.post("/courses", status_code=201)
@@ -256,14 +267,23 @@ def create_course(body: CourseCreate, user: Current, db: DbSession):
         "COURSE_EXISTS",
         "A course with this name already exists.",
     )
-    return save(db, Course(**body.model_dump()))
+    row = Course(**body.model_dump(exclude={"extra_lesson_paise"}))
+    db.add(row)
+    db.flush()
+    if body.extra_lesson_paise:
+        set_extra_lesson_paise(db, row, body.extra_lesson_paise, author=user.id)
+    db.commit()
+    return course_view(db, row)
 
 
 @router.patch("/courses/{course_id}")
 def update_course(course_id: str, body: CourseUpdate, user: Current, db: DbSession):
     require(user.role == "owner")
     row = get(db, Course, course_id, True)
-    for field, value in body.model_dump(exclude_unset=True).items():
+    changes = body.model_dump(exclude_unset=True)
+    if "extra_lesson_paise" in changes:
+        set_extra_lesson_paise(db, row, changes.pop("extra_lesson_paise"), author=user.id)
+    for field, value in changes.items():
         if field == "name" and value != row.name:
             require(
                 not db.scalar(select(Course).where(Course.name == value)),
@@ -272,7 +292,8 @@ def update_course(course_id: str, body: CourseUpdate, user: Current, db: DbSessi
                 "A course with this name already exists.",
             )
         setattr(row, field, value)
-    return save(db, row)
+    db.commit()
+    return course_view(db, row)
 
 
 @router.get("/enquiries")
@@ -563,6 +584,8 @@ def convert(enquiry_id: str, request: Request, db: DbSession, user: Current):
 def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
     """Turn an enquiry into an enrollment and raise its course bill, without committing."""
     course_row = get(db, Course, row.course_id)
+    # Lock the learner first, so this bill queues behind payments and charges.
+    get(db, Learner, row.learner_id, True)
     require(
         course_row.name != "Refresher" or get(db, Learner, row.learner_id).licence_holder,
         422,
@@ -577,7 +600,6 @@ def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
     )
     db.add(en)
     db.flush()
-    get(db, Learner, row.learner_id, True)
     row.stage = "converted"
     government = GOVERNMENT_FEE_PAISE.get(course_row.name, 0)
     _, cgst, sgst = included_gst(course_row.fee_paise - government, gst_rate_percent)
@@ -590,6 +612,7 @@ def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
                 "amount_paise": course_row.fee_paise,
                 "government_paise": government,
                 "gst_paise": cgst + sgst,
+                "gst_rate_percent": gst_rate_percent,
                 "description": course_row.name,
                 "course_id": course_row.id,
                 "enrollment_id": en.id,
@@ -846,7 +869,7 @@ def enrollments(db: DbSession, user: Current):
             {
                 **public(e),
                 "course": course_row.name,
-                "extra_lesson_paise": extra_lesson_paise(course_row),
+                "extra_lesson_paise": extra_lesson_paise(db, course_row),
                 "name": get(db, Learner, e.learner_id).name,
                 "remaining": summary["remaining_unreserved"],
                 "credit_summary": summary,
@@ -867,7 +890,7 @@ def enrollment_detail(identifier: str, db: DbSession, user: Current):
     return {
         **public(en),
         "course": course_row.name,
-        "extra_lesson_paise": extra_lesson_paise(course_row),
+        "extra_lesson_paise": extra_lesson_paise(db, course_row),
         "name": get(db, Learner, en.learner_id).name,
         "remaining": summary["remaining_unreserved"],
         "credit_summary": summary,
@@ -876,36 +899,14 @@ def enrollment_detail(identifier: str, db: DbSession, user: Current):
 
 @router.get("/enrollments/{identifier}/balance")
 def enrollment_balance(identifier: str, db: DbSession, user: Current):
-    from app.routers.records import balance
+    from app.routers.records import enrollment_account
 
     en = get(db, Enrollment, identifier)
     if user.role == "learner":
         require(en.learner_id == user.learner_id)
     else:
         office(user)
-    account = balance(db, en.learner_id)
-    charges = [c for c in account["charges"] if c["data"].get("enrollment_id") == en.id]
-    ids = {c["id"] for c in charges}
-    paid = sum(
-        part["amount_paise"]
-        for p in account["payments"]
-        for part in p["data"].get("allocations", [])
-        if part["charge_id"] in ids
-    )
-    charged = sum(c["data"]["amount_paise"] for c in charges)
-    return {
-        "enrollment_id": en.id,
-        "learner_id": en.learner_id,
-        "charges": charges,
-        "payments": [
-            p
-            for p in account["payments"]
-            if any(a["charge_id"] in ids for a in p["data"].get("allocations", []))
-        ],
-        "charged_paise": charged,
-        "paid_paise": paid,
-        "due_paise": charged - paid,
-    }
+    return {"enrollment_id": en.id, "learner_id": en.learner_id, **enrollment_account(db, en)}
 
 
 @router.post("/enrollments/{identifier}/acknowledge")
