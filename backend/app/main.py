@@ -1,0 +1,93 @@
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from starlette.middleware.base import RequestResponseEndpoint
+
+from app.core.errors import (
+    AppError,
+    ErrorResponse,
+    error_response,
+    new_request_id,
+    register_error_handlers,
+)
+from app.core.settings import Settings
+from app.routers import management, operations
+
+logger = logging.getLogger(__name__)
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"]
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings if settings is not None else Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        engine = None
+        app.state.session_factory = None
+        if settings.database_url is not None:
+            engine = create_engine(
+                settings.database_url.get_secret_value(),
+                pool_pre_ping=True,
+                hide_parameters=True,
+            )
+            app.state.session_factory = sessionmaker(
+                bind=engine, expire_on_commit=False
+            )
+        try:
+            yield
+        finally:
+            if engine is not None:
+                engine.dispose()
+
+    app = FastAPI(title="ThirdGear API", version="0.1.0", lifespan=lifespan)
+    register_error_handlers(app)
+
+    @app.middleware("http")
+    async def attach_request_id(
+        request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        request.state.request_id = new_request_id()
+        try:
+            response = await call_next(request)
+        except Exception:
+            logger.exception("Unhandled API error (%s)", request.state.request_id)
+            return error_response(
+                request,
+                AppError(500, "INTERNAL_ERROR", "An unexpected error occurred."),
+            )
+        response.headers["X-Request-ID"] = request.state.request_id
+        return response
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[str(settings.web_origin).removesuffix("/")],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+        expose_headers=["X-Request-ID", "Retry-After"],
+    )
+
+    @app.get(
+        "/health",
+        operation_id="getHealth",
+        tags=["health"],
+        responses={500: {"model": ErrorResponse}},
+    )
+    def health() -> HealthResponse:
+        return HealthResponse(status="ok")
+
+    app.include_router(management.router, prefix="/api/v1")
+    app.include_router(operations.router, prefix="/api/v1")
+    return app
+
+
+app = create_app()

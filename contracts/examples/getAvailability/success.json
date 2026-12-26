@@ -1,0 +1,11 @@
+{
+  "slots": [
+    {
+      "slot_id": "s_7b",
+      "starts_at": "2027-01-04T07:00:00+05:30",
+      "ends_at": "2027-01-04T07:45:00+05:30",
+      "instructor_name": "Priya",
+      "vehicle_label": "Car 7"
+    }
+  ]
+}

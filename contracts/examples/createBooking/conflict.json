@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "SLOT_UNAVAILABLE",
+    "message": "That slot was just taken.",
+    "fields": {},
+    "request_id": "req_123"
+  }
+}
