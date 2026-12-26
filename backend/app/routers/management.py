@@ -28,6 +28,13 @@ from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
 from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import extra_lesson_paise
 from app.scheduling import ACTIVE
+from app.parents import (
+    child_ids,
+    drop_links,
+    link_child,
+    parents_of,
+    unlink_child,
+)
 from app.schemas import (
     Account,
     AssistanceRequest,
@@ -221,6 +228,8 @@ def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
             learner_id = body.learner_id or target.learner_id
             require(learner_id, 422, "INVALID_INPUT", "Select a learner profile.")
             get(db, Learner, learner_id)
+        if role != "parent":
+            drop_links(db, target.id)
         target.role = role
         target.learner_id = learner_id
     if target.role != "instructor":
@@ -743,16 +752,11 @@ def grant_parent(
             "EMAIL_EXISTS",
             "This email already belongs to a non-parent account.",
         )
-        require(
-            existing.learner_id in (None, learner_id),
-            409,
-            "PARENT_LINKED",
-            "This email already follows another learner. Use a different email, "
-            "or ask the owner to move that account.",
-        )
-        existing.learner_id = learner_id
-        existing.name = body.name
+        existing = get(db, User, existing.id, True)
+        if not child_ids(db, existing):
+            existing.name = body.name
         existing.active = True
+        link_child(db, existing, learner_id, user.id)
         return save(db, existing)
     return save(
         db,
@@ -764,6 +768,58 @@ def grant_parent(
             password_hash=passwords.hash(body.password),
         ),
     )
+
+
+def parent_summary(parent: User) -> dict:
+    return {
+        "id": parent.id,
+        "name": parent.name,
+        "email": parent.email,
+        "active": parent.active,
+    }
+
+
+@router.get("/learners/{learner_id}/parents")
+def learner_parents(learner_id: str, db: DbSession, user: Current):
+    office(user)
+    get(db, Learner, learner_id)
+    linked, others = parents_of(db, learner_id)
+    return {
+        "items": [parent_summary(x) for x in linked],
+        "available": [parent_summary(x) for x in others if x.active],
+    }
+
+
+def parent_account(db, user_id: str) -> User:
+    parent = get(db, User, user_id, True)
+    require(parent.role == "parent", 409, "NOT_A_PARENT", "That is not a parent account.")
+    return parent
+
+
+@router.put("/learners/{learner_id}/parents/{user_id}")
+def link_parent(learner_id: str, user_id: str, db: DbSession, user: Current):
+    office(user)
+    get(db, Learner, learner_id)
+    parent = parent_account(db, user_id)
+    link_child(db, parent, learner_id, user.id)
+    db.commit()
+    return parent_summary(parent)
+
+
+@router.delete("/learners/{learner_id}/parents/{user_id}")
+def unlink_parent(learner_id: str, user_id: str, db: DbSession, user: Current):
+    office(user)
+    parent = parent_account(db, user_id)
+    unlink_child(db, parent, learner_id)
+    db.commit()
+    return parent_summary(parent)
+
+
+@router.get("/me/children")
+def my_children(db: DbSession, user: Current):
+    require(user.role == "parent")
+    found = (db.get(Learner, i) for i in child_ids(db, user))
+    return {"items": [{"id": x.id, "name": x.name} for x in found if x]}
 
 
 @router.get("/me/profile")

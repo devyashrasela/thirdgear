@@ -5,6 +5,7 @@ from pydantic import BaseModel,Field
 from sqlalchemy import func,select,text
 from app.core_deps import DbSession
 from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learner,Notice,Vehicle,now,public
+from app.parents import child_ids
 from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
 from app.modules.licences.rules import compute_licence_dates,merge_licence
@@ -212,12 +213,14 @@ def my_licence(db:DbSession,user:Current):
 @router.get("/learners/{identifier}/progress")
 def progress(identifier:str,db:DbSession,user:Current):
     rows=select(Booking).where(Booking.learner_id==identifier)
-    if user.role not in ("owner","receptionist","instructor"):require(user.learner_id==identifier and user.role in ("learner","parent"))
+    if user.role not in ("owner","receptionist","instructor"):
+        require(identifier in child_ids(db,user) if user.role=="parent" else user.role=="learner" and user.learner_id==identifier)
     names={i.id:i.name for i in db.scalars(select(Instructor))}
     return {"items":[{**public(r),"instructor_name":names.get(r.instructor_id)} for r in db.scalars(rows.where(Booking.status=="complete").order_by(Booking.starts_at.desc()))],"practice":[public(i) for i in entries(db,"quiz",identifier)]}
 @router.get("/me/progress")
 def my_progress(db:DbSession,user:Current):
-    require(user.learner_id);return progress(user.learner_id,db,user)
+    mine=user.learner_id or next(iter(child_ids(db,user)),None)
+    require(mine);return progress(mine,db,user)
 
 QUESTIONS=[("What should you do at a stop sign?",["Slow down","Stop fully","Sound the horn"],1),("Before changing lanes, check…",["Mirrors and blind spot","Only the dashboard","Only the road ahead"],0),("An ambulance approaches with its siren on. What should you do?",["Follow it","Speed up","Give way safely"],2),("A flashing amber light means…",["Proceed with caution","Accelerate","Park immediately"],0)]
 @router.get("/quizzes/current")

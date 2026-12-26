@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
@@ -76,8 +77,26 @@ function OfficeLearnerProfile() {
       setParentPassword('')
       setErrorMessage('')
       setStatusMessage('Parent progress access granted.')
+      queryClient.invalidateQueries({ queryKey: ['learners', learnerId, 'parents'] })
     },
     onError: (err) => setErrorMessage(err.message || 'Could not grant parent access.'),
+  })
+
+  const parentsQuery = useQuery({
+    queryKey: ['learners', learnerId, 'parents'],
+    queryFn: () => apiRequest(`/learners/${learnerId}/parents`, { token }),
+    enabled: Boolean(token && learnerId),
+  })
+
+  const linkMutation = useMutation({
+    mutationFn: ({ userId, method }) =>
+      apiRequest(`/learners/${learnerId}/parents/${userId}`, { method, token }),
+    onSuccess: (_, { method }) => {
+      setErrorMessage('')
+      setStatusMessage(method === 'PUT' ? 'Child linked to the parent account.' : 'Parent unlinked from this learner.')
+      queryClient.invalidateQueries({ queryKey: ['learners', learnerId, 'parents'] })
+    },
+    onError: (err) => setErrorMessage(err.message || 'Could not change parent access.'),
   })
 
   if (learnerQuery.isPending) return <PageLoading />
@@ -209,6 +228,33 @@ function OfficeLearnerProfile() {
         <EnrolAndLogin learnerId={learnerId} />
 
         <Panel title="Parent progress access" description="Grant read-only progress access to a parent">
+          {parentsQuery.isPending ? (
+            <Feedback title="Loading parents…" busy />
+          ) : parentsQuery.isError ? (
+            <Feedback title="Couldn’t load parents" action="Retry" onAction={() => parentsQuery.refetch()} />
+          ) : (
+            <>
+              {parentsQuery.data.items.length === 0 && <p className="attention-action">No parent linked yet.</p>}
+              {parentsQuery.data.items.map((parent) => (
+                <div className="attention-row" key={parent.id}>
+                  <div><strong>{parent.name}</strong><p>{parent.email}</p></div>
+                  <Button
+                    variant="secondary"
+                    disabled={linkMutation.isPending}
+                    onClick={() => window.confirm(`Stop ${parent.name} seeing ${learner.name}’s progress?`) && linkMutation.mutate({ userId: parent.id, method: 'DELETE' })}
+                  >
+                    Unlink
+                  </Button>
+                </div>
+              ))}
+              {parentsQuery.data.available.length > 0 && (
+                <SearchSelect label="Link an existing parent account" value="" onChange={(userId) => userId && linkMutation.mutate({ userId, method: 'PUT' })}>
+                  <option value="">Choose a parent</option>
+                  {parentsQuery.data.available.map((parent) => <option key={parent.id} value={parent.id}>{parent.name} ({parent.email})</option>)}
+                </SearchSelect>
+              )}
+            </>
+          )}
           <form
             className="stack-form"
             onSubmit={(e) => {
