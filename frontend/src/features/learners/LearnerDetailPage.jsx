@@ -11,6 +11,7 @@ import { formatIstDate, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
 import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
+import { LessonPreferences } from '../scheduling/LessonPreferences.jsx'
 import { EnrolAndLogin } from './EnrolAndLogin.jsx'
 import { InstructorLearnerProfile } from './InstructorViews.jsx'
 
@@ -168,6 +169,8 @@ function OfficeLearnerProfile() {
             </div>
           </form>
         </Panel>
+
+        <LessonPreferences key={learnerId} base={`/learners/${learnerId}`} />
 
         <Panel title="Learner’s licence" actions={<Button variant="secondary" to="/app/licences">Licences and tests</Button>}>
           {licencesQuery.isPending ? (

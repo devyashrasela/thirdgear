@@ -6,15 +6,18 @@ import { formatIstTime, istDate } from '../../utils/format.js'
 // Free times for one day. `path` is any availability endpoint; the date is appended.
 export function SlotPicker({ path, onPick, busy = false, action = 'Book' }) {
   const [day, setDay] = useState(() => istDate(1))
-  const [womanOnly, setWomanOnly] = useState(false)
-  const url = `${path}${path.includes('?') ? '&' : '?'}date=${day}${womanOnly ? '&preference=female' : ''}`
+  // Untouched, the server applies the learner's saved choice and says which it used.
+  const [womanChoice, setWomanChoice] = useState(null)
+  const preference = womanChoice === null ? '' : `&preference=${womanChoice ? 'female' : 'any'}`
+  const url = `${path}${path.includes('?') ? '&' : '?'}date=${day}${preference}`
   const slots = useApi(['slots', url], url, Boolean(day))
+  const womanOnly = womanChoice ?? slots.data?.woman_only ?? false
 
   return (
     <div className="stack-form">
       <CalendarField label="Date" min={istDate()} value={day} onChange={setDay} />
       <label className="checkbox-field">
-        <input type="checkbox" checked={womanOnly} onChange={(e) => setWomanOnly(e.target.checked)} />
+        <input type="checkbox" checked={womanOnly} onChange={(e) => setWomanChoice(e.target.checked)} />
         <span>Woman instructor only</span>
       </label>
       {slots.data?.practice_vehicle && <p>Practice car: {slots.data.practice_vehicle}</p>}

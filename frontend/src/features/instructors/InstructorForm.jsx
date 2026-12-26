@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Button } from '../../components/Button.jsx'
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { Panel } from '../../components/Panel.jsx'
-import { useAction } from '../../components/useAction.jsx'
+import { useAction, useApi } from '../../components/useAction.jsx'
+import { formatIstDate, istDate } from '../../utils/format.js'
 
 // The API creates every new instructor with these hours.
 const defaultShifts = [['06:00', '12:00'], ['15:00', '20:00']]
@@ -12,6 +14,34 @@ function shiftProblem(shifts) {
   const ordered = [...shifts].sort((a, b) => a.start.localeCompare(b.start))
   if (ordered.some((s, i) => i > 0 && s.start < ordered[i - 1].end)) return 'Shift windows cannot overlap.'
   return ''
+}
+
+function Leave({ instructorId, name }) {
+  const absences = useApi(['absences', instructorId], `/instructors/${instructorId}/absences`)
+  const action = useAction()
+  const [from, setFrom] = useState(() => istDate(1))
+  const [until, setUntil] = useState(() => istDate(1))
+  const upcoming = (absences.data?.items ?? []).map((a) => a.data.date).filter((d) => d >= istDate()).sort()
+
+  function record(e) {
+    e.preventDefault()
+    if (!window.confirm(`Record leave for ${name}? Lessons on those days move to other instructors and learners are told. This cannot be undone here.`)) return
+    action.run({
+      path: `/instructors/${instructorId}/absences?date=${from}&until=${until}`,
+      done: 'Leave recorded. Lessons moved to free instructors where possible.',
+    })
+  }
+
+  return (
+    <form className="stack-form" onSubmit={record}>
+      <h3 className="text-sm font-semibold">Leave</h3>
+      {action.notices}
+      <p>{upcoming.length ? `Upcoming: ${upcoming.map(formatIstDate).join(', ')}` : 'No upcoming leave.'}</p>
+      <CalendarField label="From" required min={istDate()} value={from} onChange={(day) => { setFrom(day); if (day > until) setUntil(day) }} />
+      <CalendarField label="To" required min={from} value={until} onChange={setUntil} />
+      <Button type="submit" disabled={action.busy}>Record leave</Button>
+    </form>
+  )
 }
 
 export function InstructorForm({ instructor, onSaved, onClose }) {
@@ -111,6 +141,7 @@ export function InstructorForm({ instructor, onSaved, onClose }) {
           {action.busy ? 'Saving…' : id ? 'Save changes' : 'Add instructor'}
         </Button>
       </form>
+      {id && <Leave instructorId={id} name={name} />}
     </Panel>
   )
 }
