@@ -6,7 +6,7 @@ function optionText(children) {
   return Children.toArray(children).join('')
 }
 
-export function SearchSelect({ label, hideLabel, value, onChange, required, children }) {
+export function SearchSelect({ label, hideLabel, value, onChange, required, placeholder = 'Select an option', children }) {
   const searchInput = useRef(null)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -22,7 +22,7 @@ export function SearchSelect({ label, hideLabel, value, onChange, required, chil
     <FieldPopover
       label={label}
       hideLabel={hideLabel}
-      valueLabel={selected?.label ?? 'Select an option'}
+      valueLabel={selected?.label ?? placeholder}
       icon={ChevronDown}
       required={required}
       invalidMessage={!selected ? 'Select an option.' : ''}

@@ -6,7 +6,7 @@ import { useAction, useApi } from '../../components/useAction.jsx'
 import { EMPTY_PREFERENCES, PreferenceFields, preferenceProblem } from './PreferenceFields.jsx'
 
 // `base` is `/me` for a learner, or `/learners/{id}` for the office.
-export function LessonPreferences({ base }) {
+export function LessonPreferences({ base, actions }) {
   const path = `${base}/preferences`
   const query = useApi(['preferences', path], path)
   const action = useAction()
@@ -21,12 +21,12 @@ export function LessonPreferences({ base }) {
     const found = preferenceProblem(value)
     setProblem(found)
     if (!found) {
-      action.run({ path, method: 'PUT', body: value, done: 'Lesson times saved.', then: () => setDraft(null) })
+      action.run({ path, method: 'PUT', body: value, done: value.auto_schedule ? 'Lesson times saved. Matching lessons, if any are free, will appear on the schedule shortly.' : 'Lesson times saved.', then: () => setDraft(null) })
     }
   }
 
   return (
-    <Panel title="Lesson times" description={saved ? 'Days, hours and instructor choice' : 'Not filled in yet'}>
+    <Panel title="Lesson times" description={saved ? 'Days, hours and instructor choice' : 'Not filled in yet'} actions={actions}>
       {query.isPending ? (
         <Feedback title="Loading lesson times…" busy />
       ) : query.isError ? (

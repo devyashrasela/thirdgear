@@ -6,6 +6,7 @@ export const EMPTY_PREFERENCES = {
   time_to: '20:00',
   lessons_per_week: 3,
   woman_instructor: false,
+  pickup: false,
   auto_schedule: false,
 }
 
@@ -58,6 +59,10 @@ export function PreferenceFields({ value, onChange }) {
       <label className="checkbox-field">
         <input type="checkbox" checked={value.woman_instructor} onChange={(e) => set('woman_instructor', e.target.checked)} />
         <span>Woman instructor only</span>
+      </label>
+      <label className="checkbox-field">
+        <input type="checkbox" checked={Boolean(value.pickup)} onChange={(e) => set('pickup', e.target.checked)} />
+        <span>Pick up from the saved address</span>
       </label>
       <label className="checkbox-field">
         <input type="checkbox" checked={value.auto_schedule} onChange={(e) => set('auto_schedule', e.target.checked)} />

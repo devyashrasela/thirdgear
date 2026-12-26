@@ -1,17 +1,19 @@
+import { useState } from 'react'
+import { CalendarPlus, Sparkles } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { Button } from '../../components/Button.jsx'
+import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
-import { useState } from 'react'
-import { Feedback, PageLoading } from '../../components/Feedback.jsx'
-import { Panel } from '../../components/Panel.jsx'
+import { SidePanel } from '../../components/SidePanel.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
-import { Button } from '../../components/Button.jsx'
 import { formatInr, formatIstDateTime, istDate } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { AutoScheduler } from './AutoScheduler.jsx'
 import { BookingCard } from './BookingCard.jsx'
+import { Calendar } from './Calendar.jsx'
+import { clock, dayOf, minutesOf, weekOf } from './calendar.js'
 import { SlotPicker } from './SlotPicker.jsx'
-
-const dayOf = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 
 function History({ learnerId }) {
   const progress = useApi(['progress', learnerId], `/learners/${learnerId}/progress`)
@@ -34,21 +36,25 @@ function PreviousNotes({ learnerId }) {
   )
 }
 
-function NewBooking({ run, busy }) {
+function NewBooking({ run, busy, start, instructors }) {
   const enrollments = useApi(['enrollments'], '/enrollments')
-  const [enrollmentId, setEnrollmentId] = useState('')
+  const [picked, setPicked] = useState('')
   const [pickup, setPickup] = useState(false)
   const [wantsExtra, setWantsExtra] = useState(false)
-  const chosen = enrollments.data?.items.find((e) => e.id === enrollmentId)
+  const courses = enrollments.data?.items ?? []
+  // Opened for one learner, start on the course they have lessons left in.
+  const theirs = courses.filter((e) => e.learner_id === start.learnerId)
+  const enrollmentId = picked || (theirs.find((e) => e.remaining > 0) ?? theirs[0])?.id || ''
+  const chosen = courses.find((e) => e.id === enrollmentId)
   const extra = chosen && (wantsExtra || chosen.remaining <= 0)
   const price = chosen?.extra_lesson_paise
 
   return (
-    <Panel title="Book a lesson" description="Pick the learner, then a free time">
+    <>
       <div className="stack-form">
-        <SearchSelect label="Learner and course" value={enrollmentId} onChange={setEnrollmentId}>
+        <SearchSelect label="Learner and course" value={enrollmentId} onChange={setPicked}>
           <option value="">Choose…</option>
-          {(enrollments.data?.items ?? []).map((e) => (
+          {courses.map((e) => (
             <option key={e.id} value={e.id}>{e.name} · {e.course} ({e.remaining} left)</option>
           ))}
         </SearchSelect>
@@ -69,95 +75,204 @@ function NewBooking({ run, busy }) {
           path={`/availability?enrollment_id=${enrollmentId}`}
           busy={busy}
           action={extra ? `Book for ${formatInr(price)}` : 'Book'}
+          start={start}
+          instructors={instructors}
           onPick={(slot) => {
             if (extra && !window.confirm(`Add ${formatInr(price)} to the bill for this extra lesson?`)) return
             run({
               path: '/bookings',
               body: { enrollment_id: enrollmentId, slot_id: slot.slot_id, pickup_requested: pickup, accept_extra_paise: extra ? price : 0 },
-              done: `Booked ${formatIstDateTime(slot.starts_at)}.`,
+              done: `Booked ${formatIstDateTime(slot.starts_at)}. Everyone involved who has a login has been notified.`,
             })
           }}
         />
       )}
-    </Panel>
+    </>
   )
 }
 
-function Absence({ run, busy }) {
-  const instructors = useApi(['instructors'], '/instructors')
+function Absence({ run, busy, instructors }) {
   const [id, setId] = useState('')
   const [day, setDay] = useState(() => istDate())
+  const [until, setUntil] = useState(() => istDate())
   return (
-    <Panel title="Instructor absent" description="Flags their lessons for reassignment">
-      <form
-        className="stack-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          run({ path: `/instructors/${id}/absences?date=${day}`, done: 'Absence recorded. Lessons moved to free instructors where possible and learners notified.' })
-        }}
-      >
-        <SearchSelect label="Instructor" required value={id} onChange={setId}>
-          <option value="">Choose…</option>
-          {(instructors.data?.items ?? []).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-        </SearchSelect>
-        <CalendarField label="Date" required value={day} onChange={setDay} />
-        <Button type="submit" disabled={busy}>Record absence</Button>
-      </form>
-    </Panel>
+    <form
+      className="stack-form"
+      onSubmit={(e) => {
+        e.preventDefault()
+        run({ path: `/instructors/${id}/absences?date=${day}&until=${until}`, done: 'Absence recorded. Lessons moved to free instructors where possible, and those with a login notified.' })
+      }}
+    >
+      <SearchSelect label="Instructor" required value={id} onChange={setId}>
+        <option value="">Choose…</option>
+        {instructors.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+      </SearchSelect>
+      <CalendarField label="From" required value={day} onChange={(next) => { setDay(next); if (next > until) setUntil(next) }} />
+      <CalendarField label="To" required min={day} value={until} onChange={setUntil} />
+      <Button type="submit" disabled={busy}>Record absence</Button>
+    </form>
   )
 }
+
+const KEY = [['lesson', 'Lesson'], ['trial', 'Trial'], ['test', 'Driving test'], ['attention', 'Needs a car or instructor'], ['done', 'Completed'], ['proposed', 'Proposed']]
 
 export default function SchedulePage() {
   const { user } = useAuth()
   const office = ['owner', 'receptionist'].includes(user.role)
-  const [day, setDay] = useState(() => istDate())
-  const schedule = useApi(['schedule'], '/schedule')
+  // In the address, so a filtered calendar can be linked to and survives a reload.
+  const [params, setParams] = useSearchParams()
+  const day = params.get('day') || istDate()
+  const view = params.get('view') || (office ? 'day' : 'week')
+  const instructorId = params.get('instructor') ?? ''
+  const learnerId = params.get('learner') ?? ''
+  const set = (changes) => setParams((old) => {
+    const next = new URLSearchParams(old)
+    for (const [name, value] of Object.entries(changes)) {
+      if (value) next.set(name, value)
+      else next.delete(name)
+    }
+    return next
+  }, { replace: true })
+
+  const week = weekOf(day)
+  const query = new URLSearchParams({ start: week[0], end: week[6] })
+  if (instructorId) query.set('instructor_id', instructorId)
+  if (learnerId) query.set('learner_id', learnerId)
+  const schedule = useApi(['schedule', String(query)], `/schedule?${query}`)
+  const stranded = useApi(['schedule', 'stranded'], '/schedule?status=needs_reassignment')
+  const teachers = useApi(['instructors'], '/instructors', office)
+  const learners = useApi(['learners'], '/learners', office)
   const incidents = useApi(['incidents'], '/incidents')
   const action = useAction()
+  const [open, setOpen] = useState(null)
+  const [planning, setPlanning] = useState(false)
+  const [report, setReport] = useState(null)
 
-  if (schedule.isPending) return <PageLoading />
-  if (schedule.isError) return <Feedback title="Couldn’t load the schedule" action="Try again" onAction={() => schedule.refetch()}>{schedule.error.message}</Feedback>
-
-  const all = schedule.data.items
-  const stranded = all.filter((b) => b.status === 'needs_reassignment')
-  const shown = all.filter((b) => dayOf(b.starts_at) === day && b.status !== 'needs_reassignment')
+  const instructors = teachers.data?.items ?? []
+  const shownTeachers = instructorId ? instructors.filter((i) => i.id === instructorId) : instructors
+  const everything = schedule.data?.items ?? []
+  const waiting = (stranded.data?.items ?? []).filter((b) => new Date(b.ends_at) > new Date())
+  const booking = open?.booking && [...everything, ...waiting].find((b) => b.id === open.booking)
+  const proposed = report?.preview
+    ? [...report.lessons, ...report.repaired]
+        .filter((l) => (!instructorId || l.instructor_id === instructorId) && (!learnerId || l.learner_id === learnerId))
+        .map((l) => ({ ...l, id: `${l.learner_id}${l.starts_at}`, status: 'proposed', kind: 'lesson' }))
+    : []
   const changes = (incidents.data?.items ?? []).flatMap((i) => i.data.changes ?? [])
-  const changeFor = (booking) => changes.find((c) => c.booking_id === booking.id && c.to_vehicle)
+  const change = booking && changes.find((c) => c.booking_id === booking.id && c.to_vehicle)
 
-  const card = (booking) => (
-    <BookingCard key={booking.id} booking={booking} role={user.role} run={action.run} busy={action.busy}>
-      {changeFor(booking) && <p>Car changed from {changeFor(booking).from_vehicle} after a breakdown.</p>}
-      <PreviousNotes learnerId={booking.learner_id} />
-    </BookingCard>
-  )
+  // After a change, close the panel and show the lesson where it now is.
+  const run = (write) => {
+    setReport(null)
+    action.run({
+      ...write,
+      then: (result) => {
+        write.then?.(result)
+        setOpen(null)
+        if (result?.starts_at) set({ day: dayOf(result.starts_at) })
+      },
+    })
+  }
+
+  if (schedule.isError) return <Feedback title="Couldn’t load the schedule" action="Try again" onAction={() => schedule.refetch()}>{schedule.error.message}</Feedback>
+  if (office && teachers.isPending) return <PageLoading />
 
   return (
     <>
       <div className="page-heading">
         <div>
           <h1>{office ? 'Schedule' : 'My lessons'}</h1>
-          <p>Lessons, trials and tests in India Standard Time.</p>
+          <p>Select a lesson to change it{office && ', or an empty time to book it'}. Times are IST.</p>
         </div>
-        <CalendarField label="Day" value={day} onChange={setDay} />
-      </div>
-      {action.notices}
-      {stranded.length > 0 && (
-        <Panel title="Needs reassignment" description={`${stranded.length} lessons have no car or instructor`}>
-          {stranded.map(card)}
-        </Panel>
-      )}
-      <div className={office ? 'management-grid' : ''}>
         {office && (
-          <div className="column">
-            <AutoScheduler />
-            <NewBooking run={action.run} busy={action.busy} />
-            <Absence run={action.run} busy={action.busy} />
+          <div className="dashboard-actions cal-actions">
+            <Button onClick={() => setOpen({ absence: true })}>Record absence</Button>
+            <Button onClick={() => setPlanning(!planning)} aria-expanded={planning}><Sparkles size={15} aria-hidden="true" /> Auto-schedule</Button>
+            <Button variant="primary" onClick={() => setOpen({ book: { day, instructorId, learnerId } })}><CalendarPlus size={15} aria-hidden="true" /> Book a lesson</Button>
           </div>
         )}
-        <Panel title="Day sheet" description={`${shown.length} bookings`}>
-          {shown.length ? shown.map(card) : <Feedback title="Nothing booked on this day" />}
-        </Panel>
       </div>
+      {!open && <div className="cal-notice">{action.notices}</div>}
+
+      {office && planning && (
+        <div className="mb-4">
+          <AutoScheduler
+            report={report}
+            onReport={(next) => {
+              setReport(next)
+              // Bring the first change into view on the calendar.
+              const first = [...next.repaired, ...next.lessons].map((l) => l.starts_at).sort()[0]
+              if (first) set({ day: dayOf(first) })
+            }}
+            onOffer={(s) => setOpen({ book: { day: dayOf(s.starts_at), time: clock(minutesOf(s.starts_at)), instructorId: s.instructor_id, learnerId: s.learner_id } })}
+          />
+        </div>
+      )}
+
+      {waiting.length > 0 && (
+        <section className="cal-waiting" aria-label="Lessons that need a car or instructor">
+          <p>
+            <strong>{waiting.length} lesson{waiting.length === 1 ? ' needs' : 's need'} a car or instructor.</strong>{' '}
+            {office ? 'Auto-schedule can repair them, or open one to move it.' : 'Reception is arranging a replacement.'}
+          </p>
+          <div>
+            {waiting.map((b) => (
+              <button key={b.id} type="button" className="cal-chip cal-attention" onClick={() => setOpen({ booking: b.id })}>
+                <time>{formatIstDateTime(b.starts_at)}</time> {b.learner_name}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <div className="cal-tools">
+        {office && (
+          <>
+            <SearchSelect label="Instructor" placeholder="All instructors" value={instructorId} onChange={(id) => set({ instructor: id })}>
+              <option value="">All instructors</option>
+              {instructors.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+            </SearchSelect>
+            <SearchSelect label="Learner" placeholder="All learners" value={learnerId} onChange={(id) => set({ learner: id })}>
+              <option value="">All learners</option>
+              {(learners.data?.items ?? []).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </SearchSelect>
+          </>
+        )}
+        <CalendarField label="Go to date" required value={day} onChange={(next) => set({ day: next })} />
+        {(instructorId || learnerId) && <Button onClick={() => set({ instructor: '', learner: '' })}>Clear filters</Button>}
+      </div>
+
+      <div aria-busy={schedule.isFetching}>
+        <Calendar
+          day={day}
+          onDay={(next) => set({ day: next })}
+          view={view}
+          onView={(next) => set({ view: next })}
+          items={[...everything, ...proposed]}
+          leave={schedule.data?.leave}
+          // One learner's calendar is about their days, not everyone's columns.
+          instructors={office && !learnerId ? shownTeachers : undefined}
+          role={user.role}
+          onOpen={(b) => setOpen({ booking: b.id })}
+          onEmpty={office ? (at) => setOpen({ book: { ...at, learnerId } }) : undefined}
+        />
+      </div>
+      {schedule.isPending && <p role="status">Loading lessons…</p>}
+      <ul className="cal-key">
+        {KEY.map(([name, label]) => <li key={name}><span className={`cal-chip cal-${name}`} aria-hidden="true" />{label}</li>)}
+      </ul>
+
+      <SidePanel open={Boolean(booking || open?.book || open?.absence)} title={booking ? booking.learner_name : open?.absence ? 'Record absence' : 'Book a lesson'} onClose={() => setOpen(null)}>
+        {open && action.notices}
+        {booking && (
+          <BookingCard key={booking.id} booking={booking} role={user.role} run={run} busy={action.busy} instructors={office ? instructors : undefined}>
+            {change && <p>Car changed from {change.from_vehicle} after a breakdown.</p>}
+            <PreviousNotes learnerId={booking.learner_id} />
+          </BookingCard>
+        )}
+        {open?.book && <NewBooking run={run} busy={action.busy} start={open.book} instructors={instructors} />}
+        {open?.absence && <Absence run={run} busy={action.busy} instructors={instructors} />}
+      </SidePanel>
     </>
   )
 }

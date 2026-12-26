@@ -24,9 +24,11 @@ export function BreakdownAlerts() {
       )}
       {items.length > 0 && (
         <Panel title="Alerts" description="Last 14 days">
-          {items.slice(0, 5).map((a) => (
-            <div className="booking" key={a.id}><p>{a.message}</p><small>{formatIstDateTime(a.created_at)}</small></div>
-          ))}
+          <div className="max-h-80 overflow-auto">
+            {items.map((a) => (
+              <div className="booking" key={a.id}><p>{a.message}</p><small>{formatIstDateTime(a.created_at)}</small></div>
+            ))}
+          </div>
         </Panel>
       )}
       {moved.length > 0 && (

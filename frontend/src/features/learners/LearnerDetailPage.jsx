@@ -170,7 +170,11 @@ function OfficeLearnerProfile() {
           </form>
         </Panel>
 
-        <LessonPreferences key={learnerId} base={`/learners/${learnerId}`} />
+        <LessonPreferences
+          key={learnerId}
+          base={`/learners/${learnerId}`}
+          actions={<Button variant="secondary" to={`/app/schedule?learner=${learnerId}&view=week`}>See schedule</Button>}
+        />
 
         <Panel title="Learner’s licence" actions={<Button variant="secondary" to="/app/licences">Licences and tests</Button>}>
           {licencesQuery.isPending ? (
