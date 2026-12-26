@@ -28,7 +28,8 @@ def _menu(text: str) -> Reply:
 
 def lesson_line(lesson: BookingResponse) -> str:
     extra = ", ".join(x for x in (lesson.instructor_name, lesson.vehicle_label) if x)
-    label = "" if lesson.kind == "lesson" else f" [{lesson.kind}]"
+    kind = "driving test" if lesson.kind == "test" else lesson.kind
+    label = "" if kind == "lesson" else f" [{kind}]"
     status = lesson.status.replace("_", " ")
     return f"{format_ist(lesson.starts_at)}{label} ({status})" + (f" - {extra}" if extra else "")
 
