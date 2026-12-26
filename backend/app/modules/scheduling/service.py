@@ -777,6 +777,7 @@ def complete_booking_tx(
     )
     teacher = get(db, Instructor, row.instructor_id)
     require(user.role in ("owner", "receptionist") or teacher.user_id == user.id)
+    require(row.kind != "test", 409, "TEST_STATUS", "Record driving test results from the licence page.")
     current = clock_now if clock_now is not None else now()
     require(
         row.starts_at <= current and row.status == "scheduled",

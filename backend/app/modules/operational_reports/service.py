@@ -1,12 +1,13 @@
 """Operational analytics and instructor pay services (B07)."""
 
-from collections import Counter
+from bisect import bisect_right
+from collections import Counter, defaultdict
 from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Booking, Course, Entry, Instructor, Learner, Vehicle
+from app.models import Booking, Course, Entry, Instructor, Learner, Vehicle, now
 from app.modules.finance.ledger import settle
 from app.modules.fleet.papers import entry_day
 from app.modules.scheduling.rules import IST
@@ -24,18 +25,27 @@ def _validate_window(start: date, end: date) -> tuple[datetime, datetime]:
 BOOKING_KINDS = ("lesson", "extra", "test", "trial")
 
 
-def pay_rates(db: Session) -> dict[str, int]:
-    """Each instructor's own hourly rate. The newest row wins; a null rate clears it."""
-    latest: dict[str, Entry] = {}
-    for entry in db.scalars(select(Entry).where(Entry.kind == "pay_rate")):
-        seen = latest.get(entry.instructor_id)
-        if seen is None or (entry.created_at, entry.id) > (seen.created_at, seen.id):
-            latest[entry.instructor_id] = entry
-    return {
-        instructor_id: entry.data["hourly_rate_paise"]
-        for instructor_id, entry in latest.items()
-        if entry.data.get("hourly_rate_paise")
-    }
+def _rate_order(entry: Entry) -> tuple[datetime, str]:
+    return entry.created_at, entry.id
+
+
+def save_pay_rate(db: Session, instructor_id: str, rate: int | None, author: str) -> None:
+    """Start a new rate at save time, with concurrent saves serialized per instructor."""
+    get(db, Instructor, instructor_id, lock=True)
+    previous = max(
+        db.scalars(select(Entry).where(Entry.kind == "pay_rate", Entry.instructor_id == instructor_id)),
+        key=_rate_order,
+        default=None,
+    )
+    if rate == (previous.data.get("hourly_rate_paise") if previous else None):
+        return
+    effective_at = now()
+    if previous and effective_at <= previous.created_at:
+        effective_at = previous.created_at + timedelta(microseconds=1)
+    db.add(Entry(
+        kind="pay_rate", instructor_id=instructor_id, author=author,
+        created_at=effective_at, data={"hourly_rate_paise": rate},
+    ))
 
 
 def instructor_pay_report(
@@ -54,31 +64,54 @@ def instructor_pay_report(
     window_start, window_end = _validate_window(start, end + timedelta(days=1))
 
     instructors = {row.id: row.name for row in db.scalars(select(Instructor))}
-    rates = pay_rates(db)
-    minutes: dict[str, Counter] = {}
+    history: dict[str, list[Entry]] = defaultdict(list)
+    for entry in sorted(db.scalars(select(Entry).where(Entry.kind == "pay_rate")), key=_rate_order):
+        history[entry.instructor_id].append(entry)
+
+    graded_tests = {
+        entry.data.get("booking_id")
+        for entry in db.scalars(select(Entry).where(Entry.kind == "attempt"))
+        if entry.data.get("result") in ("passed", "failed")
+    }
+    current = now()
+    elapsed: dict[str, Counter] = defaultdict(Counter)
+    weighted_time: Counter = Counter()
     lessons: Counter = Counter()
+    rates_used: dict[str, set[int]] = defaultdict(set)
 
     for booking in db.scalars(select(Booking).where(Booking.status == "complete")):
         if not (window_start <= booking.starts_at < window_end):
             continue
-        taught = int((booking.ends_at - booking.starts_at).total_seconds() // 60)
-        minutes.setdefault(booking.instructor_id, Counter())[booking.kind or "lesson"] += taught
-        lessons[booking.instructor_id] += 1
+        if booking.kind == "test" and (booking.ends_at > current or booking.id not in graded_tests):
+            continue
+        inst_id = booking.instructor_id
+        changes = history.get(inst_id, [])
+        index = bisect_right(changes, booking.starts_at, key=lambda entry: entry.created_at)
+        saved_rate = changes[index - 1].data.get("hourly_rate_paise") if index else None
+        rate = saved_rate if saved_rate is not None else hourly_rate_paise
+        duration = (booking.ends_at - booking.starts_at) // timedelta(microseconds=1)
+        elapsed[inst_id][booking.kind or "lesson"] += duration
+        weighted_time[inst_id] += duration * rate
+        rates_used[inst_id].add(rate)
+        lessons[inst_id] += 1
 
+    minute = 60_000_000
+    hour = 60 * minute
     items = []
-    for inst_id, by_kind in minutes.items():
-        total = sum(by_kind.values())
-        rate = rates.get(inst_id, hourly_rate_paise)
+    for inst_id, by_kind in elapsed.items():
+        rates = sorted(rates_used[inst_id])
         items.append(
             {
                 "instructor_id": inst_id,
                 "instructor_name": instructors.get(inst_id, "Unknown"),
                 "lessons_completed": lessons[inst_id],
-                "taught_minutes": total,
-                "minutes_by_kind": {**dict.fromkeys(BOOKING_KINDS, 0), **by_kind},
-                "hourly_rate_paise": rate,
-                # Integer half up, so the same inputs always give the same paise.
-                "earnings_paise": (total * rate + 30) // 60,
+                "taught_minutes": round(sum(by_kind.values()) / minute, 2),
+                "minutes_by_kind": {
+                    kind: round(by_kind[kind] / minute, 2) for kind in BOOKING_KINDS
+                },
+                "hourly_rate_paise": rates[0] if len(rates) == 1 else None,
+                "hourly_rates_paise": rates,
+                "earnings_paise": (weighted_time[inst_id] + hour // 2) // hour,
             }
         )
     items.sort(key=lambda row: (row["instructor_name"], row["instructor_id"]))
@@ -89,7 +122,7 @@ def instructor_pay_report(
         "hourly_rate_paise": hourly_rate_paise,
         "items": items,
         "rates": [
-            {"instructor_id": i, "instructor_name": name, "hourly_rate_paise": rates.get(i)}
+            {"instructor_id": i, "instructor_name": name, "hourly_rate_paise": history[i][-1].data.get("hourly_rate_paise") if history.get(i) else None}
             for i, name in sorted(instructors.items(), key=lambda pair: (pair[1], pair[0]))
         ],
         "total_earnings_paise": sum(row["earnings_paise"] for row in items),

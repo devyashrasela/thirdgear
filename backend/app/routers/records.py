@@ -217,7 +217,6 @@ def set_licence(body:Licence,db:DbSession,user:Current):
     require(body.issued_on<=now().astimezone(IST).date(),422,"INVALID_DATE","The licence issue date cannot be in the future.")
     require(body.expires_on is None or body.expires_on>=body.issued_on+timedelta(days=30),422,"INVALID_DATE","Expiry must be at least 30 days after the issue date, when tests open.")
     dates=compute_licence_dates(body.issued_on,body.expires_on)
-    require(dates["expires_on"] >= dates["eligible_on"], 422, "INVALID_DATE", "Expiry must be on or after the first eligible test date.")
     row=current_case(db,body.learner_id)
     if row:
         require(row.data.get("stage")!="passed" or str(body.issued_on)>row.data.get("expires_on",""),409,"TEST_PASSED","This learner has passed. Only a newly issued licence can replace these dates.")
@@ -369,7 +368,7 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     pays=[e for e in entries(db,"payment") if within(e)]
     fees=sum(e.data["amount_paise"] for e in pays);gov=sum(e.data.get("government_paise",0) for e in pays)
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
-    costs={};income={};hours={}
+    costs={};income={}
     for e in entries(db,"costs"):
         if not e.data.get("voided_at") and start<=entry_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;costs[label]=costs.get(label,0)+e.data["amount_paise"]
@@ -383,9 +382,6 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
         loose-=e.data.get("government_paise",0)-sum(a.get("government_paise",0) for a in parts)
         if loose:
             income["Other fees"]=income.get("Other fees",0)+loose
-    for b in db.scalars(select(Booking).where(Booking.status=="complete")):
-        if start<=b.starts_at.astimezone(IST).date()<=end:
-            label=get(db,Instructor,b.instructor_id).name;hours[label]=hours.get(label,0)+int((b.ends_at-b.starts_at).total_seconds()/60)
     methods={}
     for e in pays:
         method=e.data.get("method","cash");methods[method]=methods.get(method,0)+e.data["amount_paise"]
@@ -413,8 +409,12 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     taxable,cgst,sgst=included_gst(fees-gov,request.app.state.settings.gst_rate_percent)
     spent=sum(costs.values())
     payroll=instructor_pay_report(db,start=start,end=end,hourly_rate_paise=hourly_rate_paise)
+    hours={}
+    for row in payroll["items"]:
+        name=row["instructor_name"]
+        hours[name]=hours.get(name,0)+row["taught_minutes"]
     pay=payroll["total_earnings_paise"]
-    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"pay_by_instructor":payroll["items"],"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"running_costs":running_costs(db,start=start,end=end),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
+    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"pay_by_instructor":payroll["items"],"instructor_rates":payroll["rates"],"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"running_costs":running_costs(db,start=start,end=end),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
 
 def rupees(paise):
     return f"{Decimal(paise)/100:.2f}"
@@ -439,10 +439,14 @@ def csv_rows(key,value):
     elif key=="pay_by_instructor":
         for row in value:
             name=row["instructor_name"]
-            yield key,f"{name} taught_minutes",row["taught_minutes"],"minutes"
-            for kind,minutes in row["minutes_by_kind"].items():yield key,f"{name} {kind}_minutes",minutes,"minutes"
-            yield key,f"{name} hourly_rate",rupees(row["hourly_rate_paise"]),"INR per hour"
-            yield key,f"{name} earnings",rupees(row["earnings_paise"]),"INR"
+            identity=("", "", row["instructor_id"])
+            yield key,f"{name} taught_minutes",row["taught_minutes"],"minutes",*identity
+            yield key,f"{name} lessons_completed",row["lessons_completed"],"count",*identity
+            for kind,minutes in row["minutes_by_kind"].items():
+                yield key,f"{name} {kind}_minutes",minutes,"minutes",*identity
+            for rate in row["hourly_rates_paise"]:
+                yield key,f"{name} hourly_rate",rupees(rate),"INR per hour",*identity
+            yield key,f"{name} earnings",rupees(row["earnings_paise"]),"INR",*identity
     elif key=="running_costs":
         for row in [*value["vehicles"],{"vehicle":"Fleet",**value["fleet"]}]:
             for field,number in row.items():
@@ -469,12 +473,17 @@ def export(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     first,last=data.pop("period_start"),data.pop("period_end")
     out=io.StringIO()
     writer=csv.writer(out)
-    writer.writerow(["metric","category","value","unit","learner_id","phone"])
+    writer.writerow(["metric","category","value","unit","learner_id","phone","instructor_id"])
     writer.writerow(["period_start","",first,"IST date, included"])
     writer.writerow(["period_end","",last,"IST date, included"])
     writer.writerow(["instructor_hourly_rate","",rupees(data.pop("hourly_rate_paise")),"INR per hour, for instructors without their own rate"])
     writer.writerow(["net_earnings_definition","",NET_EARNINGS,""])
     writer.writerow(["balances_as_of","",last,"outstanding, credit and debtors"])
     writer.writerow(["receipts_by_method_basis","","Gross collections, government fees included",""])
-    for key,value in data.items():writer.writerows([*row,"",""][:6] for row in csv_rows(key,value))
+    data.pop("instructor_rates")
+    data.pop("instructor_minutes")
+    for row in data["pay_by_instructor"]:
+        writer.writerow(["instructor_minutes",row["instructor_name"],row["taught_minutes"],"minutes","","",row["instructor_id"]])
+    for key,value in data.items():
+        writer.writerows([*row,*([""]*(7-len(row)))] for row in csv_rows(key,value))
     return Response(out.getvalue(),media_type="text/csv",headers={"Content-Disposition":f"attachment; filename=thirdgear-report-{first}-to-{last}.csv"})

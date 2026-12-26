@@ -49,7 +49,7 @@ from app.modules.notifications.service import (
     mark_notification_read,
 )
 from app.modules.notifications.staff import alert, alerts_for, office_ids, tell
-from app.modules.operational_reports.service import instructor_pay_report
+from app.modules.operational_reports.service import instructor_pay_report, save_pay_rate
 from app.modules.resources.schemas import (
     InstructorUpdate,
     ShiftListCreate,
@@ -692,10 +692,7 @@ class PayRate(BaseModel):
 @router.put("/instructors/{instructor_id}/pay-rate", operation_id="setInstructorPayRate")
 def set_pay_rate(instructor_id: str, body: PayRate, db: DbSession, user: Current):
     require(user.role == "owner")
-    get(db, Instructor, instructor_id, True)
-    db.add(
-        Entry(kind="pay_rate", instructor_id=instructor_id, author=user.id, data=body.model_dump())
-    )
+    save_pay_rate(db, instructor_id, body.hourly_rate_paise, user.id)
     db.commit()
     return {"instructor_id": instructor_id, "hourly_rate_paise": body.hourly_rate_paise}
 
