@@ -68,6 +68,13 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         if request.method == "GET" and path == "/courses":
             return httpx.Response(200, json=self._courses_success)
 
+        if request.method == "GET" and path.startswith("/courses/"):
+            course_id = path.removeprefix("/courses/")
+            for item in self._courses_success["items"]:
+                if item["id"] == course_id:
+                    return httpx.Response(200, json=item)
+            return _error_response(404, "NOT_FOUND", f"Course {course_id} not found.")
+
         if request.method == "GET" and path == "/availability":
             if not request.headers.get("authorization"):
                 return _error_response(401, "TOKEN_EXPIRED", "Missing bearer token.")
