@@ -220,9 +220,13 @@ async def on_text(turn: Turn, text: str) -> Reply:
         except InvalidPhoneError as exc:
             return Reply(text=str(exc), choices=[_stop(turn)])
         return await send_callback(turn, phone)
+    if not text:  # a sticker, photo or voice note must not skip the question
+        return Reply(
+            text="Please type your answer, or use the buttons above.", choices=[_stop(turn)]
+        )
     answers = flow["answers"]
     if step == "name":
-        if not text or len(text) > 250:
+        if len(text) > 250 or not any(c.isalpha() for c in text):
             return _ask(turn, "name", "Please type the learner's name.")
         answers["name"] = text
         return _ask(turn, "phone", "Which mobile number can we reach you on?")

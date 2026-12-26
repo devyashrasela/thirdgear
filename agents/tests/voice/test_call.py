@@ -372,3 +372,16 @@ def test_code_starting_with_one_does_not_confirm_an_earlier_offer() -> None:
         assert len(transport.writes("/agent/session")) == 1
 
     asyncio.run(run())
+
+
+def test_a_long_callback_reason_fits_what_the_office_accepts() -> None:
+    call, *_ = make()
+    call.request_callback("please ring me " * 60)
+    state = call.workflow.get_state(call.session.room_id)
+    assert len(state.arguments["reason"]) <= 250
+
+
+def test_pressing_zero_from_an_unreadable_number_still_answers() -> None:
+    call, _, said, _ = make(caller="anonymous")
+    call.handle_dtmf("0")
+    assert said

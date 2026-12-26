@@ -365,3 +365,18 @@ def test_blocked_user_is_not_retried_until_they_write_again() -> None:
 
     asyncio.run(run())
     assert attempts == ["9"] and acks == [False]
+
+
+def test_a_sticker_or_a_number_for_a_name_does_not_move_the_enquiry_on() -> None:
+    async def run() -> None:
+        api = FakeApi()
+        api.linked = False
+        chat = Chat(api)
+        courses = await chat.say("I want to join")
+        await chat.press(courses, "Car Learner")
+        assert "name" in (await chat.say("12345")).text
+        assert "type your answer" in (await chat.say("")).text
+        assert chat.sessions.chat("9").flow["step"] == "name"
+        assert "mobile" in (await chat.say("Meera Joshi")).text
+
+    asyncio.run(run())
