@@ -9,6 +9,7 @@ import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useIntentKey } from '../../components/useIntentKey.js'
 import { formatIstDate, formatIstDateTime, istDate } from '../../utils/format.js'
+import { ScheduleOutcome } from '../scheduling/ScheduleOutcome.jsx'
 import { SlotPicker } from '../scheduling/SlotPicker.jsx'
 import { useAuth } from '../auth/authContext.jsx'
 import { Toast } from '../../components/Toast.jsx'
@@ -82,6 +83,7 @@ export default function EnquiryDetailPage() {
     onSuccess: () => {
       setActionError('')
       setActionSuccess('Enquiry converted to enrollment.')
+      queryClient.invalidateQueries({ queryKey: ['schedule'] })
       queryClient.invalidateQueries({ queryKey: ['enquiries'] })
       queryClient.invalidateQueries({ queryKey: ['enrollments'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard'] })
@@ -132,6 +134,13 @@ export default function EnquiryDetailPage() {
             <div><dt>Next follow-up</dt><dd>{formatIstDate(enquiry.follow_up)}</dd></div>
             <div><dt>Notes</dt><dd className="notes-lines">{enquiry.notes || '—'}</dd></div>
           </dl>
+          {enquiry.stage === 'converted' && (
+            <div className="stack-form">
+              <ScheduleOutcome schedule={convertMutation.data?.schedule} />
+              <p>Next, get the form signed, save lesson times and create a sign-in. The learner’s page lists what is left.</p>
+              <Button variant="primary" to={`/app/learners/${enquiry.learner_id}`}>Continue on the learner’s page</Button>
+            </div>
+          )}
           {enquiry.stage === 'lost' && (
             <div className="panel-footer">
               <Button variant="secondary" onClick={() => stageMutation.mutate('contacted')} disabled={stageMutation.isPending}>

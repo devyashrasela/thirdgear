@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -39,6 +39,16 @@ export default function LearnerAccountPage() {
     queryFn: () => apiRequest('/me/profile', { token }),
     enabled: Boolean(token),
   })
+
+  // The sections exist only once the profile has loaded, after the layout has tried to scroll.
+  const { hash } = useLocation()
+  const loaded = profileQuery.isSuccess
+  useEffect(() => {
+    const target = loaded && hash && document.getElementById(hash.slice(1))
+    if (!target) return
+    target.scrollIntoView()
+    target.focus({ preventScroll: true })
+  }, [loaded, hash])
 
   const enrollmentsQuery = useQuery({
     queryKey: ['me', 'enrollments'],
@@ -138,7 +148,7 @@ export default function LearnerAccountPage() {
       )}
 
       <div className="management-grid">
-        <LessonPreferences base="/me" />
+        <LessonPreferences id="lesson-times" base="/me" next={<Button to="/me/lessons">See my lessons</Button>} />
 
         <Panel title="Account linking" description="Connect Telegram or telephone verification">
           <div className="stack-form">
@@ -223,7 +233,7 @@ export default function LearnerAccountPage() {
           </div>
         </Panel>
 
-        <DocumentFiles base="/me" />
+        <div id="documents" tabIndex={-1}><DocumentFiles base="/me" /></div>
 
         <Panel title="My enrollments" description={`${enrollments.length} enrollments`}>
           {enrollments.length === 0 ? (

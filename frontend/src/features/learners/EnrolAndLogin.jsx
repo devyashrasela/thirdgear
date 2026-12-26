@@ -2,12 +2,14 @@ import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Panel } from '../../components/Panel.jsx'
+import { ScheduleOutcome } from '../scheduling/ScheduleOutcome.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 
 export function EnrolPanel({ learnerId }) {
   const courses = useApi(['courses'], '/courses')
   const action = useAction()
   const [courseId, setCourseId] = useState('')
+  const [schedule, setSchedule] = useState(null)
 
   return (
     <Panel title="Join a course" description="Uses the details already on file">
@@ -16,7 +18,7 @@ export function EnrolPanel({ learnerId }) {
         className="stack-form"
         onSubmit={(e) => {
           e.preventDefault()
-          action.run({ path: `/learners/${learnerId}/enrol`, body: { course_id: courseId }, done: 'Enrolled and billed.' })
+          action.run({ path: `/learners/${learnerId}/enrol`, body: { course_id: courseId }, done: 'Enrolled and billed.', then: (saved) => { setCourseId(''); setSchedule(saved.schedule) } })
         }}
       >
         <SearchSelect label="Course" required value={courseId} onChange={setCourseId}>
@@ -24,6 +26,7 @@ export function EnrolPanel({ learnerId }) {
           {(courses.data?.items ?? []).map((c) => <option key={c.id} value={c.id}>{c.name} ({c.vehicle_class})</option>)}
         </SearchSelect>
         <Button type="submit" variant="primary" disabled={action.busy}>Enrol</Button>
+        <ScheduleOutcome schedule={schedule} />
       </form>
     </Panel>
   )

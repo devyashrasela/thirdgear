@@ -6,7 +6,7 @@ import { formatInr, formatIstDate, formatIstDateTime } from '../../utils/format.
 import { LicenceAlert } from '../licences/LicenceAlert.jsx'
 import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { BookingCard, isActive } from '../scheduling/BookingCard.jsx'
-import '../enrollment/enrollment.css'
+import { LearnerNextSteps } from './LearnerNextSteps.jsx'
 
 export default function LearnerDashboard() {
   const enrollments = useApi(['me', 'enrollments'], '/me/enrollments')
@@ -26,7 +26,6 @@ export default function LearnerDashboard() {
   const due = billing.data.due_paise
   const lastScore = attempts.data.items[0]?.data
   const card = licence.data.items[0]?.data
-  const unsigned = enrollments.data.items.find((c) => !c.signed_at)
 
   return (
     <>
@@ -40,9 +39,7 @@ export default function LearnerDashboard() {
 
       {action.notices}
       <LicenceAlert licence={licence.data.items[0]} />
-      {unsigned && (
-        <Panel className="sign-reminder" title="Sign your enrolment form" description={`${unsigned.course} course`} actions={<Button variant="primary" to={`/me/forms/${unsigned.id}`}>Sign now</Button>} />
-      )}
+      <LearnerNextSteps />
 
       <section className="stats" aria-label="Your summary">
         <div className="stat"><h2>Lessons to go</h2><strong>{left}</strong><p>{enrollments.data.items.map((c) => c.course).join(', ') || 'No course yet'}</p></div>

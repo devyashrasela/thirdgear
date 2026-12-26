@@ -7,9 +7,12 @@ import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { NextSteps } from '../../components/NextSteps.jsx'
+import { useApi } from '../../components/useAction.jsx'
 import { formatIstDate, formatIstDateTime, formatPhone } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
+import { officeSteps } from '../enrollment/enrolmentSteps.js'
 import { SigningLink } from '../enrollment/SigningLink.jsx'
 import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { LessonPreferences } from '../scheduling/LessonPreferences.jsx'
@@ -59,6 +62,8 @@ function OfficeLearnerProfile() {
     queryFn: () => apiRequest('/licences', { token }),
     enabled: Boolean(token),
   })
+
+  const wishes = useApi(['preferences', `/learners/${learnerId}/preferences`], `/learners/${learnerId}/preferences`)
 
   const updateMutation = useMutation({
     mutationFn: (payload) =>
@@ -153,6 +158,10 @@ function OfficeLearnerProfile() {
 
       {errorMessage && <p className="form-error" role="alert">{errorMessage}</p>}
       <Toast message={statusMessage} onClose={() => setStatusMessage('')} />
+
+      {enrollmentsQuery.data && wishes.data && (
+        <NextSteps steps={officeSteps({ learner, enrollments: learnerEnrollments, preferences: wishes.data.preferences })} />
+      )}
 
       <section className="stats" aria-label="Learner summary">
         <div className="stat">
