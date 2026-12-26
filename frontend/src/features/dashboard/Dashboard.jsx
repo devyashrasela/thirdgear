@@ -4,7 +4,7 @@ import { ArrowRight, CalendarDays, CarFront, Clock3, UserPlus } from 'lucide-rea
 import { Link } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
-import { Feedback, PageLoading } from '../../components/Feedback.jsx'
+import { Feedback } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
@@ -46,6 +46,7 @@ function LessonDetails({ lesson, onClose }) {
 
 export default function Dashboard() {
   const { token, user } = useAuth()
+  const canViewEnquiries = ['owner', 'receptionist'].includes(user?.role)
   const [onlyAttention, setOnlyAttention] = useState(false)
   const [selectedLesson, setSelectedLesson] = useState(null)
 
@@ -58,16 +59,15 @@ export default function Dashboard() {
   const enquiriesQuery = useQuery({
     queryKey: ['enquiries'],
     queryFn: () => apiRequest('/enquiries', { token }),
-    enabled: Boolean(token) && ['owner', 'receptionist'].includes(user?.role),
+    enabled: Boolean(token) && canViewEnquiries,
   })
 
   const expiringLicencesQuery = useQuery({
     queryKey: ['licences', 'expiring'],
     queryFn: () => apiRequest('/licences/expiring', { token }),
-    enabled: Boolean(token) && ['owner', 'receptionist'].includes(user?.role),
+    enabled: Boolean(token) && canViewEnquiries,
   })
 
-  if (scheduleQuery.isPending) return <PageLoading />
   if (scheduleQuery.isError) {
     return (
       <Feedback
@@ -84,15 +84,21 @@ export default function Dashboard() {
   const openEnquiries = (enquiriesQuery.data?.items ?? []).filter(
     (e) => e.stage !== 'converted' && e.stage !== 'lost',
   )
+  const enquiriesLoading = canViewEnquiries && enquiriesQuery.isPending
+  const enquiriesEmptyState = enquiriesLoading ? (
+    <Feedback title="Loading enquiries…" busy />
+  ) : enquiriesQuery.isError ? (
+    <Feedback title="Couldn’t load enquiries" action="Try again" onAction={() => enquiriesQuery.refetch()} />
+  ) : undefined
   const expiringLicences = expiringLicencesQuery.data?.items ?? []
   const upcoming = lessons.filter((lesson) => isActive(lesson) && new Date(lesson.ends_at) > new Date())
   const visible = onlyAttention ? flagged : upcoming
 
   const stats = [
-    { label: 'Upcoming lessons', value: upcoming.length, note: 'Active bookings' },
-    { label: 'Needs attention', value: flagged.length, note: 'Pending reassignment' },
-    { label: 'Open enquiries', value: openEnquiries.length, note: 'Follow-up queue' },
-    { label: 'Total roster', value: lessons.length, note: 'All visible bookings' },
+    { label: 'Upcoming lessons', value: scheduleQuery.isPending ? '—' : upcoming.length, note: 'Active bookings' },
+    { label: 'Needs attention', value: scheduleQuery.isPending ? '—' : flagged.length, note: 'Pending reassignment' },
+    { label: 'Open enquiries', value: enquiriesLoading || enquiriesQuery.isError ? '—' : openEnquiries.length, note: 'Follow-up queue' },
+    { label: 'Total roster', value: scheduleQuery.isPending ? '—' : lessons.length, note: 'All visible bookings' },
   ]
 
   return (
@@ -103,7 +109,7 @@ export default function Dashboard() {
           <p>Which lessons need attention today? Live bookings and enquiries in IST.</p>
         </div>
         <div className="dashboard-actions">
-          {['owner', 'receptionist'].includes(user?.role) && (
+          {canViewEnquiries && (
             <Button variant="secondary" to="/app/enquiries">
               <UserPlus size={16} aria-hidden="true" /> Enquiries
             </Button>
@@ -125,10 +131,11 @@ export default function Dashboard() {
       </section>
 
       <div className="dashboard-grid">
-        <Panel className="dashboard-panel--list" title="Open enquiries" description="Recent leads awaiting trial or conversion" actions={<span className="chart-total"><strong>{openEnquiries.length}</strong> open</span>}>
+        <Panel className="dashboard-panel--list" title="Open enquiries" description="Recent leads awaiting trial or conversion" actions={<span className="chart-total"><strong>{enquiriesLoading || enquiriesQuery.isError ? '—' : openEnquiries.length}</strong> open</span>}>
           <DashboardList
             items={openEnquiries}
             emptyMessage="No open enquiries in the queue."
+            emptyState={enquiriesEmptyState}
             renderItem={(item) => (
               <div className="attention-row" key={item.id}>
                 <div>
@@ -144,6 +151,7 @@ export default function Dashboard() {
           <DashboardList
             items={flagged}
             emptyMessage="All scheduled lessons have an assigned vehicle."
+            emptyState={scheduleQuery.isPending ? <Feedback title="Loading schedule…" busy /> : undefined}
             footer={flagged.length > 0 && (
               <Link className="attention-action dashboard-list__footer-link" to="/app#lessons" onClick={() => setOnlyAttention(true)}>
                 View affected lessons <ArrowRight size={15} aria-hidden="true" />
@@ -164,7 +172,7 @@ export default function Dashboard() {
       </div>
 
       <div className="dashboard-grid dashboard-grid--equal">
-        {['owner', 'receptionist'].includes(user?.role) && <Panel className="dashboard-panel--list" title="Expiring licences" description="Expired, or expiring within 30 days" actions={<span className="attention-count">{expiringLicences.length}</span>}>
+        {canViewEnquiries && <Panel className="dashboard-panel--list" title="Expiring licences" description="Expired, or expiring within 30 days" actions={<span className="attention-count">{expiringLicencesQuery.isPending || expiringLicencesQuery.isError ? '—' : expiringLicences.length}</span>}>
           <DashboardList
             items={expiringLicencesQuery.isError ? [] : expiringLicences}
             emptyMessage="No learner licences expired or expiring within 30 days."
@@ -196,7 +204,7 @@ export default function Dashboard() {
         <BreakdownAlerts />
       </div>
 
-      {['owner', 'receptionist'].includes(user?.role) && <OfficeAlerts />}
+      {canViewEnquiries && <OfficeAlerts />}
 
       <section id="lessons" className="schedule" tabIndex={-1} aria-labelledby="lesson-heading">
         <div className="schedule-header">
@@ -209,7 +217,9 @@ export default function Dashboard() {
             <button aria-pressed={onlyAttention} onClick={() => setOnlyAttention(true)}>Needs attention</button>
           </div>
         </div>
-        {visible.length === 0 ? (
+        {scheduleQuery.isPending ? (
+          <Feedback title="Loading schedule…" busy />
+        ) : visible.length === 0 ? (
           <Feedback title="No lessons to show" description="Booked lessons and trials will appear here." />
         ) : (
           <>

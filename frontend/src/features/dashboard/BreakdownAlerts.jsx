@@ -13,8 +13,9 @@ export function BreakdownAlerts() {
     .filter((c) => c.to_vehicle && new Date(c.starts_at) > new Date())
   const items = alerts.data?.items ?? []
   const failed = alerts.isError || incidents.isError
+  const loading = alerts.isPending || incidents.isPending
 
-  if (!failed && !items.length && !moved.length) return null
+  if (!failed && !loading && !items.length && !moved.length) return null
 
   return (
     <>
@@ -23,11 +24,12 @@ export function BreakdownAlerts() {
           <Feedback title="Couldn’t load alerts" action="Try again" onAction={() => { alerts.refetch(); incidents.refetch() }} />
         </Panel>
       )}
-      {items.length > 0 && (
+      {(items.length > 0 || (loading && !failed)) && (
         <Panel className="dashboard-panel--list" title="Alerts" description="Last 14 days">
           <DashboardList
             items={items}
             emptyMessage="No recent alerts."
+            emptyState={loading ? <Feedback title="Loading alerts…" busy /> : undefined}
             renderItem={(a) => (
               <div className="booking" key={a.id}><p>{a.message}</p><small>{formatIstDateTime(a.created_at)}</small></div>
             )}
