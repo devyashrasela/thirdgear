@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 MAX_CODE_ATTEMPTS = 3
 CODE_LENGTH = 6
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_TEST_REFUSAL = "Only the office can change a driving test. Offer a call back."
 
 
 @dataclass
@@ -86,6 +87,8 @@ class CallController:
         self.executing = False
         self.code_attempts = 0
         self.proposal: Proposal | None = None
+        # Set when an offer was dropped without a yes, until the next read-back.
+        self.unconfirmed = False
         self.tasks: set[asyncio.Task] = set()
         self._courses: dict[str, Any] = {}
         self._enrollments: dict[str, Any] = {}
@@ -212,6 +215,9 @@ class CallController:
     def start_verification(self) -> None:
         if self.verified:
             return
+        # A code starting with 1 or 2 must never answer an earlier read-back.
+        self.workflow.discard_pending(self.session.room_id)
+        self.proposal = None
         self.awaiting_code = True
         self.identity.state.dtmf_buffer = ""
         self.speak("enter_code" if self.code_attempts < MAX_CODE_ATTEMPTS else "locked")
@@ -304,6 +310,7 @@ class CallController:
             # A correction or a question: the old offer is dead and must be proposed again.
             self.workflow.discard_pending(self.session.room_id)
             self.proposal = None
+            self.unconfirmed = True
             return clean
         self._answer(answer)
         return None
@@ -404,6 +411,7 @@ class CallController:
             self.speak("no_credits" if result.error_code == "NO_CREDITS" else "rejected")
 
     def _read_back(self, details: str, *, cancelling: bool = False) -> None:
+        self.awaiting_code = self.unconfirmed = False
         text = f"{details} {self.phrase('ask_confirm')}"
         self.proposal = Proposal(text=text, handle=self.say(text), cancelling=cancelling)
 
@@ -614,7 +622,7 @@ class CallController:
                 {
                     "ref": ref,
                     "when": spoken_when(b.starts_at, self.language),
-                    "kind": b.kind,
+                    "kind": "driving test" if b.kind == "test" else b.kind,
                     "status": b.status,
                     "instructor": b.instructor_name,
                     "vehicle": b.vehicle_label,
@@ -683,6 +691,8 @@ class CallController:
         booking = self._lessons.get(lesson_ref.strip().upper())
         if booking is None:
             return "Call my_lessons first and use one of its refs."
+        if booking.kind == "test":
+            return _TEST_REFUSAL
         reply = await self.workflow.offer_replacement_slots(
             self.client, context, booking_id=booking.id, date=date_iso
         )
@@ -723,6 +733,8 @@ class CallController:
         booking = self._lessons.get(lesson_ref.strip().upper())
         if booking is None:
             return "Call my_lessons first and use one of its refs."
+        if booking.kind == "test":
+            return _TEST_REFUSAL
         reply = await self.workflow.propose_cancel(self.client, context, booking_id=booking.id)
         self._read_back(self._lesson_summary(reply.proposal), cancelling=True)
         return None

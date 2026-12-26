@@ -260,9 +260,10 @@ async def _command(turn: Turn, command: str, parts: list[str]) -> Reply:
             return await lessons_flow.choose_lesson(turn, context, command.removeprefix("/"))
         return await records_flow.answer(turn, context, command)
 
+    linked = await turn.context() is not None
     return Reply(
         text="Choose an option below or send /help to see what I can do:",
-        choices=GUEST_MENU_CHOICES,
+        choices=LEARNER_MENU_CHOICES if linked else GUEST_MENU_CHOICES,
     )
 
 

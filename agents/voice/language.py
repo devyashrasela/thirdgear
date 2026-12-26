@@ -270,17 +270,21 @@ _YES = set(
     "haan han haa ha theek thik bilkul zaroor "
     "हाँ हां हा जी हो होय ठीक बिल्कुल बिलकुल ज़रूर जरूर सही नक्की चालेल बरोबर "
     "करो करा करें करिए कीजिए कीजिये दीजिए दीजिये "
-    "येस यस ओके कन्फर्म कन्फ़र्म".split()
+    "येस यस ओके कन्फर्म कन्फ़र्म पक्का पक्कं done डन चलेगा चलेल".split()
 )
 _FILLER = set(
     "please it that the do go book move kar do dijiye karo kara kardo ji hai aahe "
     "कर दो दे द्या दें है हैं आहे तो प्लीज प्लीज़ कृपया बुक लेसन क्लास मूव "
-    "बदल मला मुझे मेरी माझी इसे यह ही".split()
+    "बदल मला मुझे मेरी माझी इसे यह ही वही वाला is fine shall we".split()
 )
 _NO = set(
     "no nope not don't dont nahi nahin nako mat stop wait cancel "
     "नहीं नही ना नको नाही मत रुको रुकिए रुकिये थांबा नो कैंसल कॅन्सल रद्द".split()
 )
+# Allowed beside a refusal: "नहीं रहने दो", "no thank you".
+_SOFT_NO = set("thanks thank you रहने राहू दो द्या जाने".split())
+# Orders that mean yes although neither word does alone ("दो" is also "two").
+_YES_PHRASES = {"कर दो", "कर दे", "कर दीजिये", "kar do", "do it", "go for it"}
 _CANCEL_WORDS = set("cancel कैंसल कॅन्सल रद्द".split())
 
 
@@ -293,13 +297,15 @@ def confirmation_reply(text: str, *, cancelling: bool = False) -> str:
     words = [w for w in _SPLIT.split(text.lower().replace("’", "'")) if w]
     if not words:
         return "other"
+    if " ".join(words) in _YES_PHRASES:
+        return "yes"
     # "कर दो ना" is a yes: a closing "na" after agreement only adds emphasis.
     if len(words) > 1 and words[-1] in ("na", "ना") and any(w in _YES | _FILLER for w in words[:-1]):
         words = words[:-1]
     negative = _NO - _CANCEL_WORDS if cancelling else _NO
     filler = _FILLER | (_CANCEL_WORDS if cancelling else set())
     if any(w in negative for w in words):
-        return "no" if all(w in _NO | _YES | _FILLER for w in words) else "other"
+        return "no" if all(w in _NO | _YES | _FILLER | _SOFT_NO for w in words) else "other"
     if any(w in _YES for w in words) and all(w in _YES | filler for w in words):
         return "yes"
     return "other"

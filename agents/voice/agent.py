@@ -14,6 +14,11 @@ logger = logging.getLogger(__name__)
 
 _PROMPT = Path(__file__).resolve().parents[1] / "shared" / "prompts" / "voice.md"
 _HISTORY_ITEMS = 30
+_UNCONFIRMED = (
+    "The change offered earlier was not confirmed, so nothing was booked, moved, cancelled "
+    "or recorded. Do not say it was. If the caller still wants it, call the tool again so "
+    "the system reads it back."
+)
 
 
 def build_instructions(controller: CallController) -> str:
@@ -280,6 +285,8 @@ class ReceptionistAgent(Agent):
             return
         context = chat_ctx.copy()
         context.truncate(max_items=_HISTORY_ITEMS)
+        if self.controller.unconfirmed:
+            context.add_message(role="system", content=_UNCONFIRMED)
         try:
             async for chunk in Agent.default.llm_node(self, context, tools, model_settings):
                 yield chunk
