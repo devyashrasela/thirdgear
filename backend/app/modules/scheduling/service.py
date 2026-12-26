@@ -29,6 +29,7 @@ from app.models import (
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
     IST,
+    OCCUPYING_BOOKING_STATUSES,
     OPERATING_END,
     OPERATING_START,
     ExistingBooking,
@@ -199,7 +200,7 @@ def search_availability(
     existing = [
         _to_existing_booking(row)
         for row in all_bookings
-        if row.status in ACTIVE_BOOKING_STATUSES and row.id != ignore_booking_id
+        if row.status in OCCUPYING_BOOKING_STATUSES and row.id != ignore_booking_id
     ]
 
     slots = generate_slots(
@@ -247,7 +248,7 @@ def has_active_conflict(
     existing = [
         _to_existing_booking(row)
         for row in db.scalars(select(Booking))
-        if row.status in ACTIVE_BOOKING_STATUSES and row.id != ignore_booking_id
+        if row.status in OCCUPYING_BOOKING_STATUSES and row.id != ignore_booking_id
     ]
     return has_resource_conflict(
         candidate,

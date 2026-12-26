@@ -382,3 +382,36 @@ def test_failed_move_preserves_original_and_late_cancel_rules() -> None:
         clock_now=start_2 - timedelta(minutes=30),
     )
     assert free_cancel["status"] == "cancelled"
+
+
+def test_a_lesson_completed_early_still_occupies_instructor_and_learner() -> None:
+    db = InMemorySession()
+    day, _learner_user, desk_user, enrollment, inst, car = seed_world(db)
+    start = datetime.combine(day, time(10, 0), tzinfo=IST)
+    db.add(
+        Booking(
+            id=str(uuid4()),
+            learner_id=enrollment.learner_id,
+            enrollment_id=enrollment.id,
+            instructor_id=inst.id,
+            vehicle_id=car.id,
+            starts_at=start,
+            ends_at=start + timedelta(minutes=45),
+            kind="lesson",
+            status="complete",
+            version=2,
+        )
+    )
+    db.commit()
+    app, client = make_app_and_client(db)
+
+    response = client.post(
+        "/api/v1/bookings",
+        json={
+            "enrollment_id": enrollment.id,
+            "slot_id": slot_id_for(start + timedelta(minutes=15), inst.id, car.id),
+        },
+        headers={**auth_headers(app, desk_user), "Idempotency-Key": "overlap-1"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "SLOT_UNAVAILABLE"
