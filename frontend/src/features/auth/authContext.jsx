@@ -4,26 +4,6 @@ import { apiRequest } from '../../api/client.js'
 import { Feedback } from '../../components/Feedback.jsx'
 
 const AuthContext = createContext(null)
-const tokenKey = 'thirdgear.access-token'
-
-function readSavedSession() {
-  try {
-    const token = sessionStorage.getItem(tokenKey)
-    return token ? { token, failed: false } : null
-  } catch {
-    return null
-  }
-}
-
-function saveToken(token) {
-  try {
-    if (token) sessionStorage.setItem(tokenKey, token)
-    else sessionStorage.removeItem(tokenKey)
-  } catch {
-    // Sign-in still works in memory when storage is unavailable.
-  }
-}
-
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [restoring, setRestoring] = useState(true)
@@ -60,7 +40,6 @@ export function AuthProvider({ children }) {
       credentials: 'include',
       body: { email, password },
     })
-    saveToken(data.access_token)
     setSession({ token: data.access_token, user: data.user })
     return data.user
   }, [])
@@ -83,13 +62,10 @@ export function AuthProvider({ children }) {
       session,
       token: session?.token ?? null,
       user: session?.user ?? null,
-      restoringSession: Boolean(restore && !restore.failed),
-      sessionRestoreFailed: Boolean(restore?.failed),
-      retryRestore,
       login,
       logout,
     }),
-    [session, restore, retryRestore, login, logout],
+    [session, login, logout],
   )
 
   if (restoring || restoreError) {
