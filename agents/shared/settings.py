@@ -35,8 +35,8 @@ class AgentSettings(BaseSettings):
     deepgram_model: str = "flux-general-multi-v1.5"
     cartesia_api_key: SecretStr = Field(default=SecretStr(""))
     cartesia_model: str = "sonic-3.6"
-    cartesia_voice_id: str = "f91ab3e6-5071-4e15-b016-cde6f2bcd222"
-    voice_default_language: Literal["hi", "mr", "en"] = "hi"
+    cartesia_voice_id: str = "a81fccdc-5595-4dfc-ae76-4de6a515b8a2"
+    voice_default_language: Literal["mix", "hi", "mr", "en"] = "mix"
     voice_max_call_seconds: int = Field(default=360, ge=60, le=1800)
     voice_idle_seconds: float = Field(default=12.0, ge=5, le=60)
 
