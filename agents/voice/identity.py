@@ -64,11 +64,7 @@ class VoiceIdentityFlow:
             return False
         try:
             session = await client.exchange_agent_session(
-                AgentSessionRequest(
-                    channel="voice",
-                    phone=self.state.phone,
-                    code=code,
-                )
+                AgentSessionRequest(external=self.state.phone, code=code)
             )
         except ApiClientError:
             self.state.bearer_token = None

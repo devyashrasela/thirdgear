@@ -5,7 +5,7 @@ from pathlib import Path
 
 from shared.channels.context import RequestContext
 from shared.client.api import ThirdGearClient
-from shared.client.schemas import AgentLinkRequest, AgentSessionRequest
+from shared.client.schemas import AgentSessionRequest
 from shared.settings import AgentSettings
 from shared.tools.catalogue import school_info
 from shared.tools.learner import (
@@ -62,10 +62,10 @@ def test_progress_licence_documents_and_telegram_commands() -> None:
             assert school.timezone == "Asia/Kolkata"
 
             await client.link_telegram(
-                AgentLinkRequest(external_user_id="777", code="123456")
+                AgentSessionRequest(external="777", code="123456")
             )
             session = await client.exchange_agent_session(
-                AgentSessionRequest(channel="telegram", external_user_id="777")
+                AgentSessionRequest(external="777")
             )
             ctx = RequestContext(
                 channel="telegram",

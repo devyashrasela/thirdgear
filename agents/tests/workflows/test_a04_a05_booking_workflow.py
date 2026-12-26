@@ -49,11 +49,7 @@ def test_confirmation_binding_ttl_and_no_repeat_execution() -> None:
     async def run() -> None:
         async with ThirdGearClient(_make_settings()) as client:
             session = await client.exchange_agent_session(
-                AgentSessionRequest(
-                    channel="voice",
-                    phone="+919876543210",
-                    code="654321",
-                )
+                AgentSessionRequest(external="+919876543210", code="654321")
             )
             ctx = RequestContext(
                 channel="voice",
@@ -126,11 +122,7 @@ def test_move_and_cancel_version_conflict_and_groq_fallback() -> None:
         transport = FixtureMockTransport(CONTRACTS_DIR)
         async with ThirdGearClient(_make_settings(), transport=transport) as client:
             session = await client.exchange_agent_session(
-                AgentSessionRequest(
-                    channel="voice",
-                    phone="+919876543210",
-                    code="654321",
-                )
+                AgentSessionRequest(external="+919876543210", code="654321")
             )
             ctx = RequestContext(
                 channel="voice",

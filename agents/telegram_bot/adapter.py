@@ -10,11 +10,7 @@ from shared.channels.context import RequestContext
 from shared.channels.events import DeliveryReceipt, IncomingEvent, Reply
 from shared.client.api import ThirdGearClient
 from shared.client.errors import ApiClientError
-from shared.client.schemas import (
-    AgentLinkRequest,
-    AgentSessionRequest,
-    AgentUnlinkRequest,
-)
+from shared.client.schemas import AgentSessionRequest
 from shared.tools.catalogue import format_courses_menu, format_inr, list_courses
 from shared.tools.learner import get_balance, licence_status, progress
 from shared.tools.lessons import my_lessons
@@ -99,10 +95,7 @@ async def _verified_context(
 ) -> RequestContext | None:
     try:
         session = await client.exchange_agent_session(
-            AgentSessionRequest(
-                channel="telegram",
-                external_user_id=event.external_user_id,
-            )
+            AgentSessionRequest(external=event.external_user_id)
         )
     except ApiClientError:
         return None
@@ -161,16 +154,17 @@ async def handle_telegram_event(
             return Reply(text="Please send /link <your-6-digit-code> to link your account.")
         try:
             await client.link_telegram(
-                AgentLinkRequest(external_user_id=event.external_user_id, code=parts[1])
+                AgentSessionRequest(external=event.external_user_id, code=parts[1])
             )
         except ApiClientError as exc:
             return Reply(text=f"Could not link account: {exc.message}")
         return Reply(text="Your Telegram account is now linked.")
 
     if command == "/unlink":
-        await client.unlink_telegram(
-            AgentUnlinkRequest(external_user_id=event.external_user_id)
-        )
+        ctx = await _verified_context(event, client)
+        if ctx is None or ctx.bearer_token is None:
+            return Reply(text="Your Telegram account is not currently linked.")
+        await client.unlink_channel("telegram", bearer_token=ctx.bearer_token)
         if workflow is not None:
             workflow.reset_conversation(event.conversation_id)
         return Reply(text="Your Telegram account has been unlinked.")

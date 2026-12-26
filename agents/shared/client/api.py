@@ -8,12 +8,9 @@ import httpx
 from shared.client.errors import parse_api_error
 from shared.client.mock import FixtureMockTransport
 from shared.client.schemas import (
-    AckNotificationRequest,
-    AgentLinkRequest,
-    AgentLinkResponse,
+    AckNotificationResponse,
     AgentSessionRequest,
     AgentSessionResponse,
-    AgentUnlinkRequest,
     AssistanceRequest,
     AssistanceResponse,
     AvailabilityResponse,
@@ -35,6 +32,7 @@ from shared.client.schemas import (
     ProgressSummary,
     RescheduleBookingRequest,
     SchoolInfo,
+    UnlinkResponse,
 )
 from shared.settings import AgentSettings
 
@@ -199,7 +197,7 @@ class ThirdGearClient:
             raise parse_api_error(response)
         return AssistanceResponse.model_validate(response.json())
 
-    async def link_telegram(self, payload: AgentLinkRequest) -> AgentLinkResponse:
+    async def link_telegram(self, payload: AgentSessionRequest) -> AgentSessionResponse:
         """Call POST /agent/link using the channel service credential."""
         response = await self._client.post(
             "/agent/link",
@@ -208,19 +206,19 @@ class ThirdGearClient:
         )
         if not response.is_success:
             raise parse_api_error(response)
-        return AgentLinkResponse.model_validate(response.json())
+        return AgentSessionResponse.model_validate(response.json())
 
-    async def unlink_telegram(self, payload: AgentUnlinkRequest) -> AgentLinkResponse:
-        """Call DELETE /agent/link using the channel service credential."""
-        response = await self._client.request(
-            "DELETE",
-            "/agent/link",
-            json=payload.model_dump(mode="json"),
-            headers=self._base_headers(),
+    async def unlink_channel(
+        self, channel: str, *, bearer_token: str
+    ) -> UnlinkResponse:
+        """Call DELETE /me/channels/{channel} using the learner's bearer token."""
+        response = await self._client.delete(
+            f"/me/channels/{channel}",
+            headers=self._base_headers(bearer_token=bearer_token),
         )
         if not response.is_success:
             raise parse_api_error(response)
-        return AgentLinkResponse.model_validate(response.json())
+        return UnlinkResponse.model_validate(response.json())
 
     async def exchange_agent_session(
         self, payload: AgentSessionRequest
@@ -373,14 +371,12 @@ class ThirdGearClient:
             raise parse_api_error(response)
         return ClaimNotificationsResponse.model_validate(response.json())
 
-    async def ack_notification(
-        self, notification_id: UUID, payload: AckNotificationRequest
-    ) -> None:
+    async def ack_notification(self, notification_id: UUID) -> AckNotificationResponse:
         """Call POST /agent/notifications/{id}/ack."""
         response = await self._client.post(
             f"/agent/notifications/{notification_id}/ack",
-            json=payload.model_dump(mode="json"),
             headers=self._base_headers(),
         )
         if not response.is_success:
             raise parse_api_error(response)
+        return AckNotificationResponse.model_validate(response.json())
