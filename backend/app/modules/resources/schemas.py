@@ -1,0 +1,61 @@
+"""Pydantic schemas for instructors, shifts, vehicles, and resource blocks (B02)."""
+
+from datetime import date, datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+
+from app.modules.scheduling.rules import ShiftWindow, TimeInterval
+
+Text = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)
+]
+VehicleClass = Literal["car", "scooter"]
+VehicleStatus = Literal["available", "garage", "inactive"]
+Qualification = Literal["car", "scooter", "both"]
+
+
+class ShiftWindowInput(BaseModel):
+    """One IST working shift window as HH:MM strings."""
+
+    start: str
+    end: str
+
+    @model_validator(mode="after")
+    def validate_window(self) -> "ShiftWindowInput":
+        ShiftWindow(start=self.start, end=self.end)
+        return self
+
+    def as_pair(self) -> list[str]:
+        return [self.start, self.end]
+
+
+class VehicleUpdate(BaseModel):
+    label: Text | None = None
+    vehicle_class: VehicleClass | None = None
+    status: VehicleStatus | None = None
+    insurance_due: date | None = None
+    service_due: date | None = None
+
+
+class VehicleBlockCreate(BaseModel):
+    starts_at: datetime
+    ends_at: datetime
+    reason: Text
+
+    @model_validator(mode="after")
+    def validate_interval(self) -> "VehicleBlockCreate":
+        TimeInterval(starts_at=self.starts_at, ends_at=self.ends_at)
+        return self
+
+
+class InstructorUpdate(BaseModel):
+    name: Text | None = None
+    qualification: Qualification | None = None
+    gender: Text | None = None
+    user_id: str | None = None
+    shifts: list[ShiftWindowInput] | None = Field(default=None, max_length=8)
+
+
+class ShiftListCreate(BaseModel):
+    shifts: list[ShiftWindowInput] = Field(min_length=1, max_length=8)
