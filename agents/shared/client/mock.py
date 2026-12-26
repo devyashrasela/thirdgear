@@ -1,0 +1,128 @@
+"""Mock HTTPX transport backed by contracts/examples fixtures."""
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+
+def _load_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _error_response(
+    status_code: int,
+    code: str,
+    message: str,
+    request_id: str = "req_mock",
+) -> httpx.Response:
+    return httpx.Response(
+        status_code=status_code,
+        json={
+            "error": {
+                "code": code,
+                "message": message,
+                "fields": {},
+                "request_id": request_id,
+            }
+        },
+    )
+
+
+class FixtureMockTransport(httpx.AsyncBaseTransport):
+    """Serve synthetic contract fixtures over httpx.AsyncClient for development checks."""
+
+    def __init__(
+        self,
+        contracts_dir: Path,
+        *,
+        unavailable_slot_ids: set[str] | None = None,
+        track_booked_slots: bool = True,
+    ) -> None:
+        self._contracts_dir = contracts_dir
+        self._unavailable_slot_ids = set(unavailable_slot_ids or set())
+        self._track_booked_slots = track_booked_slots
+        self._booked_slot_ids: set[str] = set()
+        self._idempotency_store: dict[str, tuple[str, dict[str, Any]]] = {}
+
+        self._health_success = _load_json(contracts_dir / "getHealth" / "success.json")
+        self._courses_success = _load_json(contracts_dir / "listCourses" / "success.json")
+        self._availability_success = _load_json(contracts_dir / "getAvailability" / "success.json")
+        self._booking_success = _load_json(contracts_dir / "createBooking" / "success.json")
+        self._booking_conflict = _load_json(contracts_dir / "createBooking" / "conflict.json")
+
+    def mark_slot_unavailable(self, slot_id: str) -> None:
+        """Mark a slot ID as taken so subsequent booking attempts return 409."""
+        self._unavailable_slot_ids.add(slot_id)
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path.rstrip("/")
+        if path.startswith("/api/v1"):
+            path = path[len("/api/v1") :] or "/"
+
+        if request.method == "GET" and path == "/health":
+            return httpx.Response(200, json=self._health_success)
+
+        if request.method == "GET" and path == "/courses":
+            return httpx.Response(200, json=self._courses_success)
+
+        if request.method == "GET" and path == "/availability":
+            if not request.headers.get("authorization"):
+                return _error_response(401, "TOKEN_EXPIRED", "Missing bearer token.")
+            slots = [
+                slot
+                for slot in self._availability_success["slots"]
+                if slot["slot_id"] not in self._unavailable_slot_ids
+                and slot["slot_id"] not in self._booked_slot_ids
+            ]
+            return httpx.Response(200, json={"slots": slots})
+
+        if request.method == "POST" and path == "/bookings":
+            return self._handle_create_booking(request)
+
+        return _error_response(404, "NOT_FOUND", f"No mock route for {request.method} {path}")
+
+    def _handle_create_booking(self, request: httpx.Request) -> httpx.Response:
+        if not request.headers.get("authorization"):
+            return _error_response(401, "TOKEN_EXPIRED", "Missing bearer token.")
+
+        idempotency_key = request.headers.get("idempotency-key")
+        if not idempotency_key:
+            return _error_response(422, "INVALID_INPUT", "Idempotency-Key header is required.")
+
+        raw_body = request.content.decode("utf-8") if request.content else "{}"
+        try:
+            body = json.loads(raw_body)
+        except ValueError:
+            return _error_response(422, "INVALID_INPUT", "Request body must be valid JSON.")
+
+        payload_hash = hashlib.sha256(
+            json.dumps(body, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+        if idempotency_key in self._idempotency_store:
+            saved_hash, saved_response = self._idempotency_store[idempotency_key]
+            if saved_hash != payload_hash:
+                return _error_response(
+                    409,
+                    "KEY_REUSED",
+                    "Idempotency-Key was already used with a different payload.",
+                )
+            return httpx.Response(201, json=saved_response)
+
+        slot_id = body.get("slot_id")
+        known_slot_ids = {s["slot_id"] for s in self._availability_success["slots"]}
+        if (
+            not slot_id
+            or slot_id in self._unavailable_slot_ids
+            or slot_id in self._booked_slot_ids
+            or slot_id not in known_slot_ids
+        ):
+            return httpx.Response(409, json=self._booking_conflict)
+
+        if self._track_booked_slots:
+            self._booked_slot_ids.add(slot_id)
+        self._idempotency_store[idempotency_key] = (payload_hash, self._booking_success)
+        return httpx.Response(201, json=self._booking_success)
