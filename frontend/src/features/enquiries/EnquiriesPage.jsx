@@ -1,6 +1,6 @@
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
@@ -10,6 +10,7 @@ import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatIstDate, istDate } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import './enquiries.css'
 
 const STAGE_TONE = {
   new: 'neutral',
@@ -19,9 +20,12 @@ const STAGE_TONE = {
   lost: 'warn',
 }
 
+const PHONE_ERROR = 'Enter a 10-digit phone number'
+const PHONE_INACTIVITY_MS = 2000
+
 const FIELD_MESSAGES = {
   name: 'Enter a full name of up to 250 characters.',
-  phone: 'Enter a 10-digit Indian number or include the international country code.',
+  phone: PHONE_ERROR,
   course_id: 'Choose a valid course.',
   pickup: 'Keep pickup details to 250 characters or fewer.',
   notes: 'Keep notes to 1,000 characters or fewer.',
@@ -31,9 +35,18 @@ const FIELD_MESSAGES = {
   consent: 'Confirm that the learner consented to contact.',
 }
 
-function normalizeEnquiryPhone(input) {
-  const compact = input.replace(/[\s().-]/g, '')
-  return /^\d{10}$/.test(compact) ? `+91${compact}` : compact
+function parseIndianMobile(raw) {
+  const compact = raw.replace(/[\s().-]/g, '')
+  if (compact.startsWith('+')) {
+    if (!compact.startsWith('+91')) return { status: 'invalid_country' }
+    const digits = compact.slice(3)
+    if (!/^\d*$/.test(digits)) return { status: 'invalid_chars' }
+    if (digits.length > 10) return { status: 'too_long' }
+    return { status: 'ok', digits }
+  }
+  if (!/^\d*$/.test(compact)) return { status: 'invalid_chars' }
+  if (compact.length > 10) return { status: 'too_long' }
+  return { status: 'ok', digits: compact }
 }
 
 function enquiryError(error) {
@@ -58,7 +71,70 @@ export default function EnquiriesPage() {
   const [licenceHolder, setLicenceHolder] = useState(false)
   const [learnerLicence, setLearnerLicence] = useState('')
   const [consent, setConsent] = useState(true)
+  const [phoneError, setPhoneError] = useState('')
+  const [phoneNotice, setPhoneNotice] = useState('')
   const [formError, setFormError] = useState('')
+  const phoneTimerRef = useRef(null)
+  const phoneInputRef = useRef(null)
+
+  useEffect(() => () => clearTimeout(phoneTimerRef.current), [])
+
+  function clearPhoneTimer() {
+    if (phoneTimerRef.current !== null) {
+      clearTimeout(phoneTimerRef.current)
+      phoneTimerRef.current = null
+    }
+  }
+
+  function applyPhoneDigits(digits) {
+    setPhone(digits)
+    setPhoneError('')
+    setPhoneNotice('')
+    clearPhoneTimer()
+    if (digits.length === 10 || digits.length === 0) return
+    phoneTimerRef.current = window.setTimeout(() => {
+      phoneTimerRef.current = null
+      setPhoneError(PHONE_ERROR)
+    }, PHONE_INACTIVITY_MS)
+  }
+
+  function handlePhoneChange(event) {
+    const parsed = parseIndianMobile(event.target.value)
+    if (parsed.status === 'ok') {
+      applyPhoneDigits(parsed.digits)
+      return
+    }
+    if (parsed.status === 'too_long') {
+      clearPhoneTimer()
+      setPhoneNotice(`Number has more than 10 digits. ${PHONE_ERROR}`)
+    }
+  }
+
+  function handlePhonePaste(event) {
+    const pasted = event.clipboardData?.getData('text') ?? ''
+    const start = event.currentTarget.selectionStart ?? phone.length
+    const end = event.currentTarget.selectionEnd ?? phone.length
+    const combined = phone.slice(0, start) + pasted + phone.slice(end)
+    const parsed = parseIndianMobile(combined)
+
+    event.preventDefault()
+    if (parsed.status === 'too_long') {
+      clearPhoneTimer()
+      setPhoneNotice(`Pasted number has more than 10 digits. ${PHONE_ERROR}`)
+      return
+    }
+    if (parsed.status === 'invalid_country') {
+      clearPhoneTimer()
+      setPhoneNotice(`Only +91 numbers are supported. ${PHONE_ERROR}`)
+      return
+    }
+    if (parsed.status !== 'ok') {
+      clearPhoneTimer()
+      setPhoneNotice(PHONE_ERROR)
+      return
+    }
+    applyPhoneDigits(parsed.digits)
+  }
 
   const enquiriesQuery = useQuery({
     queryKey: ['enquiries'],
@@ -81,8 +157,11 @@ export default function EnquiriesPage() {
         body: payload,
       }),
     onSuccess: () => {
+      clearPhoneTimer()
       setName('')
       setPhone('')
+      setPhoneError('')
+      setPhoneNotice('')
       setPickup('')
       setNotes('')
       setLearnerLicence('')
@@ -112,24 +191,27 @@ export default function EnquiriesPage() {
 
   function handleSubmit(event) {
     event.preventDefault()
+    clearPhoneTimer()
+    setPhoneNotice('')
     const fullName = name.trim()
-    const contactPhone = normalizeEnquiryPhone(phone)
     if (!fullName) {
       setFormError(FIELD_MESSAGES.name)
       return
     }
-    if (!/^\+[1-9][0-9]{7,14}$/.test(contactPhone)) {
-      setFormError(FIELD_MESSAGES.phone)
+    if (!/^\d{10}$/.test(phone)) {
+      setPhoneError(PHONE_ERROR)
+      phoneInputRef.current?.focus()
       return
     }
     if (!selectedCourse) {
       setFormError('Select a course first.')
       return
     }
+    setPhoneError('')
     setFormError('')
     createMutation.mutate({
       name: fullName,
-      phone: contactPhone,
+      phone: `+91${phone}`,
       course_id: selectedCourse,
       pickup: pickup.trim(),
       notes: notes.trim(),
@@ -139,6 +221,8 @@ export default function EnquiriesPage() {
       consent,
     })
   }
+
+  const phoneFeedback = phoneNotice || phoneError
 
   return (
     <>
@@ -157,10 +241,37 @@ export default function EnquiriesPage() {
               <span>Full name</span>
               <input required maxLength={250} value={name} onChange={(e) => setName(e.target.value)} placeholder="Riya Deshmukh" />
             </label>
-            <label className="field">
-              <span>Phone</span>
-              <input type="tel" autoComplete="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98200 55443 or +91 98200 55443" />
-            </label>
+            <div className="field phone-field">
+              <label id="enquiry-phone-label" htmlFor="enquiry-phone">Phone</label>
+              <div className="phone-input-group" data-invalid={Boolean(phoneError)}>
+                <span id="enquiry-phone-prefix" className="phone-prefix">+91</span>
+                <input
+                  ref={phoneInputRef}
+                  id="enquiry-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  maxLength={10}
+                  aria-required="true"
+                  aria-labelledby="enquiry-phone-label enquiry-phone-prefix"
+                  aria-invalid={Boolean(phoneError)}
+                  aria-describedby={phoneFeedback ? 'enquiry-phone-error' : undefined}
+                  value={phone}
+                  onChange={handlePhoneChange}
+                  onPaste={handlePhonePaste}
+                  placeholder="9820055443"
+                />
+              </div>
+              {phoneFeedback && (
+                <p
+                  id="enquiry-phone-error"
+                  className={phoneError ? 'phone-error' : 'phone-notice'}
+                  role={phoneError ? 'alert' : 'status'}
+                >
+                  {phoneFeedback}
+                </p>
+              )}
+            </div>
             <SearchSelect label="Course and vehicle they want to drive" value={selectedCourse} onChange={setCourseId}>
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>{c.name} ({c.vehicle_class})</option>
