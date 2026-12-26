@@ -1,4 +1,4 @@
-from datetime import date, time, timedelta
+from datetime import date, time
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Query
@@ -7,8 +7,6 @@ from sqlalchemy import select
 from app.core_deps import DbSession
 from app.models import (
     Booking,
-    Course,
-    Enrollment,
     Entry,
     Instructor,
     Vehicle,
@@ -22,16 +20,19 @@ from app.modules.resources.schemas import (
     VehicleUpdate,
 )
 from app.modules.scheduling.rules import TimeInterval, intervals_overlap
-from app.modules.scheduling.service import search_availability
+from app.modules.scheduling.service import (
+    cancel_booking_tx,
+    complete_booking_tx,
+    create_booking_tx,
+    move_booking_tx,
+    run_idempotent,
+    search_availability,
+)
 from app.scheduling import (
-    ACTIVE,
     IST,
-    assign,
-    credits,
     describe,
     lesson_context,
     notify,
-    once,
     roster,
 )
 from app.schemas import Asset, Book, Change, Completion, Event, Incident, Teacher
@@ -99,24 +100,19 @@ def detail(booking_id: str, db: DbSession, user: Current):
 
 @router.post("/bookings", status_code=201, operation_id="createBooking")
 def reserve(body: Book, db: DbSession, user: Current, key: Key):
-    def work():
-        en, course = lesson_context(db, user, body.enrollment_id, True)
-        require(credits(db, en) > 0, 409, "NO_CREDITS", "Course credits are exhausted.")
-        row = Booking(
-            enrollment_id=en.id,
-            learner_id=en.learner_id,
-            pickup_requested=body.pickup_requested,
-        )
-        assign(db, row, course, body.slot_id)
-        notify(
+    return run_idempotent(
+        db,
+        actor_id=user.id,
+        key=key,
+        payload=["book", body.model_dump()],
+        work=lambda: create_booking_tx(
             db,
-            row,
-            "Your driving lesson is booked for "
-            + row.starts_at.astimezone(IST).strftime("%d %b at %H:%M IST"),
-        )
-        return {**describe(db, row), "remaining_unreserved": credits(db, en)}
-
-    return once(db, user.id, key, ["book", body.model_dump()], work)
+            user=user,
+            enrollment_id=body.enrollment_id,
+            slot_id=body.slot_id,
+            pickup_requested=body.pickup_requested,
+        ),
+    )
 
 
 @router.post("/bookings/{booking_id}/{action}")
@@ -129,69 +125,42 @@ def update_booking(
     key: Key,
 ):
     def work():
-        row = get(db, Booking, booking_id, True)
-        require(row.status in ACTIVE, 409, "STALE_VERSION", "This booking has already changed.")
-        if action == "complete" and isinstance(body, Completion):
-            teacher = get(db, Instructor, row.instructor_id)
-            require(user.role in ("owner", "receptionist") or teacher.user_id == user.id)
-            require(
-                row.starts_at <= now() and row.status == "scheduled",
-                409,
-                "NOT_STARTED",
-                "Only a started lesson can be completed.",
+        if action == "complete":
+            require(isinstance(body, Completion), 422, "INVALID_INPUT", "Supply lesson feedback.")
+            return complete_booking_tx(
+                db,
+                user=user,
+                booking_id=booking_id,
+                feedback=body.model_dump(),
             )
-            row.feedback = body.model_dump()
-            row.status = "complete"
-        else:
-            require(isinstance(body, Change), 422, "INVALID_INPUT", "Supply the booking version.")
-            require(
-                user.role in ("owner", "receptionist")
-                or (user.role == "learner" and user.learner_id == row.learner_id)
+        require(isinstance(body, Change), 422, "INVALID_INPUT", "Supply the booking version.")
+        if action == "cancel":
+            return cancel_booking_tx(
+                db,
+                user=user,
+                booking_id=booking_id,
+                expected_version=body.expected_version,
+                accepted_credit_cost=body.accepted_credit_cost,
             )
-            require(row.version == body.expected_version, 409, "STALE_VERSION", "Refresh the booking.")
-            cost = int(
-                row.kind == "lesson"
-                and row.starts_at - now() < timedelta(hours=3)
-                and row.status != "needs_reassignment"
+        if action in ("reschedule", "reassign"):
+            require(body.slot_id, 422, "INVALID_SLOT", "Select a replacement slot.")
+            return move_booking_tx(
+                db,
+                user=user,
+                booking_id=booking_id,
+                expected_version=body.expected_version,
+                slot_id=body.slot_id,
+                action=action,
             )
-            if action == "cancel":
-                require(
-                    body.accepted_credit_cost == cost,
-                    409,
-                    "CONFIRMATION_CHANGED",
-                    "Confirm the current cancellation cost.",
-                )
-                row.status = "late_cancelled" if cost else "cancelled"
-            elif action in ("reschedule", "reassign"):
-                if action == "reassign":
-                    office(user)
-                require(
-                    not cost or user.role != "learner",
-                    409,
-                    "LATE_MOVE",
-                    "Contact reception for a late change.",
-                )
-                course = (
-                    get(db, Course, get(db, Enrollment, row.enrollment_id).course_id)
-                    if row.enrollment_id
-                    else db.scalar(
-                        select(Course)
-                        .where(Course.vehicle_class == get(db, Vehicle, row.vehicle_id).vehicle_class)
-                        .order_by(Course.lesson_minutes)
-                    )
-                )
-                assign(db, row, course, body.slot_id)
-            else:
-                require(False, 404, "NOT_FOUND", "Unknown booking action.")
-        row.version += 1
-        notify(
-            db,
-            row,
-            f"Lesson update: {action} for {row.starts_at.astimezone(IST):%d %b %H:%M}.",
-        )
-        return describe(db, row)
+        require(False, 404, "NOT_FOUND", "Unknown booking action.")
 
-    return once(db, user.id, key, [action, booking_id, body.model_dump()], work)
+    return run_idempotent(
+        db,
+        actor_id=user.id,
+        key=key,
+        payload=[action, booking_id, body.model_dump()],
+        work=work,
+    )
 
 
 @router.get("/vehicles", operation_id="listVehicles")
