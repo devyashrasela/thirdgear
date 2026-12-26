@@ -110,32 +110,37 @@ export default function ReportsPage() {
     }
   }
 
-  if (reportQuery.isPending) return <PageLoading />
+  // The date controls stay on screen whatever happens below, so a bad period can be fixed.
+  const heading = (
+    <div className="page-heading">
+      <div>
+        <h1>Reports & reconciliation</h1>
+        <p>Cash basis: money counts on the day it is received, including advances for lessons not yet taught.</p>
+      </div>
+      <div className="dashboard-actions">
+        {ranges.map(([label, from]) => (
+          <Button key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</Button>
+        ))}
+        <CalendarField label="Start date" required value={start} max={end} onChange={setStart} />
+        <CalendarField label="End date" required value={end} min={start} onChange={setEnd} />
+        <Button variant="primary" onClick={handleExport} disabled={exporting || !ratePaise}>
+          <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
+        </Button>
+      </div>
+    </div>
+  )
+
   if (reportQuery.isError) {
-    return <Feedback title="Couldn’t load reports" description={reportQuery.error.message} action="Try again" onAction={() => reportQuery.refetch()} />
+    return <>{heading}<Feedback title="Couldn’t load reports" description={reportQuery.error.message} action="Try again" onAction={() => reportQuery.refetch()} /></>
   }
+  if (reportQuery.isPending) return <>{heading}<PageLoading /></>
 
   const data = reportQuery.data
   const payReport = payQuery.data
 
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <h1>Reports & reconciliation</h1>
-          <p>Cash basis: money counts on the day it is received, including advances for lessons not yet taught.</p>
-        </div>
-        <div className="dashboard-actions">
-          {ranges.map(([label, from]) => (
-            <Button key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</Button>
-          ))}
-          <CalendarField label="Start date" value={start} onChange={setStart} />
-          <CalendarField label="End date" value={end} onChange={setEnd} />
-          <Button variant="primary" onClick={handleExport} disabled={exporting || !ratePaise}>
-            <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
-          </Button>
-        </div>
-      </div>
+      {heading}
 
       {exportError && <p className="form-error" role="alert">{exportError}</p>}
 
