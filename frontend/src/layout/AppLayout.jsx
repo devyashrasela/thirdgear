@@ -29,9 +29,9 @@ function WorkspaceNav({ items, onNavigate }) {
   )
 }
 
-function makeNavigation(routes, role) {
+function makeNavigation(routes, role, basePath = '/app') {
   return routes.flatMap(({ index, path, handle }) => {
-    const root = index ? '/app' : path && `/app/${path}`
+    const root = index ? basePath : path && `${basePath}/${path}`
     if (!root || !handle?.navigation) return []
     if (handle.roles && role && !handle.roles.includes(role)) return []
     return [
@@ -50,12 +50,12 @@ function initials(name) {
     .join('')
 }
 
-export function AppLayout({ onSignOut, routes, user }) {
+export function AppLayout({ onSignOut, routes, user, basePath = '/app' }) {
   const menu = useRef(null)
   const { pathname, hash } = useLocation()
-  const currentRoute = matchRoutes([{ path: '/app', children: routes }], pathname)?.at(-1)?.route
+  const currentRoute = matchRoutes([{ path: basePath, children: routes }], pathname)?.at(-1)?.route
   const title = currentRoute?.handle?.title
-  const navigation = makeNavigation(routes, user?.role)
+  const navigation = makeNavigation(routes, user?.role, basePath)
 
   useEffect(() => {
     if (!hash) {

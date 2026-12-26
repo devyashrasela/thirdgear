@@ -70,7 +70,12 @@ export default function LearnerDetailPage() {
           <h1>{learner.name}</h1>
           <p>{learner.phone} · Pickup: {learner.pickup || 'Not set'}</p>
         </div>
-        <Button to="/app/learners">All learners</Button>
+        <div className="dashboard-actions">
+          <Button variant="secondary" to={`/app/billing?learnerId=${learner.id}`}>
+            Billing & invoices
+          </Button>
+          <Button to="/app/learners">All learners</Button>
+        </div>
       </div>
 
       {errorMessage && <p className="form-error" role="alert">{errorMessage}</p>}
