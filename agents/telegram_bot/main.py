@@ -1,6 +1,7 @@
 """Telegram long-polling worker entrypoint."""
 
 import asyncio
+import json
 import logging
 
 import httpx
@@ -43,8 +44,16 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
         while True:
             resp = await tg_http.get(
                 f"{base_url}/getUpdates",
-                params={"timeout": 30, "offset": offset, "allowed_updates": ["message", "callback_query"]},
+                params={
+                    "timeout": 30,
+                    "offset": offset,
+                    "allowed_updates": json.dumps(["message", "callback_query"]),
+                },
             )
+            if not resp.is_success:
+                logger.warning("Telegram getUpdates returned status=%d", resp.status_code)
+                await asyncio.sleep(2.0)
+                continue
             data = resp.json()
             for update in data.get("result", []):
                 offset = max(offset, update["update_id"] + 1)
@@ -58,6 +67,7 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
 
 def main() -> None:
     """CLI entrypoint for `python -m telegram_bot.main`."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     asyncio.run(run_polling())
 
 
