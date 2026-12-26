@@ -1,9 +1,9 @@
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
-import { useApi } from '../../components/useAction.jsx'
+import { useAction, useApi } from '../../components/useAction.jsx'
 import { formatInr, formatIstDate, formatIstDateTime } from '../../utils/format.js'
-import { isActive } from '../scheduling/BookingCard.jsx'
+import { BookingCard, isActive } from '../scheduling/BookingCard.jsx'
 
 export default function LearnerDashboard() {
   const enrollments = useApi(['me', 'enrollments'], '/me/enrollments')
@@ -11,6 +11,7 @@ export default function LearnerDashboard() {
   const billing = useApi(['me', 'billing'], '/me/billing')
   const attempts = useApi(['me', 'quiz-attempts'], '/me/quiz-attempts')
   const licence = useApi(['me', 'licence'], '/me/licence')
+  const action = useAction()
   const queries = [enrollments, schedule, billing, attempts, licence]
 
   if (queries.some((q) => q.isPending)) return <PageLoading />
@@ -33,6 +34,8 @@ export default function LearnerDashboard() {
         <Button variant="primary" to="/me/lessons?book=1">Book a lesson</Button>
       </div>
 
+      {action.notices}
+
       <section className="stats" aria-label="Your summary">
         <div className="stat"><h2>Lessons to go</h2><strong>{left}</strong><p>{enrollments.data.items.map((c) => c.course).join(', ') || 'No course yet'}</p></div>
         <div className="stat"><h2>Upcoming</h2><strong>{upcoming.length}</strong><p>{upcoming[0] ? `Next: ${formatIstDateTime(upcoming[0].starts_at)}` : 'Nothing booked'}</p></div>
@@ -45,10 +48,7 @@ export default function LearnerDashboard() {
           <Feedback title="Nothing booked">Pick a free time under My lessons.</Feedback>
         ) : (
           upcoming.slice(0, 3).map((b) => (
-            <div className="booking" key={b.id}>
-              <p><strong>{formatIstDateTime(b.starts_at)}</strong></p>
-              <small>{[b.instructor_name, b.vehicle_label].filter(Boolean).join(' · ')}</small>
-            </div>
+            <BookingCard key={b.id} booking={b} role="learner" run={action.run} busy={action.busy} />
           ))
         )}
       </Panel>
