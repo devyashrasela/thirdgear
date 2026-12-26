@@ -6024,6 +6024,48 @@
         }
       }
     },
+    "/api/v1/reports/debtors": {
+      "get": {
+        "tags": [
+          "School records"
+        ],
+        "summary": "Debtors Report",
+        "description": "Who to follow up, for the desk as well as the owner. No school totals.",
+        "operationId": "getDebtorsReport",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reports/summary": {
       "get": {
         "tags": [

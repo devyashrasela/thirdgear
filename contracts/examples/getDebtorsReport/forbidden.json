@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "FORBIDDEN",
+    "message": "You do not have access.",
+    "fields": {},
+    "request_id": "req_example"
+  }
+}

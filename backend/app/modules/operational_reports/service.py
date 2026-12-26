@@ -6,10 +6,10 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Booking, Entry, Instructor
+from app.models import Booking, Course, Entry, Instructor, Learner
 from app.modules.fleet.papers import entry_day
 from app.modules.scheduling.rules import IST
-from app.security import require
+from app.security import get, require
 
 
 def _validate_window(start: date, end: date) -> tuple[datetime, datetime]:
@@ -129,3 +129,88 @@ def operational_metrics(
             round(first_passes / first_attempts, 4) if first_attempts > 0 else None
         ),
     }
+
+
+def learner_balances(db: Session, *, as_of: date) -> tuple[list[dict], list[dict]]:
+    """Who owes and who holds credit at the end of a day: (debtors, credits).
+
+    Money settles the charges it was recorded against, then the oldest still unpaid,
+    so each debtor's courses and age add up to the balance.
+    """
+    ledger: dict[str, dict[str, list[Entry]]] = {}
+    for kind in ("charge", "payment"):
+        for entry in db.scalars(select(Entry).where(Entry.kind == kind)):
+            if entry.created_at.astimezone(IST).date() <= as_of:
+                account = ledger.setdefault(entry.learner_id, {"charge": [], "payment": []})
+                account[kind].append(entry)
+
+    debtors, credits = [], []
+    for learner_id, account in ledger.items():
+        charges = sorted(account["charge"], key=lambda e: (e.created_at, e.id))
+        payments = account["payment"]
+        paid = sum(e.data["amount_paise"] for e in payments)
+        due = sum(e.data["amount_paise"] for e in charges) - paid
+        if not due:
+            continue
+        learner = get(db, Learner, learner_id)
+        row = {
+            "learner_id": learner_id,
+            "name": learner.name,
+            "phone": learner.phone,
+            "last_payment_at": max((e.created_at for e in payments), default=None),
+        }
+        if due < 0:
+            credits.append({**row, "credit_paise": -due})
+            continue
+        oldest, courses = _unpaid_charges(db, charges, payments)
+        since = oldest.astimezone(IST).date()
+        debtors.append(
+            {
+                **row,
+                "due_paise": due,
+                "unpaid_since": str(since),
+                "days_unpaid": (as_of - since).days,
+                "courses": courses,
+            }
+        )
+    debtors.sort(key=lambda r: (-r["due_paise"], r["name"], r["learner_id"]))
+    credits.sort(key=lambda r: (-r["credit_paise"], r["name"], r["learner_id"]))
+    return debtors, credits
+
+
+def _unpaid_charges(
+    db: Session, charges: list[Entry], payments: list[Entry]
+) -> tuple[datetime, list[dict]]:
+    """The oldest unpaid charge date and the unpaid amount for each enrolment."""
+    # A cancelled charge and its reversal drop out together, freeing anything paid on it.
+    reversed_ids = {c.data.get("reverses") for c in charges} - {None}
+    live = [c for c in charges if c.id not in reversed_ids and not c.data.get("reverses")]
+    owing = {c.id: c.data["amount_paise"] for c in live}
+    spare = sum(e.data["amount_paise"] for e in payments)
+    for payment in payments:
+        for part in payment.data.get("allocations", []):
+            charge_id = part.get("charge_id")
+            take = min(owing.get(charge_id, 0), part["amount_paise"])
+            if take > 0:
+                owing[charge_id] -= take
+                spare -= take
+    for charge in live:
+        take = max(0, min(owing[charge.id], spare))
+        owing[charge.id] -= take
+        spare -= take
+
+    groups: dict[tuple, int] = {}
+    unpaid = [c for c in live if owing[c.id] > 0]
+    for charge in unpaid:
+        key = (charge.data.get("enrollment_id"), charge.data.get("course_id"))
+        groups[key] = groups.get(key, 0) + owing[charge.id]
+    courses = [
+        {
+            "enrollment_id": enrollment_id,
+            "course_id": course_id,
+            "course": get(db, Course, course_id).name if course_id else "Other fees",
+            "due_paise": amount,
+        }
+        for (enrollment_id, course_id), amount in groups.items()
+    ]
+    return unpaid[0].created_at, courses
