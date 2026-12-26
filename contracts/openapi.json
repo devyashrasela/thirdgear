@@ -2378,6 +2378,204 @@
         }
       }
     },
+    "/api/v1/learners/{learner_id}/preferences": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Learner Preferences",
+        "operationId": "getLearnerPreferences",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Update Learner Preferences",
+        "operationId": "updateLearnerPreferences",
+        "parameters": [
+          {
+            "name": "learner_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Learner Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LessonPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/preferences": {
+      "get": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "My Preferences",
+        "operationId": "getMyPreferences",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Operations"
+        ],
+        "summary": "Update My Preferences",
+        "operationId": "updateMyPreferences",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LessonPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/bookings": {
       "get": {
         "tags": [
@@ -3320,6 +3518,7 @@
           "Operations"
         ],
         "summary": "Absence",
+        "description": "Leave from `date` to `until` inclusive; one day when `until` is left out.",
         "operationId": "absence_api_v1_instructors__instructor_id__absences_post",
         "parameters": [
           {
@@ -3339,6 +3538,23 @@
               "type": "string",
               "format": "date",
               "title": "Date"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
             }
           },
           {
@@ -7191,6 +7407,16 @@
             ],
             "title": "Learner Licence Issued On"
           },
+          "preferences": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LessonPreferences"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "consent": {
             "type": "boolean",
             "const": true,
@@ -7311,6 +7537,47 @@
         },
         "type": "object",
         "title": "LearnerUpdate"
+      },
+      "LessonPreferences": {
+        "properties": {
+          "days": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 7,
+            "title": "Days"
+          },
+          "time_from": {
+            "type": "string",
+            "title": "Time From",
+            "default": "06:00"
+          },
+          "time_to": {
+            "type": "string",
+            "title": "Time To",
+            "default": "20:00"
+          },
+          "lessons_per_week": {
+            "type": "integer",
+            "maximum": 7.0,
+            "minimum": 1.0,
+            "title": "Lessons Per Week",
+            "default": 3
+          },
+          "woman_instructor": {
+            "type": "boolean",
+            "title": "Woman Instructor",
+            "default": false
+          },
+          "auto_schedule": {
+            "type": "boolean",
+            "title": "Auto Schedule",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "LessonPreferences"
       },
       "Licence": {
         "properties": {

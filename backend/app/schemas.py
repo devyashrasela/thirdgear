@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints
 
+from app.modules.scheduling.preferences import LessonPreferences
+
 Text = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)
 ]
@@ -93,6 +95,7 @@ class Lead(BaseModel):
     source: Literal["phone", "telegram", "walk-in", "whatsapp", "web"] = "walk-in"
     licence_holder: bool = False
     learner_licence_issued_on: date | None = None
+    preferences: LessonPreferences | None = None
     consent: Literal[True]
 
 

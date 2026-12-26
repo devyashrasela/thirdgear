@@ -14,6 +14,7 @@ from app.modules.fleet.papers import REPEAT_BREAKDOWNS,entry_day
 from app.modules.licences.cases import booked_test_outside,current_case
 from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
 from app.modules.operational_reports.service import instructor_pay_report,learner_balances
+from app.modules.scheduling.preferences import instructor_gender
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
 from app.scheduling import ACTIVE,IST,once
 from app.security import Current,get,office,require
@@ -188,9 +189,10 @@ def test_slots(identifier:str,enrollment_id:str,date:date,db:DbSession,user:Curr
     course=get(db,Course,en.course_id)
     car=practice_vehicle_id(db,en.learner_id,course.vehicle_class)
     label=get(db,Vehicle,car).label if car else None
+    gender=instructor_gender(db,en.learner_id,preference)
     # Only the car the learner practised in, unless it is off road or blocked at that time.
-    found=search_availability(db,learner_id=en.learner_id,course=course,day=date,practice_car_id=car,gender_preference=preference)
-    return {"slots":found,"practice_vehicle":label}
+    found=search_availability(db,learner_id=en.learner_id,course=course,day=date,practice_car_id=car,gender_preference=gender)
+    return {"slots":found,"practice_vehicle":label,"woman_only":gender=="female"}
 
 class Attempt(BaseModel):
     enrollment_id:str

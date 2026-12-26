@@ -27,6 +27,7 @@ from app.models import (
 )
 from app.modules.finance.gst import included_gst
 from app.modules.fleet.papers import all_papers, due_dates
+from app.modules.scheduling.preferences import wants_woman
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
     IST,
@@ -948,8 +949,8 @@ def reserve_test(
 def replacement_instructor(db: Session, row: Booking) -> Instructor | None:
     """A qualified instructor who is on shift and free for the booking's exact time.
 
-    A lesson booked with a woman is only ever handed to another woman, because the
-    learner may have asked for one.
+    A lesson booked with a woman, or for a learner who asked for one, is only ever
+    handed to another woman.
     """
     away = get(db, Instructor, row.instructor_id)
     car = db.get(Vehicle, row.vehicle_id)
@@ -972,11 +973,12 @@ def replacement_instructor(db: Session, row: Booking) -> Instructor | None:
         if b.learner_id == row.learner_id and b.status == "complete"
     }
     rows = {r.id: r for r in db.scalars(select(Instructor))}
+    woman_only = away.gender == "female" or wants_woman(db, row.learner_id)
     ranked = rank_instructors(
         (
             _to_instructor_candidate(r, absences.get(r.id, frozenset()))
             for r in rows.values()
-            if r.id != away.id and (away.gender != "female" or r.gender == "female")
+            if r.id != away.id and (not woman_only or r.gender == "female")
         ),
         load,
     )

@@ -26,6 +26,7 @@ from app.modules.finance.gst import included_gst
 from app.modules.licences.cases import booked_test_outside, current_case
 from app.modules.licences.rules import compute_licence_dates, merge_licence
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
+from app.modules.scheduling.preferences import save_preferences
 from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import extra_lesson_paise
 from app.scheduling import ACTIVE
@@ -353,6 +354,8 @@ def lead(
             )
             db.add(person)
         db.flush()
+        if body.preferences:
+            save_preferences(db, person.id, body.preferences, author=author)
         licence_note = None
         if body.learner_licence_issued_on:
             dates = compute_licence_dates(body.learner_licence_issued_on)

@@ -1,0 +1,10 @@
+{
+  "preferences": {
+  "days": [0, 2, 4],
+  "time_from": "07:00",
+  "time_to": "09:00",
+  "lessons_per_week": 3,
+  "woman_instructor": true,
+  "auto_schedule": true
+}
+}

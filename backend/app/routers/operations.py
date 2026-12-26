@@ -57,6 +57,12 @@ from app.modules.resources.schemas import (
     VehicleUpdate,
 )
 from app.jobs.reminders import enqueue_due_notices
+from app.modules.scheduling.preferences import (
+    LessonPreferences,
+    get_preferences,
+    instructor_gender,
+    save_preferences,
+)
 from app.modules.scheduling.rules import TimeInterval, intervals_overlap
 from app.modules.scheduling.service import (
     EXCLUSION_SQLSTATE,
@@ -87,6 +93,7 @@ from app.schemas import Asset, Book, Change, Completion, Event, Incident, Teache
 from app.security import Current, channel, get, office, require
 
 router = APIRouter(tags=["Operations"])
+MAX_LEAVE_DAYS = 60
 Key = Annotated[str, Header(alias="Idempotency-Key")]
 OptionalKey = Annotated[str | None, Header(alias="Idempotency-Key")]
 AgentKey = Annotated[str, Header(alias="X-Agent-Key")]
@@ -137,6 +144,7 @@ def availability(
     preference: str | None = None,
 ):
     en, course = lesson_context(db, user, enrollment_id)
+    gender = instructor_gender(db, en.learner_id, preference)
     return {
         "slots": search_availability(
             db,
@@ -145,9 +153,41 @@ def availability(
             day=date,
             earliest=start,
             latest=end,
-            gender_preference=preference,
-        )
+            gender_preference=gender,
+        ),
+        "woman_only": gender == "female",
     }
+
+
+@router.get("/learners/{learner_id}/preferences", operation_id="getLearnerPreferences")
+def learner_preferences(learner_id: str, db: DbSession, user: Current):
+    office(user)
+    get(db, Learner, learner_id)
+    return {"preferences": get_preferences(db, learner_id)}
+
+
+@router.put("/learners/{learner_id}/preferences", operation_id="updateLearnerPreferences")
+def update_learner_preferences(
+    learner_id: str, body: LessonPreferences, db: DbSession, user: Current
+):
+    office(user)
+    saved = save_preferences(db, learner_id, body, author=user.id)
+    db.commit()
+    return {"preferences": saved}
+
+
+@router.get("/me/preferences", operation_id="getMyPreferences")
+def my_preferences(db: DbSession, user: Current):
+    require(user.role == "learner" and user.learner_id)
+    return {"preferences": get_preferences(db, user.learner_id)}
+
+
+@router.put("/me/preferences", operation_id="updateMyPreferences")
+def update_my_preferences(body: LessonPreferences, db: DbSession, user: Current):
+    require(user.role == "learner" and user.learner_id)
+    saved = save_preferences(db, user.learner_id, body, author=user.id)
+    db.commit()
+    return {"preferences": saved}
 
 
 @router.get("/schedule")
@@ -994,25 +1034,36 @@ def fleet_entry(
 
 
 @router.post("/instructors/{instructor_id}/absences")
-def absence(instructor_id: str, date: date, db: DbSession, user: Current):
+def absence(
+    instructor_id: str, date: date, db: DbSession, user: Current, until: date | None = None
+):
+    """Leave from `date` to `until` inclusive; one day when `until` is left out."""
     office(user)
     get(db, Instructor, instructor_id, True)
-    existing = [
-        entry
+    last = until or date
+    require(
+        date <= last <= date + timedelta(days=MAX_LEAVE_DAYS - 1),
+        422,
+        "INVALID_DATE",
+        f"Leave runs forwards and covers at most {MAX_LEAVE_DAYS} days.",
+    )
+    days = {date + timedelta(days=n) for n in range((last - date).days + 1)}
+    recorded = {
+        entry.data.get("date")
         for entry in db.scalars(
             select(Entry).where(Entry.kind == "absence", Entry.instructor_id == instructor_id)
         )
-        if entry.data.get("date") == str(date)
-    ]
-    if not existing:
-        db.add(
-            Entry(
-                kind="absence",
-                instructor_id=instructor_id,
-                author=user.id,
-                data={"date": str(date)},
+    }
+    for day in sorted(days):
+        if str(day) not in recorded:
+            db.add(
+                Entry(
+                    kind="absence",
+                    instructor_id=instructor_id,
+                    author=user.id,
+                    data={"date": str(day)},
+                )
             )
-        )
     db.flush()
     covered = cover_absence(
         db,
@@ -1027,7 +1078,7 @@ def absence(instructor_id: str, date: date, db: DbSession, user: Current):
                 .order_by(Booking.starts_at)
                 .with_for_update()
             )
-            if b.starts_at.astimezone(IST).date() == date
+            if b.starts_at.astimezone(IST).date() in days
         ),
     )
     db.commit()
@@ -1148,6 +1199,7 @@ def replacement_slots(
     if row.kind == "test":
         case, car_id = driving_test_rules(db, row)
         require_test_date(case, date)
+    gender = instructor_gender(db, row.learner_id, preference)
     found = {
         "slots": search_availability(
             db,
@@ -1155,9 +1207,10 @@ def replacement_slots(
             course=course_for_booking(db, row),
             day=date,
             ignore_booking_id=row.id,
-            gender_preference=preference,
+            gender_preference=gender,
             practice_car_id=car_id,
-        )
+        ),
+        "woman_only": gender == "female",
     }
     if car_id:
         found["practice_vehicle"] = get(db, Vehicle, car_id).label
@@ -1180,14 +1233,16 @@ def trial_slots(
         "INVALID_STAGE",
         "Only active enquiries can book a trial.",
     )
+    gender = instructor_gender(db, enquiry.learner_id, preference)
     return {
         "slots": search_availability(
             db,
             learner_id=enquiry.learner_id,
             course=get(db, Course, enquiry.course_id),
             day=date,
-            gender_preference=preference,
-        )
+            gender_preference=gender,
+        ),
+        "woman_only": gender == "female",
     }
 
 
