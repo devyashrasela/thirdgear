@@ -2,7 +2,7 @@ from datetime import timedelta
 from hashlib import sha256
 from secrets import randbelow, token_urlsafe
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Header, Request, Response
 from sqlalchemy import select, text
 
 from app.core_deps import DbSession
@@ -37,9 +37,21 @@ from app.schemas import (
     TrialReserve,
     UserUpdate,
 )
-from app.security import Current, actor, channel, get, issue, office, passwords, require
+from app.security import (
+    ACCESS_TOKEN_LIFETIME,
+    Current,
+    actor,
+    channel,
+    get,
+    issue,
+    office,
+    passwords,
+    require,
+)
 
 router = APIRouter(tags=["School"])
+SESSION_COOKIE = "thirdgear_session"
+SESSION_COOKIE_PATH = "/api/v1/auth"
 
 
 def save(db, row):
@@ -59,7 +71,7 @@ def school():
 
 
 @router.post("/auth/login")
-def login(body: Login, request: Request, db: DbSession):
+def login(body: Login, request: Request, response: Response, db: DbSession):
     user = db.scalar(select(User).where(User.email == body.email.strip().lower()))
     require(
         user and user.active and passwords.verify(body.password, user.password_hash),
@@ -67,11 +79,28 @@ def login(body: Login, request: Request, db: DbSession):
         "INVALID_LOGIN",
         "Check your email and password.",
     )
-    return {
-        "access_token": issue(request, user),
-        "token_type": "bearer",
-        "user": public(user),
-    }
+    token = issue(request, user)
+    settings = request.app.state.settings
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=int(ACCESS_TOKEN_LIFETIME.total_seconds()),
+        path=SESSION_COOKIE_PATH,
+        httponly=True,
+        secure=settings.app_env != "development" or settings.web_origin.scheme == "https",
+        samesite="strict",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"access_token": token, "token_type": "bearer", "user": public(user)}
+
+
+@router.get("/auth/session", operation_id="getBrowserSession")
+def browser_session(request: Request, response: Response, db: DbSession):
+    token = request.cookies.get(SESSION_COOKIE)
+    require(token, 401, "UNAUTHENTICATED", "Please sign in again.")
+    user = actor(request, db, authorization=f"Bearer {token}")
+    response.headers["Cache-Control"] = "no-store"
+    return {"access_token": token, "token_type": "bearer", "user": public(user)}
 
 
 @router.get("/auth/me")
@@ -80,9 +109,10 @@ def me(user: Current):
 
 
 @router.post("/auth/logout")
-def logout(request: Request, user: Current, db: DbSession):
+def logout(request: Request, response: Response, user: Current, db: DbSession):
     db.add(Revoked(token_id=request.state.claims["jti"]))
     db.commit()
+    response.delete_cookie(SESSION_COOKIE, path=SESSION_COOKIE_PATH)
     return {"status": "signed_out"}
 
 

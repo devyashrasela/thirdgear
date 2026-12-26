@@ -1,5 +1,5 @@
 import { LogOut, Menu, X } from 'lucide-react'
-import { Suspense, useEffect, useRef } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, matchRoutes, useLocation } from 'react-router-dom'
 import { Brand } from '../components/Brand.jsx'
 import { ThemeToggle } from '../components/ThemeToggle.jsx'
@@ -52,10 +52,24 @@ function initials(name) {
 
 export function AppLayout({ onSignOut, routes, user, basePath = '/app' }) {
   const menu = useRef(null)
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState(false)
   const { pathname, hash } = useLocation()
   const currentRoute = matchRoutes([{ path: basePath, children: routes }], pathname)?.at(-1)?.route
   const title = currentRoute?.handle?.title
   const navigation = makeNavigation(routes, user?.role, basePath)
+
+  async function handleSignOut() {
+    setSigningOut(true)
+    setSignOutError(false)
+    try {
+      await onSignOut()
+    } catch {
+      setSignOutError(true)
+    } finally {
+      setSigningOut(false)
+    }
+  }
 
   useEffect(() => {
     if (!hash) {
@@ -92,10 +106,13 @@ export function AppLayout({ onSignOut, routes, user, basePath = '/app' }) {
           <span className="breadcrumb">Workspace {title && <><span>/</span> {title}</>}</span>
           <div className="topbar-actions">
             <ThemeToggle />
-            <Button onClick={onSignOut}><LogOut size={15} aria-hidden="true" /> Sign out</Button>
+            <Button onClick={handleSignOut} disabled={signingOut}>
+              <LogOut size={15} aria-hidden="true" /> {signingOut ? 'Signing out…' : 'Sign out'}
+            </Button>
           </div>
         </header>
         <main id="main-content" className="main-content" tabIndex={-1}>
+          {signOutError && <p className="form-error" role="alert">Could not sign out. Try again.</p>}
           <Suspense fallback={<PageLoading />}><Outlet /></Suspense>
         </main>
       </div>
