@@ -1,0 +1,163 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { apiRequest } from '../../api/client.js'
+import { Button } from '../../components/Button.jsx'
+import { Feedback, PageLoading } from '../../components/Feedback.jsx'
+import { Panel } from '../../components/Panel.jsx'
+import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { useAuth } from '../auth/authContext.jsx'
+
+export default function UsersPage() {
+  const { token } = useAuth()
+  const queryClient = useQueryClient()
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [role, setRole] = useState('receptionist')
+  const [learnerId, setLearnerId] = useState('')
+  const [formError, setFormError] = useState('')
+
+  const usersQuery = useQuery({
+    queryKey: ['users'],
+    queryFn: () => apiRequest('/users', { token }),
+    enabled: Boolean(token),
+  })
+
+  const learnersQuery = useQuery({
+    queryKey: ['learners'],
+    queryFn: () => apiRequest('/learners', { token }),
+    enabled: Boolean(token),
+  })
+
+  const createMutation = useMutation({
+    mutationFn: (payload) => apiRequest('/users', { method: 'POST', token, body: payload }),
+    onSuccess: () => {
+      setName('')
+      setEmail('')
+      setPassword('')
+      setLearnerId('')
+      setFormError('')
+      queryClient.invalidateQueries({ queryKey: ['users'] })
+    },
+    onError: (err) => setFormError(err.message || 'Could not provision user.'),
+  })
+
+  const toggleMutation = useMutation({
+    mutationFn: ({ id, active }) =>
+      apiRequest(`/users/${id}`, { method: 'PATCH', token, body: { active } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['users'] }),
+  })
+
+  if (usersQuery.isPending) return <PageLoading />
+  if (usersQuery.isError) {
+    return <Feedback title="Couldn’t load users" description={usersQuery.error.message} action="Try again" onAction={() => usersQuery.refetch()} />
+  }
+
+  const users = usersQuery.data?.items ?? []
+  const learners = learnersQuery.data?.items ?? []
+  const needsLearner = role === 'learner' || role === 'parent'
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <h1>Users & roles</h1>
+          <p>Provision staff, instructor, learner, and parent accounts (Owner only).</p>
+        </div>
+      </div>
+
+      <div className="management-grid">
+        <Panel title="Provision account" description="Passwords must be at least 10 characters">
+          <form
+            className="stack-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              createMutation.mutate({
+                name: name.trim(),
+                email: email.trim(),
+                password,
+                role,
+                learner_id: needsLearner ? learnerId || learners[0]?.id || null : null,
+              })
+            }}
+          >
+            {formError && <p className="form-error" role="alert">{formError}</p>}
+            <label className="field">
+              <span>Full name</span>
+              <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Priya Nair" />
+            </label>
+            <label className="field">
+              <span>Email</span>
+              <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="desk@firstgear.in" />
+            </label>
+            <label className="field">
+              <span>Temporary password</span>
+              <input required type="password" minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Role</span>
+              <select value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="receptionist">Receptionist</option>
+                <option value="instructor">Instructor</option>
+                <option value="owner">Owner</option>
+                <option value="learner">Learner</option>
+                <option value="parent">Parent</option>
+              </select>
+            </label>
+            {needsLearner && (
+              <label className="field">
+                <span>Linked learner</span>
+                <select required value={learnerId || learners[0]?.id || ''} onChange={(e) => setLearnerId(e.target.value)}>
+                  {learners.map((l) => (
+                    <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <Button type="submit" variant="primary" disabled={createMutation.isPending}>
+              {createMutation.isPending ? 'Creating…' : 'Create account'}
+            </Button>
+          </form>
+        </Panel>
+
+        <Panel title="Accounts" description={`${users.length} provisioned users`}>
+          <table className="lesson-table">
+            <thead>
+              <tr>
+                <th scope="col">User</th>
+                <th scope="col">Role</th>
+                <th scope="col">Status</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((item) => (
+                <tr key={item.id}>
+                  <td>
+                    <strong>{item.name}</strong>
+                    <small>{item.email}</small>
+                  </td>
+                  <td>{item.role}</td>
+                  <td>
+                    <StatusBadge tone={item.active ? 'ok' : 'warn'}>
+                      {item.active ? 'Active' : 'Disabled'}
+                    </StatusBadge>
+                  </td>
+                  <td>
+                    <Button
+                      variant="secondary"
+                      onClick={() => toggleMutation.mutate({ id: item.id, active: !item.active })}
+                      disabled={toggleMutation.isPending}
+                    >
+                      {item.active ? 'Disable' : 'Enable'}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Panel>
+      </div>
+    </>
+  )
+}
