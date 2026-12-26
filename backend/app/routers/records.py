@@ -387,18 +387,19 @@ def report(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     breakdowns={row["vehicle"]:row["breakdowns"] for row in breakdown_stats}
     debtors,credits=learner_balances(db,as_of=end)
     results=[e.data["result"] for e in first.values() if within(e) and e.data["result"]!="pending"]
-    # Cash basis. GST is taken out of the receipts the same way invoices show it, and
-    # pay is estimated at the rate asked for because no rate is stored.
+    # Cash basis. GST is taken out of the receipts at the current rate. Pay is estimated at
+    # each instructor's own rate, or the rate asked for when they have none.
     taxable,cgst,sgst=included_gst(fees-gov,request.app.state.settings.gst_rate_percent)
     spent=sum(costs.values())
-    pay=instructor_pay_report(db,start=start,end=end,hourly_rate_paise=hourly_rate_paise)["total_earnings_paise"]
-    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
+    payroll=instructor_pay_report(db,start=start,end=end,hourly_rate_paise=hourly_rate_paise)
+    pay=payroll["total_earnings_paise"]
+    return {"period_start":str(start),"period_end":str(end),"gross_collections_paise":fees,"taxable_paise":taxable,"gst_paise":cgst+sgst,"vehicle_costs_total_paise":spent,"instructor_pay_paise":pay,"hourly_rate_paise":hourly_rate_paise,"net_earnings_paise":taxable-spent-pay,"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":sum(x["credit_paise"] for x in credits),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"pay_by_instructor":payroll["items"],"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":dict(sorted(methods.items())),"enquiry_sources":enquiry_funnel(db,enquiries,pays),"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors,"learner_credits":credits}
 
 def rupees(paise):
     return f"{Decimal(paise)/100:.2f}"
 
 MONEY_GROUPS=("income_by_course","vehicle_costs","receipts_by_method")
-NET_EARNINGS="Cash received, less government fees, less GST included, less vehicle costs, less instructor pay estimated at the hourly rate. Traffic fines are not deducted."
+NET_EARNINGS="Cash received, less government fees, less GST included, less vehicle costs, less instructor pay estimated at each instructor's hourly rate. Traffic fines are not deducted."
 
 def csv_rows(key,value):
     """(metric, category, value, unit) rows for one summary figure, with money in rupees."""
@@ -414,6 +415,13 @@ def csv_rows(key,value):
         yield key,"unassigned",value["unassigned"],"count"
         yield key,"total",rupees(value["total_paise"]),"INR"
         for label,paise in value["by_vehicle"].items():yield key,label,rupees(paise),"INR"
+    elif key=="pay_by_instructor":
+        for row in value:
+            name=row["instructor_name"]
+            yield key,f"{name} taught_minutes",row["taught_minutes"],"minutes"
+            for kind,minutes in row["minutes_by_kind"].items():yield key,f"{name} {kind}_minutes",minutes,"minutes"
+            yield key,f"{name} hourly_rate",rupees(row["hourly_rate_paise"]),"INR per hour"
+            yield key,f"{name} earnings",rupees(row["earnings_paise"]),"INR"
     elif key=="breakdown_stats":
         for row in value:
             for field in ("breakdowns","completed_lessons","per_100_lessons","repeat"):yield key,f"{row['vehicle']} {field}",row[field],""
@@ -436,7 +444,7 @@ def export(request:Request,db:DbSession,user:Current,start:date|None=None,end:da
     writer.writerow(["metric","category","value","unit","learner_id","phone"])
     writer.writerow(["period_start","",first,"IST date, included"])
     writer.writerow(["period_end","",last,"IST date, included"])
-    writer.writerow(["instructor_hourly_rate","",rupees(data.pop("hourly_rate_paise")),"INR per hour"])
+    writer.writerow(["instructor_hourly_rate","",rupees(data.pop("hourly_rate_paise")),"INR per hour, for instructors without their own rate"])
     writer.writerow(["net_earnings_definition","",NET_EARNINGS,""])
     writer.writerow(["balances_as_of","",last,"outstanding, credit and debtors"])
     writer.writerow(["receipts_by_method_basis","","Gross collections, government fees included",""])

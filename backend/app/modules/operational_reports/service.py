@@ -21,6 +21,23 @@ def _validate_window(start: date, end: date) -> tuple[datetime, datetime]:
     )
 
 
+BOOKING_KINDS = ("lesson", "extra", "test", "trial")
+
+
+def pay_rates(db: Session) -> dict[str, int]:
+    """Each instructor's own hourly rate. The newest row wins; a null rate clears it."""
+    latest: dict[str, Entry] = {}
+    for entry in db.scalars(select(Entry).where(Entry.kind == "pay_rate")):
+        seen = latest.get(entry.instructor_id)
+        if seen is None or (entry.created_at, entry.id) > (seen.created_at, seen.id):
+            latest[entry.instructor_id] = entry
+    return {
+        instructor_id: entry.data["hourly_rate_paise"]
+        for instructor_id, entry in latest.items()
+        if entry.data.get("hourly_rate_paise")
+    }
+
+
 def instructor_pay_report(
     db: Session,
     *,
@@ -28,45 +45,53 @@ def instructor_pay_report(
     end: date,
     hourly_rate_paise: int,
 ) -> dict[str, object]:
-    """Instructor earnings = taught minutes * hourly_rate_paise / 60 rounded, both dates included."""
+    """Pay for completed booked time, both dates included.
+
+    Each instructor is paid at their own rate, or at hourly_rate_paise if they have none.
+    """
     require(hourly_rate_paise > 0, 422, "INVALID_RATE", "Hourly rate must be positive.")
     require(start <= end, 422, "INVALID_DATE", "Choose a valid reporting period.")
     window_start, window_end = _validate_window(start, end + timedelta(days=1))
 
     instructors = {row.id: row.name for row in db.scalars(select(Instructor))}
-    minutes_by_instructor: dict[str, int] = {}
-    lessons_by_instructor: dict[str, int] = {}
+    rates = pay_rates(db)
+    minutes: dict[str, Counter] = {}
+    lessons: Counter = Counter()
 
     for booking in db.scalars(select(Booking).where(Booking.status == "complete")):
         if not (window_start <= booking.starts_at < window_end):
             continue
-        taught_minutes = int((booking.ends_at - booking.starts_at).total_seconds() // 60)
-        minutes_by_instructor[booking.instructor_id] = (
-            minutes_by_instructor.get(booking.instructor_id, 0) + taught_minutes
-        )
-        lessons_by_instructor[booking.instructor_id] = (
-            lessons_by_instructor.get(booking.instructor_id, 0) + 1
-        )
+        taught = int((booking.ends_at - booking.starts_at).total_seconds() // 60)
+        minutes.setdefault(booking.instructor_id, Counter())[booking.kind or "lesson"] += taught
+        lessons[booking.instructor_id] += 1
 
     items = []
-    for inst_id, taught_minutes in minutes_by_instructor.items():
-        earnings_paise = round(taught_minutes * hourly_rate_paise / 60)
+    for inst_id, by_kind in minutes.items():
+        total = sum(by_kind.values())
+        rate = rates.get(inst_id, hourly_rate_paise)
         items.append(
             {
                 "instructor_id": inst_id,
                 "instructor_name": instructors.get(inst_id, "Unknown"),
-                "lessons_completed": lessons_by_instructor[inst_id],
-                "taught_minutes": taught_minutes,
-                "earnings_paise": earnings_paise,
+                "lessons_completed": lessons[inst_id],
+                "taught_minutes": total,
+                "minutes_by_kind": {**dict.fromkeys(BOOKING_KINDS, 0), **by_kind},
+                "hourly_rate_paise": rate,
+                # Integer half up, so the same inputs always give the same paise.
+                "earnings_paise": (total * rate + 30) // 60,
             }
         )
-    items.sort(key=lambda row: row["instructor_name"])
+    items.sort(key=lambda row: (row["instructor_name"], row["instructor_id"]))
 
     return {
         "start": str(start),
         "end": str(end),
         "hourly_rate_paise": hourly_rate_paise,
         "items": items,
+        "rates": [
+            {"instructor_id": i, "instructor_name": name, "hourly_rate_paise": rates.get(i)}
+            for i, name in sorted(instructors.items(), key=lambda pair: (pair[1], pair[0]))
+        ],
         "total_earnings_paise": sum(row["earnings_paise"] for row in items),
     }
 
