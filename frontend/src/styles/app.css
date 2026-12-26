@@ -143,6 +143,7 @@ small { color: var(--muted); }
 .lesson-table time, .lesson-card time { font-variant-numeric: tabular-nums; }
 .status-ok { background: var(--success-bg); color: var(--success); }
 .status-warn { background: var(--warning-bg); color: var(--warning); }
+.status-danger { background: #fee2e2; color: #b91c1c; }
 .lesson-cards { display: none; }
 .feedback { padding: 22px; }
 .feedback .button { margin-top: 12px; }

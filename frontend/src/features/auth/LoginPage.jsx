@@ -46,8 +46,8 @@ function LoginScene() {
 }
 
 function homeForRole(user) {
-  if (user.role === 'learner') return '/me/lessons'
-  if (user.role === 'parent') return `/family/${user.learner_id}`
+  if (user.role === 'learner') return '/me'
+  if (user.role === 'parent') return `/family/${user.learner_id ?? 'none'}`
   return '/app'
 }
 

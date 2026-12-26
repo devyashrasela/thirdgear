@@ -5,7 +5,8 @@ operating hours and shift windows are evaluated in Asia/Kolkata (IST).
 Intervals are half-open: [starts_at, ends_at).
 """
 
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -17,6 +18,8 @@ OPERATING_END = time(20, 0)
 CANCELLATION_PENALTY_MINUTES = 180
 SLOT_STEP_MINUTES = 15
 ACTIVE_BOOKING_STATUSES = frozenset({"scheduled", "in_progress", "needs_reassignment"})
+# Notes can be saved before a lesson ends; its people and car stay busy until it does.
+OCCUPYING_BOOKING_STATUSES = ACTIVE_BOOKING_STATUSES | {"complete"}
 
 
 def ensure_aware(value: datetime) -> datetime:
@@ -109,6 +112,7 @@ class CandidateSlot:
     instructor_name: str
     vehicle_id: str
     vehicle_label: str
+    usual_instructor: bool = False
 
 
 def validate_duration(
@@ -163,9 +167,9 @@ def has_resource_conflict(
     learner_id: str | None = None,
     instructor_id: str | None = None,
     vehicle_id: str | None = None,
-    active_statuses: AbstractSet[str] = ACTIVE_BOOKING_STATUSES,
+    active_statuses: AbstractSet[str] = OCCUPYING_BOOKING_STATUSES,
 ) -> bool:
-    """Return True if candidate overlaps any active booking for the given resources."""
+    """Return True if candidate overlaps any booking that occupies the given resources."""
     for booking in existing:
         if booking.status not in active_statuses:
             continue
@@ -264,6 +268,28 @@ def resource_is_eligible(
     return shift_covers(instructor.shifts, starts_at, ends_at)
 
 
+def rank_instructors(
+    instructors: Iterable[InstructorCandidate],
+    lessons_that_day: Mapping[str, int],
+    preferred_id: str | None = None,
+) -> list[InstructorCandidate]:
+    """Order instructors for assignment.
+
+    The learner's usual instructor comes first, so progress is not restarted with
+    a stranger. Everyone else is ordered by the lessons they already have that
+    day, which shares the work instead of filling one diary first.
+    """
+    return sorted(
+        instructors,
+        key=lambda item: (
+            item.id != preferred_id,
+            lessons_that_day.get(item.id, 0),
+            item.name,
+            item.id,
+        ),
+    )
+
+
 def generate_slots(
     *,
     day: date,
@@ -280,6 +306,9 @@ def generate_slots(
     gender_preference: str | None = None,
     limit: int = 60,
     blocked_intervals: Sequence[tuple[str, TimeInterval]] = (),
+    preferred_instructor_id: str | None = None,
+    preferred_vehicle_id: str | None = None,
+    required_vehicle_id: str | None = None,
 ) -> list[CandidateSlot]:
     """Generate bookable IST slots for one day without mutating any state."""
     if lesson_minutes <= 0:
@@ -299,14 +328,30 @@ def generate_slots(
     day_limit = datetime.combine(day, window_end, tzinfo=IST)
     duration = timedelta(minutes=lesson_minutes)
     step = timedelta(minutes=step_minutes)
-    ordered_instructors = sorted(instructors, key=lambda item: (item.name, item.id))
+    instructor_load: Counter[str] = Counter()
+    vehicle_load: Counter[str] = Counter()
+    for booking in existing_bookings:
+        if (
+            booking.status in ACTIVE_BOOKING_STATUSES
+            and to_ist(booking.interval.starts_at).date() == day
+        ):
+            instructor_load[booking.instructor_id] += 1
+            vehicle_load[booking.vehicle_id] += 1
+    ordered_instructors = rank_instructors(
+        instructors, instructor_load, preferred_instructor_id
+    )
     ordered_vehicles = sorted(
         (
             v
             for v in vehicles
             if v.status == "available" and v.vehicle_class == vehicle_class
         ),
-        key=lambda item: (item.label, item.id),
+        key=lambda item: (
+            item.id != preferred_vehicle_id,
+            vehicle_load[item.id],
+            item.label,
+            item.id,
+        ),
     )
 
     slots: list[CandidateSlot] = []
@@ -316,6 +361,16 @@ def generate_slots(
         if cursor > now_ts and not has_resource_conflict(
             candidate, existing_bookings, learner_id=learner_id
         ):
+            # A driving test keeps to the practice car unless it is off road or blocked then.
+            usable = [
+                v
+                for v in ordered_vehicles
+                if v.id == required_vehicle_id
+                and not any(
+                    resource_id == v.id and intervals_overlap(candidate, blocked)
+                    for resource_id, blocked in blocked_intervals
+                )
+            ] or ordered_vehicles
             found = False
             for instructor in ordered_instructors:
                 if gender_preference and instructor.gender != gender_preference:
@@ -330,7 +385,7 @@ def generate_slots(
                     for resource_id, blocked in blocked_intervals
                 ):
                     continue
-                for vehicle in ordered_vehicles:
+                for vehicle in usable:
                     if not resource_is_eligible(
                         instructor, vehicle, vehicle_class, cursor, slot_end
                     ):
@@ -355,6 +410,7 @@ def generate_slots(
                             instructor_name=instructor.name,
                             vehicle_id=vehicle.id,
                             vehicle_label=vehicle.label,
+                            usual_instructor=instructor.id == preferred_instructor_id,
                         )
                     )
                     found = True

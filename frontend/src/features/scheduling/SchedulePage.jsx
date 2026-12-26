@@ -37,8 +37,9 @@ function NewBooking({ run, busy }) {
   const enrollments = useApi(['enrollments'], '/enrollments')
   const [enrollmentId, setEnrollmentId] = useState('')
   const [pickup, setPickup] = useState(false)
+  const [wantsExtra, setWantsExtra] = useState(false)
   const chosen = enrollments.data?.items.find((e) => e.id === enrollmentId)
-  const extra = chosen && chosen.remaining <= 0
+  const extra = chosen && (wantsExtra || chosen.remaining <= 0)
   const price = chosen?.extra_lesson_paise
 
   return (
@@ -54,7 +55,13 @@ function NewBooking({ run, busy }) {
           <input type="checkbox" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
           <span>Pick the learner up</span>
         </label>
-        {extra && <p className="form-error">All course lessons are used. This booking adds {formatInr(price)} to the bill.</p>}
+        {chosen?.remaining > 0 && (
+          <label className="checkbox-field">
+            <input type="checkbox" checked={wantsExtra} onChange={(e) => setWantsExtra(e.target.checked)} />
+            <span>Extra class for {formatInr(price)}, keeping course lessons</span>
+          </label>
+        )}
+        {extra && <p className="form-error">{chosen.remaining <= 0 && 'All course lessons are used. '}This booking adds {formatInr(price)} to the bill.</p>}
       </div>
       {enrollmentId && (
         <SlotPicker
@@ -85,7 +92,7 @@ function Absence({ run, busy }) {
         className="stack-form"
         onSubmit={(e) => {
           e.preventDefault()
-          run({ path: `/instructors/${id}/absences?date=${day}`, done: 'Absence recorded and learners notified.' })
+          run({ path: `/instructors/${id}/absences?date=${day}`, done: 'Absence recorded. Lessons moved to free instructors where possible and learners notified.' })
         }}
       >
         <SearchSelect label="Instructor" required value={id} onChange={setId}>

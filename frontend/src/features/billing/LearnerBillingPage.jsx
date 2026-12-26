@@ -36,7 +36,6 @@ export default function LearnerBillingPage() {
           <h1>My billing</h1>
           <p>Course charges, recorded payments, and remaining due balance in INR.</p>
         </div>
-        <Button variant="secondary" to="/me/account">Account & linking</Button>
       </div>
 
       <section className="stats" aria-label="My balance summary">
@@ -57,7 +56,7 @@ export default function LearnerBillingPage() {
           invoicesQuery.data.items.map((invoice) => (
             <div className="attention-row" key={invoice.id}>
               <div>
-                <strong>Invoice #{invoice.id.slice(0, 8).toUpperCase()}</strong>
+                <strong>Invoice #{invoice.number ?? invoice.id.slice(0, 8).toUpperCase()}</strong>
                 <p>{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
               </div>
               <Button variant="secondary" to={`/me/invoices/${invoice.id}`}>View</Button>

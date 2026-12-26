@@ -17,6 +17,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.errors import AppError
@@ -43,6 +44,7 @@ from app.modules.scheduling.service import (
     credit_summary,
     move_booking_tx,
 )
+from app.routers.operations import move_to_another_car
 from app.security import issue, passwords
 
 
@@ -288,6 +290,38 @@ def test_instructor_sickness_disrupts_and_allows_free_cancellation() -> None:
     assert credit_summary(db, enrollment)["consumed"] == 0
 
 
+@pytest.mark.parametrize(
+    ("away", "cover", "moved"),
+    [("male", "female", 1), ("female", "female", 1), ("female", "male", 0)],
+)
+def test_sick_instructor_lessons_go_to_a_suitable_colleague(away, cover, moved) -> None:
+    db = InMemorySession()
+    day, _learner, learner_user, desk, enrollment, inst, car7, _car2 = seed_scenario(db)
+    inst.gender = away
+    other = Instructor(
+        id=str(uuid4()), name="Zoya", qualification="both", gender=cover, shifts=inst.shifts
+    )
+    db.add(other)
+    start = datetime.combine(day, time(7, 0), tzinfo=IST)
+    booked = create_booking_tx(
+        db,
+        user=learner_user,
+        enrollment_id=enrollment.id,
+        slot_id=slot_id_for(start, inst.id, car7.id),
+        clock_now=start - timedelta(hours=10),
+    )
+    app, client = make_app_and_client(db)
+    res = client.post(
+        f"/api/v1/instructors/{inst.id}/absences",
+        params={"date": str(day)},
+        headers=auth_headers(app, desk),
+    )
+    assert res.json()["reassigned"] == moved
+    booking = db.get(Booking, booked["id"])
+    assert booking.instructor_id == (other.id if moved else inst.id)
+    assert booking.status == ("scheduled" if moved else "needs_reassignment")
+
+
 def test_failed_move_and_exact_180_minute_boundary() -> None:
     db = InMemorySession()
     day, _learner, learner_user, _desk, enrollment, inst, car7, _car2 = seed_scenario(db)
@@ -448,3 +482,42 @@ def test_concurrent_postgresql_sessions_prevent_double_booking() -> None:
         assert outcomes == ["SLOT_UNAVAILABLE", "created"]
     finally:
         engine.dispose()
+
+
+def test_car_swap_keeps_absence_flag_retries_a_taken_car_and_names_the_test(monkeypatch) -> None:
+    db = InMemorySession()
+    day, learner, learner_user, desk, enrollment, inst, car7, car2 = seed_scenario(db)
+    car3 = Vehicle(id=str(uuid4()), label="Car 3", vehicle_class="car", status="available")
+    db.add(car3)
+    start = datetime.combine(day, time(7, 0), tzinfo=IST)
+    booked = create_booking_tx(
+        db,
+        user=learner_user,
+        enrollment_id=enrollment.id,
+        slot_id=slot_id_for(start, inst.id, car7.id),
+        clock_now=start - timedelta(hours=10),
+    )
+    row = db.get(Booking, booked["id"])
+    row.kind, row.status = "test", "needs_reassignment"
+    db.add(Entry(kind="absence", instructor_id=inst.id, author=desk.id, data={"date": str(day)}))
+    db.commit()
+
+    # Another booking claims Car 2 first, so the database refuses it once.
+    flush = db.flush
+
+    def refuse_car2() -> None:
+        if row.vehicle_id == car2.id:
+            # What a real savepoint rollback would undo.
+            row.vehicle_id, row.version = car7.id, row.version - 1
+            raise IntegrityError("", {}, type("Taken", (Exception,), {"sqlstate": "23P01"})())
+        flush()
+
+    monkeypatch.setattr(db, "flush", refuse_car2)
+    changes = move_to_another_car(db, [row])
+    monkeypatch.undo()
+    db.commit()
+
+    assert (row.vehicle_id, row.status) == (car3.id, "needs_reassignment")
+    assert changes[0]["to_vehicle"] == "Car 3"
+    message = [n.message for n in db.tables[Notice].values()][-1]
+    assert "driving test is now in Car 3" in message and "arranging your instructor" in message

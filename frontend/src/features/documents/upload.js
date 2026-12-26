@@ -5,6 +5,13 @@ export const DOCUMENTS = [
   { id: 'address', label: 'Address proof' },
   { id: 'photo', label: 'Photo' },
 ]
+export const VEHICLE_DOCUMENTS = [
+  { id: 'insurance', label: 'Insurance policy' },
+  { id: 'puc', label: 'PUC certificate' },
+  { id: 'fitness', label: 'Fitness certificate' },
+  { id: 'permit', label: 'Permit' },
+  { id: 'registration', label: 'Registration certificate' },
+]
 export const ACCEPTED = 'image/jpeg,image/png,application/pdf'
 const MAX_BYTES = 2 * 1024 * 1024
 const MAX_SIDE = 1600
@@ -30,7 +37,7 @@ function toBase64(blob) {
   })
 }
 
-// `base` is "/me" for a learner or "/learners/{id}" for the office.
+// `base` is "/me" for a learner, or "/learners/{id}" or "/vehicles/{id}" for the office.
 export async function uploadDocument(base, kind, file, token) {
   const blob = await shrink(file)
   if (blob.size > MAX_BYTES) throw new Error('Keep files under 2 MB.')

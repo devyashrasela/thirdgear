@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { Feedback } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
+import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { formatInr } from '../../utils/format.js'
 
 function Table({ head, rows }) {
@@ -28,8 +29,18 @@ export function MoreReports({ data }) {
       <Panel title="Enquiries to learners" description="By where the enquiry came from">
         <Table head={['Source', 'Enquiries', 'On trial', 'Became learners']} rows={Object.entries(data.enquiry_sources ?? {}).map(([source, n]) => ({ key: source, cells: [source, n.enquiries, n.trials, n.learners] }))} />
       </Panel>
-      <Panel title="Breakdown frequency" description="Breakdowns per vehicle in the period">
-        <Table head={['Vehicle', 'Breakdowns']} rows={Object.entries(data.breakdowns ?? {}).map(([car, n]) => ({ key: car, cells: [car, n] }))} />
+      <Panel title="Breakdown frequency" description="Most breakdowns first. Two or more in the period is marked as repeated">
+        <Table
+          head={['Vehicle', 'Breakdowns', 'Per 100 completed lessons']}
+          rows={(data.breakdown_stats ?? []).map((row) => ({
+            key: row.vehicle,
+            cells: [
+              row.vehicle,
+              <span key="n">{row.breakdowns} {row.repeat && <StatusBadge tone="warn">Repeated</StatusBadge>}</span>,
+              row.per_100_lessons ?? 'No completed lessons',
+            ],
+          }))}
+        />
       </Panel>
     </>
   )

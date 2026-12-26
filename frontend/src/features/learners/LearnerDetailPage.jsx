@@ -4,16 +4,27 @@ import { useParams } from 'react-router-dom'
 import { apiRequest } from '../../api/client.js'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
-import { formatIstDateTime } from '../../utils/format.js'
+import { formatIstDate, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { DocumentFiles } from '../documents/DocumentFiles.jsx'
+import { LicenceBadge, STAGE } from '../licences/LicenceBadge.jsx'
 import { EnrolAndLogin } from './EnrolAndLogin.jsx'
+import { InstructorLearnerProfile } from './InstructorViews.jsx'
 
 const DOCUMENT_KINDS = ['identity', 'address', 'photo']
 
 export default function LearnerDetailPage() {
+  const { learnerId } = useParams()
+  const { user } = useAuth()
+  return user?.role === 'instructor'
+    ? <InstructorLearnerProfile learnerId={learnerId} />
+    : <OfficeLearnerProfile />
+}
+
+function OfficeLearnerProfile() {
   const { learnerId } = useParams()
   const { token } = useAuth()
   const queryClient = useQueryClient()
@@ -33,6 +44,12 @@ export default function LearnerDetailPage() {
   const enrollmentsQuery = useQuery({
     queryKey: ['enrollments'],
     queryFn: () => apiRequest('/enrollments', { token }),
+    enabled: Boolean(token),
+  })
+
+  const licencesQuery = useQuery({
+    queryKey: ['licences'],
+    queryFn: () => apiRequest('/licences', { token }),
     enabled: Boolean(token),
   })
 
@@ -67,8 +84,26 @@ export default function LearnerDetailPage() {
       setParentPassword('')
       setErrorMessage('')
       setStatusMessage('Parent progress access granted.')
+      queryClient.invalidateQueries({ queryKey: ['learners', learnerId, 'parents'] })
     },
     onError: (err) => setErrorMessage(err.message || 'Could not grant parent access.'),
+  })
+
+  const parentsQuery = useQuery({
+    queryKey: ['learners', learnerId, 'parents'],
+    queryFn: () => apiRequest(`/learners/${learnerId}/parents`, { token }),
+    enabled: Boolean(token && learnerId),
+  })
+
+  const linkMutation = useMutation({
+    mutationFn: ({ userId, method }) =>
+      apiRequest(`/learners/${learnerId}/parents/${userId}`, { method, token }),
+    onSuccess: (_, { method }) => {
+      setErrorMessage('')
+      setStatusMessage(method === 'PUT' ? 'Child linked to the parent account.' : 'Parent unlinked from this learner.')
+      queryClient.invalidateQueries({ queryKey: ['learners', learnerId, 'parents'] })
+    },
+    onError: (err) => setErrorMessage(err.message || 'Could not change parent access.'),
   })
 
   if (learnerQuery.isPending) return <PageLoading />
@@ -80,6 +115,8 @@ export default function LearnerDetailPage() {
   const learnerEnrollments = (enrollmentsQuery.data?.items ?? []).filter(
     (e) => e.learner_id === learnerId,
   )
+
+  const licence = licencesQuery.data?.items.find((item) => item.learner_id === learnerId)
 
   return (
     <>
@@ -130,6 +167,22 @@ export default function LearnerDetailPage() {
               </Button>
             </div>
           </form>
+        </Panel>
+
+        <Panel title="Learner’s licence" actions={<Button variant="secondary" to="/app/licences">Licences and tests</Button>}>
+          {licencesQuery.isPending ? (
+            <Feedback title="Loading licence…" busy />
+          ) : licencesQuery.isError ? (
+            <Feedback title="Couldn’t load the licence" action="Retry" onAction={() => licencesQuery.refetch()} />
+          ) : !licence ? (
+            <Feedback title="No learner's licence on file" />
+          ) : (
+            <div className="booking">
+              <p>Issued {formatIstDate(licence.data.issued_on)} · Expires <strong>{formatIstDate(licence.data.expires_on)}</strong></p>
+              <p>Test allowed from {formatIstDate(licence.data.eligible_on)}</p>
+              <p>Stage: {STAGE[licence.data.stage] ?? licence.data.stage} <LicenceBadge licence={licence} /></p>
+            </div>
+          )}
         </Panel>
 
         <Panel title="Document checklist" description="Record verified physical/digital documents">
@@ -200,6 +253,33 @@ export default function LearnerDetailPage() {
         <EnrolAndLogin learnerId={learnerId} />
 
         <Panel title="Parent progress access" description="Grant read-only progress access to a parent">
+          {parentsQuery.isPending ? (
+            <Feedback title="Loading parents…" busy />
+          ) : parentsQuery.isError ? (
+            <Feedback title="Couldn’t load parents" action="Retry" onAction={() => parentsQuery.refetch()} />
+          ) : (
+            <>
+              {parentsQuery.data.items.length === 0 && <p className="attention-action">No parent linked yet.</p>}
+              {parentsQuery.data.items.map((parent) => (
+                <div className="attention-row" key={parent.id}>
+                  <div><strong>{parent.name}</strong><p>{parent.email}</p></div>
+                  <Button
+                    variant="secondary"
+                    disabled={linkMutation.isPending}
+                    onClick={() => window.confirm(`Stop ${parent.name} seeing ${learner.name}’s progress?`) && linkMutation.mutate({ userId: parent.id, method: 'DELETE' })}
+                  >
+                    Unlink
+                  </Button>
+                </div>
+              ))}
+              {parentsQuery.data.available.length > 0 && (
+                <SearchSelect label="Link an existing parent account" value="" onChange={(userId) => userId && linkMutation.mutate({ userId, method: 'PUT' })}>
+                  <option value="">Choose a parent</option>
+                  {parentsQuery.data.available.map((parent) => <option key={parent.id} value={parent.id}>{parent.name} ({parent.email})</option>)}
+                </SearchSelect>
+              )}
+            </>
+          )}
           <form
             className="stack-form"
             onSubmit={(e) => {

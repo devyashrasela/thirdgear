@@ -5,9 +5,13 @@ from pydantic import BaseModel,Field
 from sqlalchemy import func,select,text
 from app.core_deps import DbSession
 from app.models import Booking,Course,Enrollment,Enquiry,Entry,Instructor,Learner,Notice,Vehicle,now,public
+from app.parents import child_ids
 from app.schemas import Charge,Event,Licence,Payment,Text
 from app.modules.finance.gst import included_gst,tax_summary
-from app.modules.licences.rules import compute_licence_dates,merge_licence
+from app.modules.fleet.fines import fine_status
+from app.modules.fleet.papers import REPEAT_BREAKDOWNS,entry_day
+from app.modules.licences.cases import booked_test_outside,current_case
+from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
 from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
 from app.scheduling import ACTIVE,IST,once
 from app.security import Current,get,office,require
@@ -104,15 +108,22 @@ def invoice(learner_id:str,request:Request,user:Current,db:DbSession,idempotency
         from fastapi.encoders import jsonable_encoder
         account=balance(db,learner_id)
         require(account["charges"] or account["payments"],422,"NOTHING_TO_INVOICE","There is nothing to bill yet.")
-        return public(record(db,user,"invoice",jsonable_encoder({"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
+        numbering=next_invoice_number(db)
+        return public(record(db,user,"invoice",jsonable_encoder({**numbering,"name":learner.name,**account,"tax":invoice_tax(request,account["charges"])}),learner_id))
     return once(db,user.id,idempotency_key,["invoice",learner_id],work)
+
+def next_invoice_number(db):
+    """A running invoice number. The lock is held until commit, so two cannot share one."""
+    db.execute(text("select pg_advisory_xact_lock(hashtextextended(:s,0))"),{"s":"invoice-number"})
+    sequence=max((row.data.get("sequence",0) for row in entries(db,"invoice")),default=0)+1
+    return {"sequence":sequence,"number":f"TG-{sequence:05d}"}
 
 def invoice_tax(request,charges):
     settings=request.app.state.settings
     return tax_summary(charges,rate_percent=settings.gst_rate_percent,gstin=settings.school_gstin)
 
 def invoice_list(db,learner_id):
-    return {"items":[{"id":row.id,"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",learner_id)]}
+    return {"items":[{"id":row.id,"number":row.data.get("number"),"created_at":row.created_at,"charged_paise":row.data.get("charged_paise"),"due_paise":row.data.get("due_paise")} for row in entries(db,"invoice",learner_id)]}
 
 @router.get("/learners/{learner_id}/invoices",operation_id="listLearnerInvoices")
 def learner_invoices(learner_id:str,db:DbSession,user:Current):
@@ -134,27 +145,34 @@ def read_invoice(identifier:str,request:Request,user:Current,db:DbSession):
 
 @router.get("/licences")
 def licences(db:DbSession,user:Current):
-    office(user)
+    office(user);today=now().astimezone(IST).date()
     attempts=entries(db,"attempt")
     items=[]
     for case in entries(db,"licence"):
-        learner=db.get(Learner,case.learner_id);car=practice_vehicle_id(db,case.learner_id)
+        learner=db.get(Learner,case.learner_id)
+        latest=db.scalar(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()).limit(1))
+        car=practice_vehicle_id(db,case.learner_id,get(db,Course,latest.course_id).vehicle_class) if latest else None
         mine=[a for a in attempts if a.data.get("licence_id")==case.id]
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
-        items.append({**public(case),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
+        items.append({**public(case),**licence_reminder(case.data,today=today),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
             "attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
             "failed_attempts":sum(a.data["result"]=="failed" for a in mine)})
     return {"items":items}
 
 @router.post("/licences")
 def set_licence(body:Licence,db:DbSession,user:Current):
-    office(user);get(db,Learner,body.learner_id,True)
+    office(user);get(db,Learner,body.learner_id)
+    require(body.issued_on<=now().astimezone(IST).date(),422,"INVALID_DATE","The licence issue date cannot be in the future.")
     require(body.expires_on is None or body.expires_on>body.issued_on,422,"INVALID_DATE","Expiry must follow issue date.")
     dates=compute_licence_dates(body.issued_on,body.expires_on)
-    existing=entries(db,"licence",body.learner_id)
-    if existing:
-        row=existing[0];row.data=merge_licence(row.data,dates)
+    row=current_case(db,body.learner_id)
+    if row:
+        require(row.data.get("stage")!="passed" or str(body.issued_on)>row.data.get("expires_on",""),409,"TEST_PASSED","This learner has passed. Only a newly issued licence can replace these dates.")
+        data=merge_licence(row.data,dates)
+        blocked=booked_test_outside(db,row,data)
+        require(blocked is None,409,"TEST_DATE",f"A test is booked on {blocked}, outside these dates. Move or cancel it first.")
+        row.data=data
     else:
         row=record(db,user,"licence",merge_licence(None,dates),body.learner_id)
     db.commit()
@@ -165,10 +183,11 @@ def test_slots(identifier:str,enrollment_id:str,date:date,db:DbSession,user:Curr
     office(user);case=get(db,Entry,identifier);en=get(db,Enrollment,enrollment_id)
     require(case.kind=="licence" and en.learner_id==case.learner_id)
     require_test_date(case.data,date)
-    car=practice_vehicle_id(db,en.learner_id)
+    course=get(db,Course,en.course_id)
+    car=practice_vehicle_id(db,en.learner_id,course.vehicle_class)
     label=get(db,Vehicle,car).label if car else None
-    # Offer only the car the learner practised on, when there is one.
-    found=search_availability(db,learner_id=en.learner_id,course=get(db,Course,en.course_id),day=date,vehicle_id=car,gender_preference=preference)
+    # Only the car the learner practised in, unless it is off road or blocked at that time.
+    found=search_availability(db,learner_id=en.learner_id,course=course,day=date,practice_car_id=car,gender_preference=preference)
     return {"slots":found,"practice_vehicle":label}
 
 class Attempt(BaseModel):
@@ -181,7 +200,8 @@ def book_test(identifier:str,body:Attempt,db:DbSession,user:Current,key:str=Head
         case=get(db,Entry,identifier,True);en=get(db,Enrollment,body.enrollment_id,True)
         require(case.kind=="licence" and en.learner_id==case.learner_id)
         require(case.data["stage"] not in ("booked","passed"),409,"TEST_STATUS","This learner already has a booked or passed test.")
-        row=reserve_test(db,enrollment=en,course=get(db,Course,en.course_id),slot_id=body.slot_id,practice_vehicle_id=practice_vehicle_id(db,en.learner_id))
+        course=get(db,Course,en.course_id)
+        row=reserve_test(db,enrollment=en,course=course,slot_id=body.slot_id,practice_car_id=practice_vehicle_id(db,en.learner_id,course.vehicle_class))
         require_test_date(case.data,row.starts_at)
         case.data={**case.data,"stage":"booked"}
         return public(record(db,user,"attempt",{"licence_id":case.id,"booking_id":row.id,"result":"pending"},en.learner_id))
@@ -200,17 +220,21 @@ def test_result(identifier:str,result:str,db:DbSession,user:Current):
 
 @router.get("/me/licence")
 def my_licence(db:DbSession,user:Current):
-    require(user.role=="learner" and user.learner_id);return {"items":[public(i) for i in entries(db,"licence",user.learner_id)]}
+    require(user.role=="learner" and user.learner_id)
+    today=now().astimezone(IST).date()
+    return {"items":[{**public(i),**licence_reminder(i.data,today=today)} for i in entries(db,"licence",user.learner_id)]}
 
 @router.get("/learners/{identifier}/progress")
 def progress(identifier:str,db:DbSession,user:Current):
     rows=select(Booking).where(Booking.learner_id==identifier)
-    if user.role not in ("owner","receptionist","instructor"):require(user.learner_id==identifier and user.role in ("learner","parent"))
+    if user.role not in ("owner","receptionist","instructor"):
+        require(identifier in child_ids(db,user) if user.role=="parent" else user.role=="learner" and user.learner_id==identifier)
     names={i.id:i.name for i in db.scalars(select(Instructor))}
     return {"items":[{**public(r),"instructor_name":names.get(r.instructor_id)} for r in db.scalars(rows.where(Booking.status=="complete").order_by(Booking.starts_at.desc()))],"practice":[public(i) for i in entries(db,"quiz",identifier)]}
 @router.get("/me/progress")
 def my_progress(db:DbSession,user:Current):
-    require(user.learner_id);return progress(user.learner_id,db,user)
+    mine=user.learner_id or next(iter(child_ids(db,user)),None)
+    require(mine);return progress(mine,db,user)
 
 QUESTIONS=[("What should you do at a stop sign?",["Slow down","Stop fully","Sound the horn"],1),("Before changing lanes, check…",["Mirrors and blind spot","Only the dashboard","Only the road ahead"],0),("An ambulance approaches with its siren on. What should you do?",["Follow it","Speed up","Give way safely"],2),("A flashing amber light means…",["Proceed with caution","Accelerate","Park immediately"],0)]
 @router.get("/quizzes/current")
@@ -241,7 +265,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
     enquiries=[e for e in db.scalars(select(Enquiry)) if e.source!="direct" and within(e)]
     costs={};income={};hours={};first={}
     for e in entries(db,"costs"):
-        if within(e):
+        if start<=entry_day(e)<=end:
             label=get(db,Vehicle,e.vehicle_id).label;costs[label]=costs.get(label,0)+e.data["amount_paise"]
     for e in pays:
         for a in e.data.get("allocations",[]):
@@ -263,10 +287,23 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
     for e in enquiries:
         row=funnel.setdefault(e.source,{"enquiries":0,"trials":0,"learners":0})
         row["enquiries"]+=1;row["trials"]+=e.stage=="trial";row["learners"]+=e.stage=="converted"
+    fines={"count":0,"total_paise":0,"unassigned":0,"by_vehicle":{}}
+    for e in entries(db,"fines"):
+        if start<=entry_day(e)<=end:
+            label=get(db,Vehicle,e.vehicle_id).label;amount=e.data["amount_paise"]
+            fines["count"]+=1;fines["total_paise"]+=amount;fines["unassigned"]+=fine_status(e)=="unassigned"
+            fines["by_vehicle"][label]=fines["by_vehicle"].get(label,0)+amount
     breakdowns={}
     for e in entries(db,"incident"):
-        if within(e):
-            label=get(db,Vehicle,e.vehicle_id).label;breakdowns[label]=breakdowns.get(label,0)+1
+        if start<=entry_day(e)<=end:
+            breakdowns[e.vehicle_id]=breakdowns.get(e.vehicle_id,0)+1
+    taught={}
+    for b in db.scalars(select(Booking).where(Booking.status=="complete")):
+        if start<=b.starts_at.astimezone(IST).date()<=end:taught[b.vehicle_id]=taught.get(b.vehicle_id,0)+1
+    breakdown_stats=sorted(({"vehicle":get(db,Vehicle,car).label,"breakdowns":n,"completed_lessons":taught.get(car,0),
+        "per_100_lessons":round(n*100/taught[car],1) if taught.get(car) else None,"repeat":n>=REPEAT_BREAKDOWNS}
+        for car,n in breakdowns.items()),key=lambda row:(-row["breakdowns"],row["vehicle"]))
+    breakdowns={row["vehicle"]:row["breakdowns"] for row in breakdown_stats}
     owed={}
     for kind,sign in (("charge",1),("payment",-1)):
         for e in entries(db,kind):
@@ -276,7 +313,7 @@ def report(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
         if due>0:
             learner=get(db,Learner,learner_id);debtors.append({"learner_id":learner_id,"name":learner.name,"phone":learner.phone,"due_paise":due})
     results=[e.data["result"] for e in first.values() if within(e) and e.data["result"]!="pending"]
-    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":-sum(v for v in owed.values() if v<0),"income_by_course":income,"vehicle_costs":costs,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"debtors":debtors}
+    return {"school_receipts_paise":fees-gov,"government_paise":gov,"outstanding_paise":sum(x["due_paise"] for x in debtors),"credit_paise":-sum(v for v in owed.values() if v<0),"income_by_course":income,"vehicle_costs":costs,"fines":fines,"instructor_minutes":hours,"enquiries":len(enquiries),"converted":sum(e.stage=="converted" for e in enquiries),"first_attempts":len(results),"first_passes":results.count("passed"),"receipts_by_method":methods,"enquiry_sources":funnel,"breakdowns":breakdowns,"breakdown_stats":breakdown_stats,"debtors":debtors}
 
 @router.get("/reports/export")
 def export(db:DbSession,user:Current,start:date|None=None,end:date|None=None):
