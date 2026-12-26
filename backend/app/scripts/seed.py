@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.settings import Settings
 from app.models import Course, Learner, User
+from app.modules.resources.seed import seed_operations
 from app.security import passwords
 
 DEFAULT_COURSES = (
@@ -54,8 +55,9 @@ def seed_catalogue(session: Session) -> None:
 
 
 def seed_demo_data(session: Session, settings: Settings) -> None:
-    """Insert default catalogue, optional admin user, and a synthetic learner."""
+    """Insert default catalogue, operational resources, optional admin, and a synthetic learner."""
     seed_catalogue(session)
+    seed_operations(session)
 
     if settings.seed_admin_email and settings.seed_admin_password:
         email = settings.seed_admin_email.strip().lower()
