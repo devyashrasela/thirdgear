@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.core.settings import Settings
 from app.db.session import get_session
 from app.main import create_app
-from app.models import Course, Learner, Revoked, User
+from app.models import Course, Enrollment, Entry, Learner, Revoked, User
 from app.scripts.seed import DEFAULT_COURSES, seed_catalogue
 from app.security import passwords
 
@@ -124,6 +124,63 @@ def login_headers(client: TestClient, email: str, password: str) -> dict[str, st
     assert res.status_code == 200
     token = res.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
+
+
+def test_last_owner_cannot_be_disabled_or_demoted():
+    db = InMemorySession()
+    owner = seed_users(db)["owner"]
+    with make_client(db) as client:
+        headers = login_headers(client, owner.email, "owner-pass-1234")
+        path = f"/api/v1/users/{owner.id}"
+        for change in ({"active": False}, {"role": "receptionist"}):
+            response = client.patch(path, headers=headers, json=change)
+            assert response.status_code == 409
+            assert response.json()["error"]["code"] == "LAST_OWNER"
+        assert owner.active and owner.role == "owner"
+        db.add(User(name="Second owner", email="second@example.test", role="owner", active=True))
+        response = client.patch(path, headers=headers, json={"active": False})
+        assert response.status_code == 200
+        assert owner.active is False
+
+
+def test_licence_course_fee_covers_government_charge():
+    db = InMemorySession()
+    owner = seed_users(db)["owner"]
+    with make_client(db) as client:
+        headers = login_headers(client, owner.email, "owner-pass-1234")
+        payload = {
+            "name": "Car + Licence",
+            "fee_paise": 50_000,
+            "vehicle_class": "car",
+            "lessons": 20,
+            "lesson_minutes": 45,
+        }
+        response = client.post("/api/v1/courses", json=payload, headers=headers)
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "COURSE_FEE_TOO_LOW"
+        response = client.post("/api/v1/courses", json={**payload, "fee_paise": 100_000}, headers=headers)
+        assert response.status_code == 201
+        path = f"/api/v1/courses/{response.json()['id']}"
+        assert client.patch(path, json={"fee_paise": 99_999}, headers=headers).status_code == 422
+
+
+def test_acknowledgement_requires_name_and_records_it_once():
+    db = InMemorySession()
+    learner = seed_users(db)["learner"]
+    enrollment = Enrollment(learner_id=learner.learner_id, course_id="sample", credits=2)
+    db.add(enrollment)
+    db.commit()
+    with make_client(db) as client:
+        headers = login_headers(client, learner.email, "learner-pass-1234")
+        path = f"/api/v1/enrollments/{enrollment.id}/acknowledge"
+        assert client.post(path, headers=headers).status_code == 422
+        assert client.post(path, headers=headers, json={"name": " "}).status_code == 422
+        assert enrollment.signed_at is None
+        for _ in range(2):
+            assert client.post(path, headers=headers, json={"name": " Aarav "}).status_code == 200
+    signatures = list(db.tables[Entry].values())
+    assert len(signatures) == 1
+    assert signatures[0].data["signed_name"] == "Aarav"
 
 
 def test_login_me_and_logout_revokes_token():

@@ -221,7 +221,26 @@ def new_user(body: Account, user: Current, db: DbSession):
 @router.patch("/users/{user_id}")
 def update_user(user_id: str, body: UserUpdate, user: Current, db: DbSession):
     require(user.role == "owner")
+    active_owners = []
+    if body.role is not None or body.active is not None:
+        active_owners = list(
+            db.scalars(
+                select(User)
+                .where(User.role == "owner", User.active == True)  # noqa: E712
+                .order_by(User.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
     target = get(db, User, user_id, True)
+    removes_owner = body.active is False or body.role not in (None, "owner")
+    require(
+        not (target.role == "owner" and target.active and removes_owner)
+        or any(owner.id != target.id for owner in active_owners),
+        409,
+        "LAST_OWNER",
+        "Keep at least one active owner.",
+    )
     if body.name is not None:
         target.name = body.name
     if body.role is not None or body.learner_id is not None:
@@ -263,6 +282,7 @@ def course_view(db, row: Course) -> dict:
 @router.post("/courses", status_code=201)
 def create_course(body: CourseCreate, user: Current, db: DbSession):
     require(user.role == "owner")
+    government_fee(body.name, body.fee_paise)
     require(
         not db.scalar(select(Course).where(Course.name == body.name)),
         409,
@@ -283,6 +303,8 @@ def update_course(course_id: str, body: CourseUpdate, user: Current, db: DbSessi
     require(user.role == "owner")
     row = get(db, Course, course_id, True)
     changes = body.model_dump(exclude_unset=True)
+    if "name" in changes or "fee_paise" in changes:
+        government_fee(changes.get("name", row.name), changes.get("fee_paise", row.fee_paise))
     if "extra_lesson_paise" in changes:
         set_extra_lesson_paise(db, row, changes.pop("extra_lesson_paise"), author=user.id)
     for field, value in changes.items():
@@ -593,6 +615,17 @@ def convert(
     return saved
 
 
+def government_fee(course_name: str, fee_paise: int) -> int:
+    government = GOVERNMENT_FEE_PAISE.get(course_name, 0)
+    require(
+        fee_paise >= government,
+        422,
+        "COURSE_FEE_TOO_LOW",
+        "The fee must cover the government charge.",
+    )
+    return government
+
+
 def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
     """Turn an enquiry into an enrollment and raise its course bill, without committing."""
     course_row = get(db, Course, row.course_id)
@@ -604,6 +637,7 @@ def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
         "LICENCE_REQUIRED",
         "A refresher learner needs an existing licence.",
     )
+    government = government_fee(course_row.name, course_row.fee_paise)
     en = Enrollment(
         enquiry_id=row.id,
         learner_id=row.learner_id,
@@ -613,7 +647,6 @@ def enrol(db, user, row, gst_rate_percent: int) -> Enrollment:
     db.add(en)
     db.flush()
     row.stage = "converted"
-    government = GOVERNMENT_FEE_PAISE.get(course_row.name, 0)
     _, cgst, sgst = included_gst(course_row.fee_paise - government, gst_rate_percent)
     db.add(
         Entry(
@@ -929,10 +962,10 @@ def enrollment_balance(identifier: str, db: DbSession, user: Current):
 
 
 @router.post("/enrollments/{identifier}/acknowledge")
-def sign(identifier: str, db: DbSession, user: Current, body: Signature | None = None):
-    en = get(db, Enrollment, identifier)
+def sign(identifier: str, db: DbSession, user: Current, body: Signature):
+    en = get(db, Enrollment, identifier, True)
     require(user.role == "learner" and en.learner_id == user.learner_id)
-    if body and not en.signed_at:
+    if not en.signed_at:
         db.add(
             Entry(
                 kind="signature",
