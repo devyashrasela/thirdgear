@@ -29,6 +29,13 @@ from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
 from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import extra_lesson_paise
 from app.scheduling import ACTIVE
+from app.parents import (
+    child_ids,
+    drop_links,
+    link_child,
+    parents_of,
+    unlink_child,
+)
 from app.schemas import (
     Account,
     AssistanceRequest,
