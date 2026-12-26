@@ -196,29 +196,18 @@ def licences(db:DbSession,user:Current):
     items=[]
     for case in entries(db,"licence"):
         learner=db.get(Learner,case.learner_id)
-<<<<<<< Updated upstream
-        # The newest course whose test is still to be passed on this licence.
+        # Offer the newest course whose vehicle class has not been passed.
         passed=passed_classes(db,case)
         enrolled=db.scalars(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()))
-        # Passed with no attempt on file: which class is unknown, so offer none.
         latest=None if case.data.get("stage")=="passed" and not passed else next((e for e in enrolled if get(db,Course,e.course_id).vehicle_class not in passed),None)
-        car=practice_vehicle_id(db,case.learner_id,get(db,Course,latest.course_id).vehicle_class) if latest else None
         mine=attempts_on(db,case)
-=======
-        mine=[a for a in attempts if a.data.get("licence_id")==case.id]
->>>>>>> Stashed changes
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
-        enrollment=(db.get(Enrollment,booked.enrollment_id) if booked and booked.enrollment_id else
-            db.scalar(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()).limit(1)))
+        enrollment=db.get(Enrollment,booked.enrollment_id) if booked and booked.enrollment_id else latest
         car=practice_vehicle_id(db,case.learner_id,get(db,Course,enrollment.course_id).vehicle_class) if enrollment else None
         items.append({**public(case),**licence_reminder(case.data,today=today),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
-<<<<<<< Updated upstream
             "test_enrollment_id":latest.id if latest else None,"attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
-=======
-            "attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
             "test_ends_at":booked.ends_at if booked else None,"test_status":booked.status if booked else None,
->>>>>>> Stashed changes
             "failed_attempts":sum(a.data["result"]=="failed" for a in mine)})
     return {"items":items}
 
@@ -287,17 +276,12 @@ def test_result(identifier:str,result:str,db:DbSession,user:Current):
     entry=get(db,Entry,identifier);require(entry.kind=="attempt",404,"NOT_FOUND","Test attempt not found.")
     # Booking, then licence: the same order as cancelling a test.
     booking=get(db,Booking,entry.data["booking_id"],True)
-<<<<<<< Updated upstream
     lock_licence(db,entry.learner_id)
     case=get(db,Entry,entry.data["licence_id"],True);entry=get(db,Entry,identifier,True)
-    # Sending the same result again, say after a timeout, changes nothing.
     if entry.data["result"]==result:return public(entry)
-    require(entry.data["result"]=="pending" and booking.status!="cancelled",409,"TEST_STATUS","This test was already graded or cancelled.")
-    require(booking.starts_at<=now(),409,"NOT_STARTED","The test has not started.")
-=======
-    require(booking.kind == "test" and booking.status in ("scheduled", "complete"), 409, "TEST_STATUS", "Resolve the booking status before recording a test result.")
-    require(booking.ends_at <= now(), 409, "TEST_NOT_ENDED", "The test has not ended yet.")
->>>>>>> Stashed changes
+    require(entry.data["result"]=="pending" and booking.kind=="test" and booking.status in ("scheduled","complete"),
+            409,"TEST_STATUS","Resolve the booking status before recording a test result.")
+    require(booking.ends_at<=now(),409,"TEST_NOT_ENDED","The test has not ended yet.")
     booking.status="complete";booking.version+=1
     case.data={**case.data,"stage":result};entry.data={**entry.data,"result":result}
     message="Congratulations! Leave a review or ask about another course." if result=="passed" else "Reception can arrange extra practice and a new test date."
