@@ -12,11 +12,11 @@ from app.modules.finance.gst import included_gst,tax_summary
 from app.modules.finance.ledger import refund_parts,settle
 from app.modules.fleet.fines import fine_status
 from app.modules.fleet.papers import REPEAT_BREAKDOWNS,entry_day
-from app.modules.licences.cases import booked_test_outside,current_case
+from app.modules.licences.cases import attempts_on,booked_test_outside,current_case,lock_licence,passed_classes
 from app.modules.licences.rules import compute_licence_dates,licence_reminder,merge_licence
 from app.modules.operational_reports.service import first_try_results,instructor_pay_report,learner_balances,running_costs
 from app.modules.scheduling.preferences import instructor_gender
-from app.modules.scheduling.service import practice_vehicle_id,require_test_date,reserve_test,search_availability
+from app.modules.scheduling.service import parse_slot_id,practice_vehicle_id,require_test_date,reserve_test,search_availability
 from app.scheduling import ACTIVE,IST,once
 from app.security import Current,get,office,require
 
@@ -193,17 +193,20 @@ def read_invoice(identifier:str,request:Request,user:Current,db:DbSession):
 @router.get("/licences")
 def licences(db:DbSession,user:Current):
     office(user);today=now().astimezone(IST).date()
-    attempts=entries(db,"attempt")
     items=[]
     for case in entries(db,"licence"):
         learner=db.get(Learner,case.learner_id)
-        latest=db.scalar(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()).limit(1))
+        # The newest course whose test is still to be passed on this licence.
+        passed=passed_classes(db,case)
+        enrolled=db.scalars(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()))
+        # Passed with no attempt on file: which class is unknown, so offer none.
+        latest=None if case.data.get("stage")=="passed" and not passed else next((e for e in enrolled if get(db,Course,e.course_id).vehicle_class not in passed),None)
         car=practice_vehicle_id(db,case.learner_id,get(db,Course,latest.course_id).vehicle_class) if latest else None
-        mine=[a for a in attempts if a.data.get("licence_id")==case.id]
+        mine=attempts_on(db,case)
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
         items.append({**public(case),**licence_reminder(case.data,today=today),"learner_name":learner.name if learner else "Learner","practice_vehicle":get(db,Vehicle,car).label if car else None,
-            "attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
+            "test_enrollment_id":latest.id if latest else None,"attempt_id":pending.id if pending else None,"test_at":booked.starts_at if booked else None,
             "failed_attempts":sum(a.data["result"]=="failed" for a in mine)})
     return {"items":items}
 
@@ -211,7 +214,7 @@ def licences(db:DbSession,user:Current):
 def set_licence(body:Licence,db:DbSession,user:Current):
     office(user);get(db,Learner,body.learner_id)
     require(body.issued_on<=now().astimezone(IST).date(),422,"INVALID_DATE","The licence issue date cannot be in the future.")
-    require(body.expires_on is None or body.expires_on>body.issued_on,422,"INVALID_DATE","Expiry must follow issue date.")
+    require(body.expires_on is None or body.expires_on>=body.issued_on+timedelta(days=30),422,"INVALID_DATE","Expiry must be at least 30 days after the issue date, when tests open.")
     dates=compute_licence_dates(body.issued_on,body.expires_on)
     row=current_case(db,body.learner_id)
     if row:
@@ -225,12 +228,20 @@ def set_licence(body:Licence,db:DbSession,user:Current):
     db.commit()
     return public(row)
 
+def require_bookable(db,case,course):
+    """One pending test at a time, and no second pass in the same vehicle class."""
+    stage=case.data.get("stage")
+    require(stage!="booked",409,"TEST_STATUS","This learner already has a booked test.")
+    passed=passed_classes(db,case)
+    require(course.vehicle_class not in passed and (stage!="passed" or passed),409,"TEST_STATUS","This learner has already passed this test.")
+
 @router.get("/licences/{identifier}/slots")
 def test_slots(identifier:str,enrollment_id:str,date:date,db:DbSession,user:Current,preference:str|None=None):
     office(user);case=get(db,Entry,identifier);en=get(db,Enrollment,enrollment_id)
     require(case.kind=="licence" and en.learner_id==case.learner_id)
-    require_test_date(case.data,date)
     course=get(db,Course,en.course_id)
+    require_bookable(db,case,course)
+    require_test_date(case.data,date)
     car=practice_vehicle_id(db,en.learner_id,course.vehicle_class)
     label=get(db,Vehicle,car).label if car else None
     gender=instructor_gender(db,en.learner_id,preference)
@@ -245,23 +256,31 @@ class Attempt(BaseModel):
 def book_test(identifier:str,body:Attempt,db:DbSession,user:Current,key:str=Header(alias="Idempotency-Key")):
     office(user)
     def work():
+        case=get(db,Entry,identifier);require(case.kind=="licence")
+        lock_licence(db,case.learner_id)
         case=get(db,Entry,identifier,True);en=get(db,Enrollment,body.enrollment_id,True)
-        require(case.kind=="licence" and en.learner_id==case.learner_id)
-        require(case.data["stage"] not in ("booked","passed"),409,"TEST_STATUS","This learner already has a booked or passed test.")
+        require(en.learner_id==case.learner_id)
         course=get(db,Course,en.course_id)
+        require_bookable(db,case,course)
+        require_test_date(case.data,parse_slot_id(body.slot_id)[0])
         row=reserve_test(db,enrollment=en,course=course,slot_id=body.slot_id,practice_car_id=practice_vehicle_id(db,en.learner_id,course.vehicle_class))
-        require_test_date(case.data,row.starts_at)
         case.data={**case.data,"stage":"booked"}
-        return public(record(db,user,"attempt",{"licence_id":case.id,"booking_id":row.id,"result":"pending"},en.learner_id))
+        return public(record(db,user,"attempt",{"licence_id":case.id,"booking_id":row.id,"result":"pending","renewal":len(case.data.get("history",[]))},en.learner_id))
     return once(db,user.id,key,["test",identifier,body.model_dump()],work)
 
 @router.patch("/attempts/{identifier}")
 def test_result(identifier:str,result:str,db:DbSession,user:Current):
-    office(user);entry=get(db,Entry,identifier,True);require(entry.kind=="attempt" and result in ("passed","failed") and entry.data["result"]=="pending")
+    office(user);require(result in ("passed","failed"),422,"INVALID_INPUT","The result is passed or failed.")
+    entry=get(db,Entry,identifier);require(entry.kind=="attempt",404,"NOT_FOUND","Test attempt not found.")
+    # Booking, then licence: the same order as cancelling a test.
     booking=get(db,Booking,entry.data["booking_id"],True)
+    lock_licence(db,entry.learner_id)
+    case=get(db,Entry,entry.data["licence_id"],True);entry=get(db,Entry,identifier,True)
+    # Sending the same result again, say after a timeout, changes nothing.
+    if entry.data["result"]==result:return public(entry)
+    require(entry.data["result"]=="pending" and booking.status!="cancelled",409,"TEST_STATUS","This test was already graded or cancelled.")
     require(booking.starts_at<=now(),409,"NOT_STARTED","The test has not started.")
     booking.status="complete";booking.version+=1
-    case=get(db,Entry,entry.data["licence_id"])
     case.data={**case.data,"stage":result};entry.data={**entry.data,"result":result}
     message="Congratulations! Leave a review or ask about another course." if result=="passed" else "Reception can arrange extra practice and a new test date."
     db.add(Notice(learner_id=entry.learner_id,dedupe="test-"+entry.id,message=message));db.commit();return public(entry)

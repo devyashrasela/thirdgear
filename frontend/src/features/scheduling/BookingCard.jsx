@@ -2,6 +2,7 @@ import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { useApi } from '../../components/useAction.jsx'
 import { formatIstDateTime } from '../../utils/format.js'
 import { SlotPicker } from './SlotPicker.jsx'
 import { dayOf } from './calendar.js'
@@ -47,6 +48,9 @@ export function BookingCard({ booking, role, run, busy, instructors, children })
   const canMove = isActive(booking) && (office || (role === 'learner' && booking.kind !== 'test' && booking.credit_cost === 0))
   const canComplete = booking.status === 'scheduled' && started && booking.kind !== 'test' && role !== 'learner'
   const toggle = (name) => setOpen(open === name ? '' : name)
+  // A driving test can only move within the dates on the learner's licence.
+  const licences = useApi(['licences'], '/licences', booking.kind === 'test' && open === 'move')
+  const testWindow = booking.kind === 'test' ? licences.data?.items.find((item) => item.learner_id === booking.learner_id)?.data : undefined
 
   function cancel() {
     const warning = booking.credit_cost
@@ -99,6 +103,8 @@ export function BookingCard({ booking, role, run, busy, instructors, children })
           action="Move here"
           start={{ day: dayOf(booking.starts_at) }}
           instructors={instructors}
+          minDate={testWindow?.eligible_on}
+          maxDate={testWindow?.expires_on}
           onPick={(slot) =>
             run({
               path: `/bookings/${booking.id}/${office && booking.status === 'needs_reassignment' ? 'reassign' : 'reschedule'}`,

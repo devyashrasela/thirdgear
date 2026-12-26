@@ -99,7 +99,7 @@ def instructor_pay_report(
 def first_try_results(db: Session, *, start: date, end: date) -> list[str]:
     """Results of first tests taken in the period, both dates included.
 
-    "First" is per learner, licence case and vehicle class, ordered by when the test was.
+    "First" is per learner, licence (each renewal counts afresh) and vehicle class, ordered by when the test was.
     Cancelled tests do not count as a try.
     """
     attempts = []
@@ -110,7 +110,7 @@ def first_try_results(db: Session, *, start: date, end: date) -> list[str]:
             continue
         car = db.get(Vehicle, booking.vehicle_id) if booking else None
         taken = booking.starts_at if booking else attempt.created_at
-        key = (attempt.learner_id, attempt.data.get("licence_id"), car.vehicle_class if car else None)
+        key = (attempt.learner_id, attempt.data.get("licence_id"), attempt.data.get("renewal", 0), car.vehicle_class if car else None)
         attempts.append((taken, attempt.created_at, attempt.id, key, attempt.data.get("result")))
 
     first: dict[tuple, tuple] = {}
