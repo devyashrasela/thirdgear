@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from shared.client.schemas import AvailabilitySlot
 from shared.workflows.confirmation import PendingConfirmation
 
 
@@ -16,6 +17,7 @@ class ConversationState(BaseModel):
     intent: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
     offered_slot_ids: list[str] = Field(default_factory=list)
+    offered_slots: dict[str, AvailabilitySlot] = Field(default_factory=dict)
     pending_confirmation: PendingConfirmation | None = None
     committed_intent_ids: set[str] = Field(default_factory=set)
 
@@ -31,3 +33,4 @@ class ConversationState(BaseModel):
             self.actor_id = actor_id
             self.clear_pending()
             self.offered_slot_ids.clear()
+            self.offered_slots.clear()

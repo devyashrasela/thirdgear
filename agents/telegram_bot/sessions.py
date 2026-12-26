@@ -1,0 +1,64 @@
+"""In-process button tokens and typed-answer state for each private chat.
+
+Telegram limits button data to 64 bytes, so buttons carry an opaque token and the
+real choice stays here, bound to the sender and an expiry. Lost on restart.
+"""
+
+import secrets
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+CHOICE_TTL_SECONDS = 600.0
+TOKEN_PREFIX = "p:"
+
+
+@dataclass
+class Choice:
+    sender: str
+    expires_at: float
+    action: str
+    data: dict[str, Any]
+
+
+@dataclass
+class ChatSession:
+    choices: dict[str, Choice] = field(default_factory=dict)
+    # Set only while the bot is waiting for a typed answer or an enquiry step.
+    flow: dict[str, Any] | None = None
+
+
+class BotSessions:
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._chats: dict[str, ChatSession] = {}
+
+    def chat(self, conversation_id: str) -> ChatSession:
+        return self._chats.setdefault(conversation_id, ChatSession())
+
+    def reset(self, conversation_id: str) -> None:
+        self._chats.pop(conversation_id, None)
+
+    def button(
+        self,
+        conversation_id: str,
+        sender: str,
+        label: str,
+        action: str,
+        **data: Any,
+    ) -> tuple[str, str]:
+        """Register a choice and return the (label, callback data) pair."""
+        chat = self.chat(conversation_id)
+        now = self._clock()
+        for stale in [t for t, c in chat.choices.items() if c.expires_at <= now]:
+            del chat.choices[stale]
+        token = TOKEN_PREFIX + secrets.token_hex(8)
+        chat.choices[token] = Choice(sender, now + CHOICE_TTL_SECONDS, action, data)
+        return label, token
+
+    def resolve(self, conversation_id: str, sender: str, token: str) -> Choice | None:
+        choice = self.chat(conversation_id).choices.get(token)
+        if choice is None or choice.sender != sender or choice.expires_at <= self._clock():
+            return None
+        return choice

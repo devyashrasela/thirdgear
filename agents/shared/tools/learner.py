@@ -5,6 +5,7 @@ from shared.client.api import ThirdGearClient
 from shared.client.schemas import (
     BillingSummary,
     EnrollmentListResponse,
+    InvoiceListResponse,
     LearnerProfile,
     LicenceStatus,
     ProgressSummary,
@@ -38,15 +39,31 @@ async def get_balance(client: ThirdGearClient, context: RequestContext) -> Billi
     return await client.get_balance(bearer_token=_require_verified(context))
 
 
+async def my_invoices(
+    client: ThirdGearClient, context: RequestContext
+) -> InvoiceListResponse:
+    """Invoices the office has issued to a verified learner."""
+    return await client.list_invoices(bearer_token=_require_verified(context))
+
+
 async def progress(client: ThirdGearClient, context: RequestContext) -> ProgressSummary:
     """Combine completed lessons and enrollment credits into a progress summary."""
     token = _require_verified(context)
     done = await client.get_progress(bearer_token=token)
     enrollments = await client.get_enrollments(bearer_token=token)
+    credits = [item.credit_summary for item in enrollments.items]
+    latest = done.practice[0].data if done.practice else None
     return ProgressSummary(
-        completed_lessons=len(done.items),
-        total_lessons=sum(item.credit_summary.total for item in enrollments.items),
+        completed_lessons=sum(item.kind == "lesson" for item in done.items),
+        total_lessons=sum(item.total for item in credits),
         latest_note=done.items[0].feedback.notes if done.items else None,
+        remaining_unreserved=sum(item.remaining_unreserved for item in credits),
+        reserved_lessons=sum(item.reserved for item in credits),
+        used_lessons=sum(item.consumed for item in credits),
+        recent_lessons=done.items[:3],
+        practice_attempts=len(done.practice),
+        latest_practice=latest,
+        test_ready=latest.ready if latest else None,
     )
 
 

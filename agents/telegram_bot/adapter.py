@@ -1,40 +1,65 @@
-"""Telegram Bot API adapter, per-conversation serialization, and button-driven UX."""
+"""Telegram Bot API adapter and dispatch of commands, buttons and free text."""
 
 import asyncio
 import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime
 from typing import Any
 
-from shared.channels.context import RequestContext
+import httpx
+from pydantic import ValidationError
+
 from shared.channels.events import DeliveryReceipt, IncomingEvent, Reply
 from shared.client.api import ThirdGearClient
 from shared.client.errors import ApiClientError
-from shared.client.schemas import AgentSessionRequest, AssistanceRequest, LicenceStatus
-from shared.tools.catalogue import format_courses_menu, format_inr, list_courses
-from shared.tools.learner import get_balance, licence_status, progress
-from shared.tools.lessons import format_ist, my_lessons
+from shared.client.schemas import AgentSessionRequest
+from shared.tools.catalogue import format_courses_menu, list_courses, school_info
+from shared.tools.leads import InvalidPhoneError, normalize_phone
 from shared.workflows.confirmation import ConfirmationError
-from shared.workflows.graph import ConversationWorkflow
+from shared.workflows.graph import ConversationWorkflow, WorkflowError
+from shared.workflows.intent import IntentRouter, keyword_intent
+from telegram_bot import enquiry_flow, lessons_flow, records_flow
+from telegram_bot.sessions import TOKEN_PREFIX, BotSessions
+from telegram_bot.turn import (
+    GUEST_MENU_CHOICES,
+    LEARNER_MENU_CHOICES,
+    Turn,
+    not_linked,
+)
 
 _PHONE_PATTERN = re.compile(r"\+?\d[\d\s-]{8,14}\d")
+_PRIVATE_COMMANDS = (
+    "/lessons",
+    "/book",
+    "/move",
+    "/cancel",
+    "/balance",
+    "/progress",
+    "/licence",
+    "/documents",
+)
+# Backend refusals whose message is meant for the person asking.
+_SHOWABLE_STATUSES = (403, 404, 409, 422, 429)
+_HELP_TEXT = (
+    "/courses - courses and fees\n"
+    "/enquire - join or ask for a trial lesson\n"
+    "/lessons - your upcoming lessons\n"
+    "/book - book a lesson\n"
+    "/move - move a lesson\n"
+    "/cancel - cancel a lesson\n"
+    "/progress - lessons done and practice test\n"
+    "/balance - bills and dues\n"
+    "/licence - licence status and dates\n"
+    "/documents - documents still needed\n"
+    "/human - ask the office to call you\n"
+    "/unlink - disconnect this Telegram account"
+)
 
 SendCallable = Callable[[str, str, list[tuple[str, str]]], Awaitable[bool]]
 
-_GUEST_MENU_CHOICES: list[tuple[str, str]] = [
-    ("View Courses", "menu:courses"),
-    ("Request Callback", "menu:human"),
-]
 
-_LEARNER_MENU_CHOICES: list[tuple[str, str]] = [
-    ("My Lessons", "menu:lessons"),
-    ("Fee Balance", "menu:balance"),
-    ("Progress", "menu:progress"),
-    ("Licence Status", "menu:licence"),
-    ("View Courses", "menu:courses"),
-    ("Unlink Account", "menu:unlink"),
-]
+class RecipientBlockedError(Exception):
+    """Raised by the send function when Telegram answers 403 for a chat."""
 
 
 class TelegramAdapter:
@@ -44,6 +69,8 @@ class TelegramAdapter:
         self._send_fn = send_fn
         self._seen_update_ids: set[int] = set()
         self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        # Chats where sending was refused because the user blocked the bot.
+        self.blocked: set[str] = set()
 
     def conversation_lock(self, conversation_id: str) -> asyncio.Lock:
         """Return per-conversation lock to serialize turns."""
@@ -67,6 +94,7 @@ class TelegramAdapter:
             if user_id is None:
                 return None
             self._seen_update_ids.add(update_id)
+            self.blocked.discard(str(chat["id"]))
             return IncomingEvent(
                 channel="telegram",
                 external_user_id=str(user_id),
@@ -99,7 +127,11 @@ class TelegramAdapter:
         """Send a Reply to a Telegram chat ID."""
         if self._send_fn is None:
             return DeliveryReceipt(event_id="local", delivered=True)
-        delivered = await self._send_fn(recipient, reply.text, reply.choices)
+        try:
+            delivered = await self._send_fn(recipient, reply.text, reply.choices)
+        except RecipientBlockedError:
+            self.blocked.add(recipient)
+            return DeliveryReceipt(event_id="telegram", delivered=False, blocked=True)
         return DeliveryReceipt(event_id="telegram", delivered=delivered)
 
     async def acknowledge(self, event: IncomingEvent) -> None:
@@ -107,58 +139,196 @@ class TelegramAdapter:
         return None
 
 
-async def _verified_context(
-    event: IncomingEvent, client: ThirdGearClient
-) -> RequestContext | None:
+async def _link_with_code(turn: Turn, code: str) -> Reply:
     try:
-        session = await client.exchange_agent_session(
-            AgentSessionRequest(external=event.external_user_id)
-        )
-    except ApiClientError as exc:
-        # Only "not linked" and "not allowed" mean a guest; anything else is a fault.
-        if exc.code == "LINK_REQUIRED" or exc.status_code == 403:
-            return None
-        raise
-    return RequestContext(
-        channel="telegram",
-        conversation_id=event.conversation_id,
-        intent_id=f"tg-{event.event_id}",
-        bearer_token=session.access_token,
-        actor_id=session.actor_id,
-    )
-
-
-def _licence_text(status: LicenceStatus) -> str:
-    if not status.items:
-        return "No licence record yet. Please ask reception."
-    case = status.items[0].data
-    lines = [f"Licence stage: {case.stage.replace('_', ' ')}"]
-    for label, value in (
-        ("Issued", case.issued_on),
-        ("Test eligible from", case.eligible_on),
-        ("Expires", case.expires_on),
-    ):
-        if value:
-            lines.append(f"• {label}: {date.fromisoformat(value):%d %b %Y}")
-    return "\n".join(lines)
-
-
-async def _link_with_code(
-    event: IncomingEvent, client: ThirdGearClient, code: str
-) -> Reply:
-    try:
-        await client.link_telegram(
-            AgentSessionRequest(external=event.external_user_id, code=code)
+        await turn.client.link_telegram(
+            AgentSessionRequest(external=turn.event.external_user_id, code=code)
         )
     except ApiClientError as exc:
         return Reply(
             text=f"Could not link your account: {exc.message}",
-            choices=_GUEST_MENU_CHOICES,
+            choices=GUEST_MENU_CHOICES,
         )
+    # A new identity must not inherit anything proposed before.
+    turn.workflow.reset_conversation(turn.event.conversation_id)
+    turn.sessions.reset(turn.event.conversation_id)
     return Reply(
         text="Your Telegram account is now linked! Choose an option below:",
-        choices=_LEARNER_MENU_CHOICES,
+        choices=LEARNER_MENU_CHOICES,
     )
+
+
+async def _unlink(turn: Turn) -> Reply:
+    context = await turn.context()
+    if context is None or context.bearer_token is None:
+        return Reply(
+            text="Your Telegram account is not currently linked.",
+            choices=GUEST_MENU_CHOICES,
+        )
+    await turn.client.unlink_channel("telegram", bearer_token=context.bearer_token)
+    turn.workflow.reset_conversation(turn.event.conversation_id)
+    turn.sessions.reset(turn.event.conversation_id)
+    return Reply(text="Your Telegram account has been unlinked.", choices=GUEST_MENU_CHOICES)
+
+
+async def _confirm(turn: Turn, token: str) -> Reply:
+    context = await turn.context()
+    if context is None:
+        return not_linked()
+    try:
+        result = await turn.workflow.confirm_and_execute(turn.client, context, token=token)
+    except ConfirmationError as exc:
+        return Reply(text=str(exc), choices=LEARNER_MENU_CHOICES)
+    except (ApiClientError, httpx.HTTPError, ValidationError) as exc:
+        if isinstance(exc, ApiClientError) and exc.status_code < 500:
+            turn.workflow.discard_pending(turn.event.conversation_id)
+            return Reply(text=exc.message, choices=LEARNER_MENU_CHOICES)
+        # The pending action keeps its key, so pressing again cannot write twice.
+        return Reply(
+            text=(
+                "I could not confirm that yet. Press the button to try again, "
+                "or check My Lessons."
+            ),
+            choices=[("Try again", token), ("My Lessons", "menu:lessons")],
+        )
+    return Reply(text=result.text, choices=LEARNER_MENU_CHOICES)
+
+
+async def _start(turn: Turn) -> Reply:
+    if await turn.context() is not None:
+        return Reply(
+            text="Welcome back to ThirdGear Driving School. What would you like to check?",
+            choices=LEARNER_MENU_CHOICES,
+        )
+    return Reply(
+        text=(
+            "Welcome to ThirdGear Driving School.\n"
+            "Tap a button below. To link your learner account, sign in to the web portal, "
+            "choose 'Connect Telegram'."
+        ),
+        choices=GUEST_MENU_CHOICES,
+    )
+
+
+async def _command(turn: Turn, command: str, parts: list[str]) -> Reply:
+    if command == "/start" and len(parts) >= 2:
+        reply = await _link_with_code(turn, parts[1])
+        # An old or reused link must not show an error to someone already linked.
+        linked = reply.choices == LEARNER_MENU_CHOICES
+        if linked or await turn.context() is None:
+            return reply
+    if command == "/start":
+        return await _start(turn)
+    if command == "/help":
+        reply = await _start(turn)
+        return Reply(text=_HELP_TEXT, choices=reply.choices)
+    if command == "/link":
+        if len(parts) < 2:
+            return Reply(
+                text="Choose 'Connect Telegram' in the web portal.",
+                choices=GUEST_MENU_CHOICES,
+            )
+        return await _link_with_code(turn, parts[1])
+    if command == "/unlink":
+        return await _unlink(turn)
+    if command == "/human":
+        return await enquiry_flow.start_callback(turn)
+    if command == "/enquire":
+        return await enquiry_flow.start_enquiry(turn)
+
+    if command in ("/courses", "/school"):
+        if command == "/courses":
+            courses = await list_courses(turn.client)
+            text = f"Available courses:\n{format_courses_menu(courses)}"
+        else:
+            school = await school_info(turn.client)
+            text = "\n".join(
+                x for x in (school.name, school.address or school.city, school.hours) if x
+            )
+        linked = await turn.context() is not None
+        return Reply(text=text, choices=LEARNER_MENU_CHOICES if linked else GUEST_MENU_CHOICES)
+
+    if command in _PRIVATE_COMMANDS:
+        context = await turn.context()
+        if context is None:
+            return not_linked()
+        if command == "/lessons":
+            return await lessons_flow.show_lessons(turn, context)
+        if command == "/book":
+            return await lessons_flow.start_booking(turn, context)
+        if command in ("/move", "/cancel"):
+            return await lessons_flow.choose_lesson(turn, context, command.removeprefix("/"))
+        return await records_flow.answer(turn, context, command)
+
+    return Reply(
+        text="Choose an option below or send /help to see what I can do:",
+        choices=GUEST_MENU_CHOICES,
+    )
+
+
+async def _button(turn: Turn, token: str) -> Reply:
+    if token.startswith("menu:"):
+        turn.chat.flow = None
+        turn.workflow.discard_pending(turn.event.conversation_id)
+        return await _command(turn, f"/{token.removeprefix('menu:')}", [])
+    if token.startswith("confirm:"):
+        return await _confirm(turn, token)
+
+    choice = None
+    if token.startswith(TOKEN_PREFIX):
+        choice = turn.sessions.resolve(
+            turn.event.conversation_id, turn.event.external_user_id, token
+        )
+    if choice is None:
+        return Reply(
+            text="That button has expired. Send /start to see the menu again.",
+            choices=GUEST_MENU_CHOICES,
+        )
+    if choice.action == "abort":
+        turn.workflow.discard_pending(turn.event.conversation_id)
+        turn.sessions.reset(turn.event.conversation_id)
+        reply = await _start(turn)
+        return Reply(text="Okay, nothing was changed.", choices=reply.choices)
+    if choice.action == "enquiry":
+        return await enquiry_flow.on_option(turn, choice.data)
+    if choice.action == "callback":
+        return await enquiry_flow.send_callback(turn, choice.data["phone"])
+
+    context = await turn.context()
+    if context is None:
+        return not_linked()
+    return await lessons_flow.handle_choice(turn, context, choice.action, choice.data)
+
+
+async def _text(turn: Turn, text: str, router: IntentRouter | None) -> Reply:
+    parts = text.split()
+    if parts and parts[0].startswith("/"):
+        turn.chat.flow = None
+        turn.workflow.discard_pending(turn.event.conversation_id)
+        # Commands may arrive as /book@BotName.
+        return await _command(turn, parts[0].lower().split("@")[0], parts)
+    flow = turn.chat.flow
+    if flow is not None and flow["step"] == "callback" and not any(c.isdigit() for c in text):
+        turn.chat.flow = None  # They asked something else instead of sending a number.
+    if turn.chat.flow is not None:
+        return await enquiry_flow.on_text(turn, text)
+    if _PHONE_PATTERN.fullmatch(text):
+        try:
+            return enquiry_flow.offer_callback(turn, normalize_phone(text))
+        except InvalidPhoneError:
+            pass
+
+    intent = "unknown"
+    if text:
+        intent = await router.select(text) if router else keyword_intent(text)
+    if intent == "unlink":
+        # Free text never disconnects an account by itself.
+        return Reply(
+            text="Do you want to disconnect this Telegram account?",
+            choices=[("Unlink Account", "menu:unlink"), turn.button("No", "abort")],
+        )
+    command = {"unknown": "", "enquiry": "/enquire"}.get(intent, f"/{intent}")
+    return await _command(turn, command, [])
 
 
 async def handle_telegram_event(
@@ -166,160 +336,21 @@ async def handle_telegram_event(
     client: ThirdGearClient,
     *,
     workflow: ConversationWorkflow | None = None,
+    sessions: BotSessions | None = None,
+    router: IntentRouter | None = None,
 ) -> Reply:
-    """Handle Telegram deep links, button callbacks, and commands."""
-    command = ""
-    parts: list[str] = []
+    """Answer one private update.
 
-    if event.action_token:
-        if event.action_token.startswith("menu:"):
-            command = f"/{event.action_token.removeprefix('menu:')}"
-        elif workflow is not None:
-            ctx = await _verified_context(event, client)
-            if ctx is None:
-                return Reply(
-                    text="Please choose 'Connect Telegram' in the web portal first.",
-                    choices=_GUEST_MENU_CHOICES,
-                )
-            try:
-                res = await workflow.confirm_and_execute(
-                    client, ctx, token=event.action_token
-                )
-                return Reply(text=res.text, choices=_LEARNER_MENU_CHOICES)
-            except ConfirmationError as exc:
-                return Reply(text=str(exc), choices=_LEARNER_MENU_CHOICES)
-    else:
-        parts = event.text.split()
-        command = parts[0].lower() if parts else ""
-
-    if not event.action_token and _PHONE_PATTERN.fullmatch(event.text):
-        await client.request_assistance(
-            AssistanceRequest(contact=event.text, reason="Callback requested on Telegram"),
-            idempotency_key=f"tg-{event.event_id}",
-        )
-        return Reply(
-            text="Thank you. Our office will call you back on that number.",
-            choices=_GUEST_MENU_CHOICES,
-        )
-
-    if command == "/start" and len(parts) >= 2:
-        reply = await _link_with_code(event, client, parts[1])
-        # An old or reused link must not show an error to someone already linked.
-        linked = reply.choices == _LEARNER_MENU_CHOICES
-        if linked or await _verified_context(event, client) is None:
-            return reply
-
-    if command in ("/start", "/help"):
-        ctx = await _verified_context(event, client)
-        if ctx is not None:
-            return Reply(
-                text="Welcome back to ThirdGear Driving School. What would you like to check?",
-                choices=_LEARNER_MENU_CHOICES,
-            )
-        return Reply(
-            text=(
-                "Welcome to ThirdGear Driving School.\n"
-                "Tap a button below. To link your learner account, sign in to the web portal, "
-                "choose 'Connect Telegram'."
-            ),
-            choices=_GUEST_MENU_CHOICES,
-        )
-
-    if command == "/courses":
-        courses = await list_courses(client)
-        ctx = await _verified_context(event, client)
-        return Reply(
-            text=f"Available courses:\n{format_courses_menu(courses)}",
-            choices=_LEARNER_MENU_CHOICES if ctx else _GUEST_MENU_CHOICES,
-        )
-
-    if command == "/link":
-        if len(parts) < 2:
-            return Reply(
-                text="Choose 'Connect Telegram' in the web portal.",
-                choices=_GUEST_MENU_CHOICES,
-            )
-        return await _link_with_code(event, client, parts[1])
-
-    if command == "/unlink":
-        ctx = await _verified_context(event, client)
-        if ctx is None or ctx.bearer_token is None:
-            return Reply(
-                text="Your Telegram account is not currently linked.",
-                choices=_GUEST_MENU_CHOICES,
-            )
-        await client.unlink_channel("telegram", bearer_token=ctx.bearer_token)
-        if workflow is not None:
-            workflow.reset_conversation(event.conversation_id)
-        return Reply(
-            text="Your Telegram account has been unlinked.",
-            choices=_GUEST_MENU_CHOICES,
-        )
-
-    if command == "/human":
-        return Reply(
-            text="Reply with your phone number if you agree to our office calling you back.",
-            choices=_GUEST_MENU_CHOICES,
-        )
-
-    if command in ("/balance", "/lessons", "/progress", "/licence"):
-        ctx = await _verified_context(event, client)
-        if ctx is None:
-            return Reply(
-                text=(
-                    "Your account is not linked yet. Choose 'Connect Telegram' in the web portal."
-                ),
-                choices=_GUEST_MENU_CHOICES,
-            )
-
-        if command == "/balance":
-            summary = await get_balance(client, ctx)
-            return Reply(
-                text=(
-                    f"Fee summary:\n"
-                    f"• Total: {format_inr(summary.charged_paise)}\n"
-                    f"• Paid: {format_inr(summary.paid_paise)}\n"
-                    f"• Due: {format_inr(summary.due_paise)}"
-                ),
-                choices=_LEARNER_MENU_CHOICES,
-            )
-
-        if command == "/lessons":
-            bookings = await my_lessons(client, ctx)
-            upcoming = sorted(
-                (
-                    b
-                    for b in bookings.items
-                    if b.status in ("scheduled", "in_progress", "needs_reassignment")
-                    and b.ends_at > datetime.now(UTC)
-                ),
-                key=lambda b: b.starts_at,
-            )
-            if not upcoming:
-                return Reply(text="You have no upcoming lessons.", choices=_LEARNER_MENU_CHOICES)
-            lines = [
-                f"• {format_ist(b.starts_at)} ({b.status.replace('_', ' ')})" for b in upcoming[:10]
-            ]
-            return Reply(
-                text="Your lessons:\n" + "\n".join(lines),
-                choices=_LEARNER_MENU_CHOICES,
-            )
-
-        if command == "/progress":
-            prog = await progress(client, ctx)
-            note = f"\nInstructor note: {prog.latest_note}" if prog.latest_note else ""
-            return Reply(
-                text=f"Progress: {prog.completed_lessons}/{prog.total_lessons} lessons.{note}",
-                choices=_LEARNER_MENU_CHOICES,
-            )
-
-        if command == "/licence":
-            return Reply(
-                text=_licence_text(await licence_status(client, ctx)),
-                choices=_LEARNER_MENU_CHOICES,
-            )
-
-    return Reply(
-        text="Choose an option below or send /courses to browse our courses:",
-        choices=_GUEST_MENU_CHOICES,
-    )
+    Pass the same workflow and sessions on every call; multi-step flows live in them.
+    """
+    turn = Turn(event, client, workflow or ConversationWorkflow(), sessions or BotSessions())
+    try:
+        if event.action_token:
+            return await _button(turn, event.action_token)
+        return await _text(turn, event.text, router)
+    except WorkflowError as exc:
+        return Reply(text=str(exc), choices=LEARNER_MENU_CHOICES)
+    except ApiClientError as exc:
+        if exc.status_code not in _SHOWABLE_STATUSES:
+            raise
+        return Reply(text=exc.message, choices=LEARNER_MENU_CHOICES)
