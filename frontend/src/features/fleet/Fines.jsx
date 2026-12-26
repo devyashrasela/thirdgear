@@ -6,17 +6,18 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useApi } from '../../components/useAction.jsx'
-import { formatInr, formatIstDateTime, istDate } from '../../utils/format.js'
+import { formatInr, formatIstDateTime, istClock, istDate } from '../../utils/format.js'
 
 const STATUS = { unassigned: 'Unassigned', confirmed: 'Confirmed', disputed: 'Disputed', resolved: 'Resolved' }
 
 // Driver values are "learner:<id>" or "instructor:<id>".
-function FineReview({ fine, learners, instructors, run, busy }) {
+function FineReview({ fine, learners, instructors, run, busy, onSaved }) {
   const lesson = fine.booking
   const current = fine.learner_id
     ? `learner:${fine.learner_id}`
     : fine.instructor_id ? `instructor:${fine.instructor_id}` : ''
-  const [driver, setDriver] = useState(current || (lesson ? `learner:${lesson.learner_id}` : ''))
+  // Never pre-filled from the lesson: a booked learner is not assumed to have driven.
+  const [driver, setDriver] = useState(current)
   const [note, setNote] = useState(fine.data.review_note ?? '')
 
   function save(status) {
@@ -28,12 +29,12 @@ function FineReview({ fine, learners, instructors, run, busy }) {
       body: {
         status,
         note: note.trim() || null,
-        ...(status !== 'unassigned' && id && {
-          [`confirmed_${kind}_id`]: id,
-          confirmed_booking_id: onLesson ? lesson.id : null,
-        }),
+        ...(status !== 'unassigned' && (id
+          ? { [`confirmed_${kind}_id`]: id, confirmed_booking_id: onLesson ? lesson.id : null }
+          : { confirmed_learner_id: null, confirmed_instructor_id: null })),
       },
       done: `Fine marked ${STATUS[status].toLowerCase()}.`,
+      then: onSaved,
     })
   }
 
@@ -57,13 +58,13 @@ function FineReview({ fine, learners, instructors, run, busy }) {
 
 export function Fines({ id, run, busy }) {
   const fines = useApi(['fines', id], `/vehicles/${id}/fines`)
-  const learners = useApi(['learners'], '/learners')
-  const instructors = useApi(['instructors'], '/instructors')
   const [note, setNote] = useState('')
   const [amount, setAmount] = useState('')
   const [offenceDate, setOffenceDate] = useState('')
   const [offenceTime, setOffenceTime] = useState('')
   const [reviewing, setReviewing] = useState('')
+  const learners = useApi(['learners'], '/learners', Boolean(reviewing))
+  const instructors = useApi(['instructors'], '/instructors', Boolean(reviewing))
   const people = [learners, instructors]
 
   return (
@@ -80,14 +81,15 @@ export function Fines({ id, run, busy }) {
           })
         }}
       >
-        <label className="field"><span>Offence</span><input required maxLength={250} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <label className="field"><span>Amount (INR)</span><input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+        <label className="field"><span>Offence</span><input required maxLength={250} pattern=".*\S.*" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        <label className="field"><span>Amount (INR)</span><input required type="number" min="0.01" max="1000000" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
         <CalendarField label="Date of offence" required max={istDate()} value={offenceDate} onChange={setOffenceDate} />
-        <label className="field"><span>Time of offence (IST)</span><input required type="time" value={offenceTime} onChange={(e) => setOffenceTime(e.target.value)} /></label>
+        <label className="field"><span>Time of offence (IST)</span><input required type="time" max={offenceDate === istDate() ? istClock() : undefined} value={offenceTime} onChange={(e) => setOffenceTime(e.target.value)} /></label>
         <Button type="submit" variant="primary" disabled={busy}>Trace fine</Button>
       </form>
       {fines.isPending && <Feedback title="Loading fines…" busy />}
       {fines.isError && <Feedback title="Couldn’t load fines" action="Try again" onAction={() => fines.refetch()}>{fines.error.message}</Feedback>}
+      {fines.data?.items.length === 0 && <p className="attention-action">No fines recorded.</p>}
       {(fines.data?.items ?? []).map((f) => (
         <div className="booking" key={f.id}>
           <p>{f.data.note} · <strong>{formatInr(f.data.amount_paise)}</strong>{f.data.occurred_at && ` · ${formatIstDateTime(f.data.occurred_at)}`}</p>
@@ -107,7 +109,7 @@ export function Fines({ id, run, busy }) {
           ) : people.some((q) => q.isPending) ? (
             <Feedback title="Loading drivers…" busy />
           ) : (
-            <FineReview fine={f} learners={learners.data.items} instructors={instructors.data.items} run={run} busy={busy} />
+            <FineReview fine={f} learners={learners.data.items} instructors={instructors.data.items} run={run} busy={busy} onSaved={() => setReviewing('')} />
           )}
         </div>
       ))}

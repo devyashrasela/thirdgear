@@ -2,33 +2,35 @@ import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
-import { useAction } from '../../components/useAction.jsx'
 
-function VehicleForm({ car, onClose }) {
+function VehicleForm({ car, onClose, run, busy }) {
   const [label, setLabel] = useState(car?.label ?? '')
   const [vehicleClass, setVehicleClass] = useState(car?.vehicle_class ?? 'car')
   // Only sent when picked here, so an old form cannot undo a breakdown or repair.
   const [status, setStatus] = useState(null)
   const [insurance, setInsurance] = useState('')
   const [service, setService] = useState('')
-  const action = useAction()
   const openIncident = Boolean(car?.open_incident_id)
 
   function save(e) {
     e.preventDefault()
     const details = { label: label.trim(), vehicle_class: vehicleClass }
     if (car) {
-      action.run({
+      // While a breakdown is open, status is changed by marking it repaired.
+      const body = openIncident || !status ? details : { ...details, status }
+      const offRoad = body.status && body.status !== 'available' && body.status !== car.status
+      if ((offRoad || vehicleClass !== car.vehicle_class)
+        && !window.confirm('Lessons booked in this vehicle will be flagged for reassignment. Continue?')) return
+      run({
         path: `/vehicles/${car.id}`,
         method: 'PATCH',
-        // While a breakdown is open, status is changed by marking it repaired.
-        body: openIncident || !status ? details : { ...details, status },
+        body,
         done: 'Vehicle saved.',
         then: () => setStatus(null),
       })
       return
     }
-    action.run({
+    run({
       path: '/vehicles',
       body: { ...details, insurance_due: insurance || null, service_due: service || null },
       done: `${details.label} added.`,
@@ -43,7 +45,6 @@ function VehicleForm({ car, onClose }) {
   return (
     <Panel title={car ? `Edit ${car.label}` : 'Add vehicle'} actions={<Button onClick={onClose}>Close</Button>}>
       <form className="stack-form" onSubmit={save}>
-        {action.notices}
         <label className="field">
           <span>Name or registration number</span>
           <input required maxLength={250} pattern=".*\S.*" value={label} onChange={(e) => setLabel(e.target.value)} />
@@ -65,7 +66,7 @@ function VehicleForm({ car, onClose }) {
                 <option value="inactive">Inactive</option>
               </select>
             </label>
-            <p><small>{openIncident ? 'A breakdown is open. Use Mark repaired to change the status.' : 'Changing type or status here does not move booked lessons. For a breakdown, use Report breakdown.'}</small></p>
+            <p><small>{openIncident ? 'A breakdown is open. Use Mark repaired to change the status.' : 'Changing the type, or taking the vehicle out of service, flags its booked lessons for reassignment. For a breakdown, use Report breakdown to move them.'}</small></p>
           </>
         ) : (
           <>
@@ -73,15 +74,15 @@ function VehicleForm({ car, onClose }) {
             <CalendarField label="Next service due (optional)" value={service} onChange={setService} />
           </>
         )}
-        <Button type="submit" variant="primary" disabled={action.busy}>
-          {action.busy ? 'Saving…' : car ? 'Save changes' : 'Add vehicle'}
+        <Button type="submit" variant="primary" disabled={busy}>
+          {busy ? 'Saving…' : car ? 'Save changes' : 'Add vehicle'}
         </Button>
       </form>
     </Panel>
   )
 }
 
-export function VehicleEditor({ car }) {
+export function VehicleEditor({ car, run, busy }) {
   // null: closed, 'new': adding, otherwise the id of the vehicle being edited.
   const [open, setOpen] = useState(null)
   const editing = car && open === car.id
@@ -92,8 +93,8 @@ export function VehicleEditor({ car }) {
         <Button variant="primary" onClick={() => setOpen('new')}>Add vehicle</Button>
         {car && <Button onClick={() => setOpen(car.id)}>Edit {car.label}</Button>}
       </div>
-      {open === 'new' && <VehicleForm key="new" onClose={() => setOpen(null)} />}
-      {editing && <VehicleForm key={car.id} car={car} onClose={() => setOpen(null)} />}
+      {open === 'new' && <VehicleForm key="new" run={run} busy={busy} onClose={() => setOpen(null)} />}
+      {editing && <VehicleForm key={car.id} car={car} run={run} busy={busy} onClose={() => setOpen(null)} />}
     </div>
   )
 }
