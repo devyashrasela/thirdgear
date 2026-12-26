@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
-import { Panel } from '../../components/Panel.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 import { formatIstDate, istDate } from '../../utils/format.js'
 
@@ -55,14 +54,6 @@ export function InstructorForm({ instructor, onSaved, onClose }) {
   const [id, setId] = useState(instructor?.id)
   const [problem, setProblem] = useState('')
   const action = useAction()
-  const editing = Boolean(instructor)
-
-  useEffect(() => {
-    if (!editing) return
-    const panel = document.getElementById('instructor-form')
-    panel?.scrollIntoView({ block: 'nearest' })
-    panel?.focus({ preventScroll: true })
-  }, [editing])
 
   const setShift = (index, field, value) =>
     setShifts((rows) => rows.map((row, i) => (i === index ? { ...row, [field]: value } : row)))
@@ -90,12 +81,9 @@ export function InstructorForm({ instructor, onSaved, onClose }) {
   }
 
   return (
-    <Panel
-      id="instructor-form"
-      title={id ? `Edit ${instructor?.name ?? name}` : 'Add instructor'}
-      description="Working hours are in IST and apply every day. Lessons run 06:00 to 20:00."
-      actions={id && <Button onClick={onClose}>Add new</Button>}
-    >
+    <>
+      <p>Working hours are in IST and apply every day. Lessons run 06:00 to 20:00.</p>
+      {id && <Button onClick={onClose}>Add new instructor</Button>}
       <form className="stack-form" onSubmit={save}>
         {action.notices}
         {problem && <p className="form-error" role="alert">{problem}</p>}
@@ -142,6 +130,6 @@ export function InstructorForm({ instructor, onSaved, onClose }) {
         </Button>
       </form>
       {id && <Leave instructorId={id} name={name} />}
-    </Panel>
+    </>
   )
 }
