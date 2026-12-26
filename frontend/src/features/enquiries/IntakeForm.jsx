@@ -9,9 +9,10 @@ import { useIntentKey } from '../../components/useIntentKey.js'
 import { istDate } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 import { ACCEPTED, DOCUMENTS, uploadDocument } from '../documents/upload.js'
+import { EMPTY_PREFERENCES, PreferenceFields, preferenceProblem } from '../scheduling/PreferenceFields.jsx'
 
 const EMPTY = {
-  name: '', phone: '', courseId: '', source: 'walk-in', pickup: '', pickupTime: '',
+  name: '', phone: '', courseId: '', source: 'walk-in', pickup: '', preferences: null,
   hasLearnerLicence: false, learnerLicence: '', drivingLicence: false, notes: '', consent: false,
 }
 
@@ -23,6 +24,7 @@ const FIELD_MESSAGES = {
   notes: 'Keep notes to 1,000 characters or fewer.',
   learner_licence_issued_on: 'Choose a valid learner’s licence issue date.',
   consent: 'Confirm that the learner consented to contact.',
+  preferences: 'Check the lesson days and times.',
 }
 
 function errorText(error) {
@@ -83,15 +85,16 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
     event.preventDefault()
     if (!courseId) return setError(FIELD_MESSAGES.course_id)
     if (form.hasLearnerLicence && !form.learnerLicence) return setError('Enter the date the learner’s licence was issued.')
-    const notes = [form.pickupTime.trim() && `Preferred time: ${form.pickupTime.trim()}`, form.notes.trim()]
-      .filter(Boolean)
-      .join('\n')
+    const found = form.preferences && preferenceProblem(form.preferences)
+    if (found) return setError(found)
     save.mutate({
       name: form.name.trim(),
       phone: `+91${form.phone}`,
       course_id: courseId,
       pickup: form.pickup.trim(),
-      notes,
+      notes: form.notes.trim(),
+      // Left out when untouched, so a returning caller keeps what is on file.
+      preferences: form.preferences,
       source: form.source,
       licence_holder: refresher && form.drivingLicence,
       learner_licence_issued_on: form.hasLearnerLicence ? form.learnerLicence : null,
@@ -127,10 +130,7 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
         <span>Where to pick them up</span>
         <input maxLength={250} value={form.pickup} onChange={typed('pickup')} placeholder="Kothrud, Pune" />
       </label>
-      <label className="field">
-        <span>When to pick them up</span>
-        <input maxLength={100} value={form.pickupTime} onChange={typed('pickupTime')} placeholder="Weekdays at 7 AM" />
-      </label>
+      <PreferenceFields value={form.preferences ?? { ...EMPTY_PREFERENCES, auto_schedule: true }} onChange={set('preferences')} />
       <SearchSelect label="Source" value={form.source} onChange={set('source')}>
         <option value="walk-in">Walk-in</option>
         <option value="phone">Phone</option>
@@ -146,7 +146,7 @@ export function IntakeForm({ courses, submitLabel, onSaved }) {
       ))}
       <label className="field">
         <span>Notes</span>
-        <textarea rows={2} maxLength={800} value={form.notes} onChange={typed('notes')} />
+        <textarea rows={2} maxLength={1000} value={form.notes} onChange={typed('notes')} />
       </label>
       <label className="checkbox-field">
         <input type="checkbox" required checked={form.consent} onChange={ticked('consent')} />

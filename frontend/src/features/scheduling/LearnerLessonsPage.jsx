@@ -8,9 +8,11 @@ import { Panel } from '../../components/Panel.jsx'
 import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
-import { formatInr, formatIstDate, formatIstDateTime, formatIstTime } from '../../utils/format.js'
+import { formatInr, formatIstDate, formatIstDateTime, formatIstTime, istDate } from '../../utils/format.js'
 import { BookingCard, isActive } from './BookingCard.jsx'
+import { Calendar } from './Calendar.jsx'
 import { SlotPicker } from './SlotPicker.jsx'
+import { dayOf } from './calendar.js'
 import './lessons.css'
 
 const KIND = { lesson: 'Lesson', extra: 'Extra lesson', trial: 'Trial lesson', test: 'Driving test' }
@@ -95,6 +97,9 @@ export default function LearnerLessonsPage() {
   const booking = params.has('book')
   const setBooking = (open) => setParams(open ? { book: '1' } : {}, { replace: true })
   const [openId, setOpenId] = useState('')
+  const [day, setDay] = useState('')
+  const [view, setView] = useState('week')
+  const [calendarId, setCalendarId] = useState('')
 
   if (schedule.isPending || enrollments.isPending) return <PageLoading />
   if (schedule.isError) return <Feedback title="Couldn’t load your lessons" action="Try again" onAction={() => schedule.refetch()}>{schedule.error.message}</Feedback>
@@ -104,6 +109,9 @@ export default function LearnerLessonsPage() {
   const upcoming = schedule.data.items.filter(isActive)
   const past = schedule.data.items.filter((b) => !isActive(b)).reverse()
   const opened = past.find((b) => b.id === openId)
+  const selected = schedule.data.items.find((b) => b.id === calendarId)
+  // Opens on the week of the next lesson.
+  const shownDay = day || (upcoming[0] ? dayOf(upcoming[0].starts_at) : istDate())
   // With no lessons left every booking is an extra one.
   const extra = Boolean(current) && (wantsExtra || current.remaining <= 0)
   const fee = current && formatInr(current.extra_lesson_paise)
@@ -120,7 +128,7 @@ export default function LearnerLessonsPage() {
           <CalendarPlus size={16} aria-hidden="true" /> Book a lesson
         </Button>
       </div>
-      {!booking && action.notices}
+      {!booking && !selected && action.notices}
 
       {courses.length > 0 && (
         <section className="course-grid" aria-label="Course progress">
@@ -128,11 +136,21 @@ export default function LearnerLessonsPage() {
         </section>
       )}
 
+      <Calendar
+        day={shownDay}
+        onDay={setDay}
+        view={view}
+        onView={setView}
+        items={schedule.data.items}
+        role="learner"
+        onOpen={(b) => setCalendarId(b.id)}
+      />
+
       <div className="lessons-columns">
+        <Panel title="Next lesson" description={`${upcoming.length} upcoming`}>
+          <NextLesson booking={upcoming[0]} />
+        </Panel>
         <div className="column">
-          <Panel title="Next lesson">
-            <NextLesson booking={upcoming[0]} />
-          </Panel>
           <Panel title="Messages" description="Reminders and changes">
             {messages.length ? (
               <ul className="message-list">
@@ -144,13 +162,6 @@ export default function LearnerLessonsPage() {
                 ))}
               </ul>
             ) : <Feedback title="No messages" />}
-          </Panel>
-        </div>
-        <div className="column">
-          <Panel title="Upcoming lessons" description={`${upcoming.length} booked`}>
-            {upcoming.length
-              ? upcoming.map((b) => <BookingCard key={b.id} booking={b} role="learner" run={action.run} busy={action.busy} />)
-              : <Feedback title="Nothing booked yet" />}
           </Panel>
         </div>
       </div>
@@ -175,6 +186,26 @@ export default function LearnerLessonsPage() {
         </Panel>
         {opened && <LessonDetail booking={opened} onClose={() => setOpenId('')} />}
       </div>
+
+      <SidePanel open={Boolean(selected)} title="Your lesson" onClose={() => setCalendarId('')}>
+        {selected && action.notices}
+        {selected && (
+          <BookingCard
+            key={selected.id}
+            booking={selected}
+            role="learner"
+            busy={action.busy}
+            run={(write) => action.run({
+              ...write,
+              then: (result) => {
+                write.then?.(result)
+                setCalendarId('')
+                if (result?.starts_at) setDay(dayOf(result.starts_at))
+              },
+            })}
+          />
+        )}
+      </SidePanel>
 
       <SidePanel open={booking} title="Book a lesson" subtitle="Only free times are shown" onClose={() => setBooking(false)}>
         {booking && action.notices}

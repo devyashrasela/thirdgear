@@ -5,7 +5,7 @@ from datetime import timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Entry, User, now
+from app.models import Booking, Entry, Instructor, User, now
 
 KIND = "staff_alert"
 SHOWN_FOR = timedelta(days=14)
@@ -34,6 +34,22 @@ def alert(
     for user_id in dict.fromkeys(user_ids):
         if user_id in told:
             continue
+        tell(db, user_id, dedupe=dedupe, message=message, vehicle_id=vehicle_id, author=author)
+        added += 1
+    return added
+
+
+def tell(
+    db: Session,
+    user_id: str | None,
+    *,
+    dedupe: str,
+    message: str,
+    vehicle_id: str | None = None,
+    author: str = "system",
+) -> None:
+    """Tell one user something that can only happen once. No login means nobody to tell."""
+    if user_id:
         db.add(
             Entry(
                 kind=KIND,
@@ -42,8 +58,19 @@ def alert(
                 data={"to": user_id, "dedupe": dedupe, "message": message},
             )
         )
-        added += 1
-    return added
+
+
+def booking_changed(db: Session, row: Booking, message: str, *, by=None, also: str | None = None):
+    """Tell the lesson's instructor, one it was taken from, and the office.
+
+    Whoever made the change is left out, and the office only hears of changes made
+    by others. No learner details are included, as these are emailed.
+    """
+    told = {t.user_id for i in (row.instructor_id, also) if i and (t := db.get(Instructor, i))}
+    if by is not None and by.role not in ("owner", "receptionist"):
+        told |= set(office_ids(db))
+    for user_id in told - {None, by.id if by is not None else None}:
+        tell(db, user_id, dedupe=f"booking:{row.id}:{row.version}", message=message)
 
 
 def alerts_for(db: Session, user_id: str) -> list[dict[str, object]]:
