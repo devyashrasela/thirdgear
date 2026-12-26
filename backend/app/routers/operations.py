@@ -58,7 +58,8 @@ from app.modules.resources.schemas import (
 )
 from app.modules.scheduling.auto import (
     SchedulerSettings,
-    book_new_learner,
+    book_learner,
+    email_queued,
     get_scheduler_settings,
     recent_runs,
     run_schedule,
@@ -188,9 +189,9 @@ def update_learner_preferences(
     office(user)
     saved = save_preferences(db, learner_id, body, author=user.id)
     db.commit()
-    if body.auto_schedule:
-        background.add_task(book_new_learner, request.app, learner_id)
-    return {"preferences": saved}
+    schedule = book_learner(db, learner_id)
+    background.add_task(email_queued, request.app)
+    return {"preferences": saved, "schedule": schedule}
 
 
 @router.get("/me/preferences", operation_id="getMyPreferences")
@@ -210,9 +211,9 @@ def update_my_preferences(
     require(user.role == "learner" and user.learner_id)
     saved = save_preferences(db, user.learner_id, body, author=user.id)
     db.commit()
-    if body.auto_schedule:
-        background.add_task(book_new_learner, request.app, user.learner_id)
-    return {"preferences": saved}
+    schedule = book_learner(db, user.learner_id)
+    background.add_task(email_queued, request.app)
+    return {"preferences": saved, "schedule": schedule}
 
 
 @router.get("/schedule")

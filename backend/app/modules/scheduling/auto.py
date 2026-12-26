@@ -35,6 +35,7 @@ from app.modules.scheduling.planner import (
     week_of,
 )
 from app.modules.scheduling.preferences import KIND as PREFERENCE
+from app.modules.scheduling.preferences import get_preferences
 from app.modules.scheduling.rules import (
     ACTIVE_BOOKING_STATUSES,
     IST,
@@ -48,6 +49,7 @@ from app.modules.scheduling.service import (
     _to_instructor_candidate,
     _to_vehicle_candidate,
     course_for_booking,
+    credit_summary,
 )
 from app.security import get
 
@@ -524,13 +526,57 @@ def _in_session(app, work) -> None:
         logger.exception("Automatic scheduling failed")
 
 
-def book_new_learner(app, learner_id: str) -> None:
-    def work(db: Session) -> None:
-        if get_scheduler_settings(db).book_new_learners:
-            run_schedule(db, trigger="new_learner", author="system", learner_id=learner_id)
-            db.commit()
+def _credits_left(db: Session, learner_id: str) -> bool:
+    rows = list(db.scalars(select(Enrollment).where(Enrollment.learner_id == learner_id)))
+    return any(credit_summary(db, row)["remaining_unreserved"] > 0 for row in rows)
 
-    _in_session(app, work)
+
+def book_learner(db: Session, learner_id: str) -> dict[str, object]:
+    """Book one learner's coming lessons now, and say what happened or what is missing.
+
+    Called after an enrolment or saved lesson times has been committed, so a failure
+    here never loses that change. Commits its own work.
+    """
+    result: dict[str, object] = {
+        "status": "failed",
+        "booked": 0,
+        "lessons": [],
+        "missing": 0,
+        "reason": None,
+        "suggestion": None,
+        "closed_days": [],
+    }
+    try:
+        settings = get_scheduler_settings(db)
+        wish = get_preferences(db, learner_id)
+        if not _credits_left(db, learner_id):
+            return {**result, "status": "no_lessons_left"}
+        if not wish:
+            return {**result, "status": "no_times"}
+        if not wish.get("auto_schedule"):
+            return {**result, "status": "opted_out"}
+        if not settings.book_new_learners:
+            return {**result, "status": "switched_off"}
+        closed = [day for day in wish["days"] if day not in settings.working_days]
+        result["closed_days"] = closed
+        if len(closed) == len(wish["days"]):
+            return {**result, "status": "closed_days"}
+        report = run_schedule(db, trigger="new_learner", author="system", learner_id=learner_id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Booking a learner's lessons failed")
+        return result
+    short = next(iter(report["unplaced"]), None)
+    if short:
+        result.update({key: short[key] for key in ("missing", "reason", "suggestion")})
+    status = "booked" if report["booked"] else "full" if short else "up_to_date"
+    return {**result, "status": status, "booked": report["booked"], "lessons": report["lessons"]}
+
+
+def email_queued(app) -> None:
+    """Send what a booking queued. For after the response, as mail servers are slow."""
+    _in_session(app, lambda db: None)
 
 
 async def weekly_clock(app) -> None:

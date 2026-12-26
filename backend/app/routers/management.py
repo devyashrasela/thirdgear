@@ -27,7 +27,7 @@ from app.modules.finance.gst import included_gst
 from app.modules.licences.cases import booked_test_outside, current_case
 from app.modules.licences.rules import compute_licence_dates, merge_licence
 from app.modules.scheduling import credit_summary, reserve_trial, run_idempotent
-from app.modules.scheduling.auto import book_new_learner
+from app.modules.scheduling.auto import book_learner, email_queued
 from app.modules.scheduling.preferences import save_preferences
 from app.modules.scheduling.rules import IST
 from app.modules.scheduling.service import (
@@ -619,8 +619,9 @@ def convert(
         return public(existing)
     require(row.stage != "lost", 409, "INVALID_STAGE", "Reopen this enquiry before converting it.")
     saved = save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
-    background.add_task(book_new_learner, request.app, row.learner_id)
-    return saved
+    schedule = book_learner(db, saved["learner_id"])
+    background.add_task(email_queued, request.app)
+    return {**saved, "schedule": schedule}
 
 
 def government_fee(course_name: str, fee_paise: int) -> int:
@@ -718,8 +719,9 @@ def enrol_learner(
         db.add(row)
         db.flush()
     saved = save(db, enrol(db, user, row, request.app.state.settings.gst_rate_percent))
-    background.add_task(book_new_learner, request.app, learner_id)
-    return saved
+    schedule = book_learner(db, saved["learner_id"])
+    background.add_task(email_queued, request.app)
+    return {**saved, "schedule": schedule}
 
 
 @router.post("/learners/{learner_id}/account", status_code=201)
@@ -775,7 +777,11 @@ def learner_detail(learner_id: str, db: DbSession, user: Current):
     if user.role == "instructor":
         return instructor_view(db, get(db, Learner, learner_id))
     office(user)
-    return public(get(db, Learner, learner_id))
+    login = select(User).where(User.learner_id == learner_id, User.role == "learner")
+    return {
+        **public(get(db, Learner, learner_id)),
+        "has_login": any(u.active for u in db.scalars(login)),
+    }
 
 
 def instructor_view(db, learner: Learner):
