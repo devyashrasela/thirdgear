@@ -480,6 +480,18 @@ def enrollment_detail(identifier: str, db: DbSession, user: Current):
     }
 
 
+@router.get("/enrollments/{identifier}/balance")
+def enrollment_balance(identifier: str, db: DbSession, user: Current):
+    from app.routers.records import balance
+
+    en = get(db, Enrollment, identifier)
+    if user.role == "learner":
+        require(en.learner_id == user.learner_id)
+    else:
+        office(user)
+    return {"enrollment_id": en.id, "learner_id": en.learner_id, **balance(db, en.learner_id)}
+
+
 @router.post("/enrollments/{identifier}/acknowledge")
 def sign(identifier: str, db: DbSession, user: Current):
     en = get(db, Enrollment, identifier)

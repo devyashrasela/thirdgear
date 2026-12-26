@@ -133,6 +133,7 @@ class Ledger(BaseModel):
     gst_paise: int = Field(default=0, ge=0)
     description: Text
     method: Literal["cash", "card", "upi"] = "cash"
+    reference: str | None = Field(default=None, max_length=100)
 
 
 class Incident(BaseModel):

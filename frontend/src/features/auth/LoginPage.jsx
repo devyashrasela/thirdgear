@@ -14,7 +14,7 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false)
 
   if (user) {
-    return <Navigate to="/app" replace />
+    return <Navigate to={user.role === 'learner' ? '/me/account' : '/app'} replace />
   }
 
   async function handleSubmit(event) {
@@ -22,8 +22,8 @@ export default function LoginPage() {
     setError('')
     setSubmitting(true)
     try {
-      await login(email.trim(), password)
-      navigate('/app', { replace: true })
+      const signedIn = await login(email.trim(), password)
+      navigate(signedIn.role === 'learner' ? '/me/account' : '/app', { replace: true })
     } catch (err) {
       setError(err.message || 'Sign in failed.')
     } finally {
