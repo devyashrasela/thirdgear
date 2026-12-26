@@ -1,5 +1,6 @@
 import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
@@ -7,31 +8,13 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 import { formatInr, formatIstDate, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { DocumentFiles } from '../documents/DocumentFiles.jsx'
+import { VEHICLE_DOCUMENTS } from '../documents/upload.js'
+import { Blocks } from './Blocks.jsx'
+import { DueBadge } from './DueBadge.jsx'
+import { Money } from './Money.jsx'
+import { Papers } from './Papers.jsx'
 import { VehicleEditor } from './VehicleEditor.jsx'
-
-function Money({ id, run, busy }) {
-  const costs = useApi(['costs', id], `/vehicles/${id}/costs`)
-  const [note, setNote] = useState('Fuel')
-  const [amount, setAmount] = useState('')
-  return (
-    <Panel title="Service and fuel costs" description={`Total ${formatInr(costs.data?.total_paise ?? 0)}`}>
-      <form
-        className="stack-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          run({ path: `/vehicles/${id}/costs`, body: { note, amount_paise: Math.round(Number(amount) * 100) }, done: 'Cost recorded.', then: () => setAmount('') })
-        }}
-      >
-        <label className="field"><span>What for</span><input required value={note} onChange={(e) => setNote(e.target.value)} placeholder="Fuel, service, repair" /></label>
-        <label className="field"><span>Amount (INR)</span><input required type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-        <Button type="submit" variant="primary" disabled={busy}>Add cost</Button>
-      </form>
-      {(costs.data?.items ?? []).map((c) => (
-        <div className="booking" key={c.id}><p>{c.data.note} · <strong>{formatInr(c.data.amount_paise)}</strong></p><small>{formatIstDateTime(c.created_at)}</small></div>
-      ))}
-    </Panel>
-  )
-}
 
 function Fines({ id, run, busy }) {
   const fines = useApi(['fines', id], `/vehicles/${id}/fines`)
@@ -86,8 +69,6 @@ function Fines({ id, run, busy }) {
 
 function Manage({ car, office, owner, run, busy }) {
   const [reason, setReason] = useState('')
-  const [insurance, setInsurance] = useState(car.insurance_due ?? '')
-  const [service, setService] = useState(car.service_due ?? '')
   return (
     <div className="column">
       <Panel title={`Report a breakdown: ${car.label}`} description="Upcoming lessons move to a free car and learners are told">
@@ -114,21 +95,11 @@ function Manage({ car, office, owner, run, busy }) {
           )}
         </form>}
       </Panel>
+      {office && <Papers car={car} run={run} busy={busy} />}
       {office && (
-        <Panel title="Papers" description="Reminders appear 30 days before a date">
-          <form
-            className="stack-form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              run({ path: `/vehicles/${car.id}`, method: 'PATCH', body: { insurance_due: insurance || null, service_due: service || null }, done: 'Dates saved.' })
-            }}
-          >
-            <CalendarField label="Insurance valid until" value={insurance} onChange={setInsurance} />
-            <CalendarField label="Next service due" value={service} onChange={setService} />
-            <Button type="submit" disabled={busy}>Save dates</Button>
-          </form>
-        </Panel>
+        <DocumentFiles base={`/vehicles/${car.id}`} title="Vehicle documents" documents={VEHICLE_DOCUMENTS} />
       )}
+      <Blocks id={car.id} office={office} run={run} busy={busy} />
       {owner && <Money id={car.id} run={run} busy={busy} />}
       {office && <Fines id={car.id} run={run} busy={busy} />}
     </div>
@@ -142,7 +113,9 @@ export default function FleetPage() {
   const fleet = useApi(['fleet'], '/fleet/summary')
   const incidents = useApi(['incidents'], '/incidents')
   const action = useAction()
-  const [selected, setSelected] = useState('')
+  // Kept in the address so that alerts can link straight to one vehicle.
+  const [params, setParams] = useSearchParams()
+  const selected = params.get('vehicle')
 
   if (fleet.isPending) return <PageLoading />
   if (fleet.isError) return <Feedback title="Couldn’t load vehicles" action="Try again" onAction={() => fleet.refetch()}>{fleet.error.message}</Feedback>
@@ -208,12 +181,10 @@ export default function FleetPage() {
             <div className="booking" key={c.id}>
               <div className="booking-head">
                 <div>
-                  <button type="button" className="lesson-link" onClick={() => setSelected(c.id)}>{c.label}</button>
+                  <button type="button" className="lesson-link" onClick={() => setParams({ vehicle: c.id }, { replace: true })}>{c.label}</button>
                   <p>Insurance {formatIstDate(c.insurance_due)} · Service {formatIstDate(c.service_due)}</p>
                   <p>{c.breakdowns} breakdowns ({c.breakdowns_90d} in 90 days){owner && ` · Cost to run ${formatInr(c.cost_paise)}`}</p>
-                  {c.due.map((d) => (
-                    <p key={d.what}><StatusBadge tone="warn">{d.what} {d.days < 0 ? 'overdue' : `due in ${d.days} days`}</StatusBadge></p>
-                  ))}
+                  {c.due.map((d) => <p key={d.what}><DueBadge due={d} /></p>)}
                 </div>
                 <StatusBadge tone={c.status === 'available' ? 'ok' : 'warn'}>{c.status}</StatusBadge>
               </div>
