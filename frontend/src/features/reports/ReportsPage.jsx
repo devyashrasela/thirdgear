@@ -1,3 +1,4 @@
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
@@ -84,14 +85,8 @@ export default function ReportsPage() {
           {ranges.map(([label, from]) => (
             <Button key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</Button>
           ))}
-          <label className="field">
-            <span className="skip-link">Start date</span>
-            <input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="skip-link">End date</span>
-            <input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
-          </label>
+          <CalendarField label="Start date" value={start} onChange={setStart} />
+          <CalendarField label="End date" value={end} onChange={setEnd} />
           <Button variant="primary" onClick={handleExport} disabled={exporting}>
             <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
           </Button>

@@ -1,3 +1,5 @@
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
@@ -41,15 +43,12 @@ function NewBooking({ run, busy }) {
   return (
     <Panel title="Book a lesson" description="Pick the learner, then a free time">
       <div className="stack-form">
-        <label className="field">
-          <span>Learner and course</span>
-          <select value={enrollmentId} onChange={(e) => setEnrollmentId(e.target.value)}>
-            <option value="">Choose…</option>
-            {(enrollments.data?.items ?? []).map((e) => (
-              <option key={e.id} value={e.id}>{e.name} · {e.course} ({e.remaining} left)</option>
-            ))}
-          </select>
-        </label>
+        <SearchSelect label="Learner and course" value={enrollmentId} onChange={setEnrollmentId}>
+          <option value="">Choose…</option>
+          {(enrollments.data?.items ?? []).map((e) => (
+            <option key={e.id} value={e.id}>{e.name} · {e.course} ({e.remaining} left)</option>
+          ))}
+        </SearchSelect>
         <label className="checkbox-field">
           <input type="checkbox" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
           <span>Pick the learner up</span>
@@ -88,17 +87,11 @@ function Absence({ run, busy }) {
           run({ path: `/instructors/${id}/absences?date=${day}`, done: 'Absence recorded and learners notified.' })
         }}
       >
-        <label className="field">
-          <span>Instructor</span>
-          <select required value={id} onChange={(e) => setId(e.target.value)}>
-            <option value="">Choose…</option>
-            {(instructors.data?.items ?? []).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
-          </select>
-        </label>
-        <label className="field">
-          <span>Date</span>
-          <input type="date" required value={day} onChange={(e) => setDay(e.target.value)} />
-        </label>
+        <SearchSelect label="Instructor" required value={id} onChange={setId}>
+          <option value="">Choose…</option>
+          {(instructors.data?.items ?? []).map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+        </SearchSelect>
+        <CalendarField label="Date" required value={day} onChange={setDay} />
         <Button type="submit" disabled={busy}>Record absence</Button>
       </form>
     </Panel>
@@ -136,10 +129,7 @@ export default function SchedulePage() {
           <h1>{office ? 'Schedule' : 'My lessons'}</h1>
           <p>Lessons, trials and tests in India Standard Time.</p>
         </div>
-        <label className="field">
-          <span>Day</span>
-          <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-        </label>
+        <CalendarField label="Day" value={day} onChange={setDay} />
       </div>
       {action.notices}
       {stranded.length > 0 && (

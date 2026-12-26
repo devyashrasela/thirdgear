@@ -1,3 +1,4 @@
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -36,7 +37,8 @@ function Fines({ id, run, busy }) {
   const schedule = useApi(['schedule'], '/schedule')
   const [note, setNote] = useState('')
   const [amount, setAmount] = useState('')
-  const [when, setWhen] = useState('')
+  const [offenceDate, setOffenceDate] = useState('')
+  const [offenceTime, setOffenceTime] = useState('')
   const booking = (bookingId) => schedule.data?.items.find((b) => b.id === bookingId)
 
   return (
@@ -47,7 +49,7 @@ function Fines({ id, run, busy }) {
           e.preventDefault()
           run({
             path: `/vehicles/${id}/fines`,
-            body: { note, amount_paise: Math.round(Number(amount) * 100), occurred_at: `${when}:00+05:30` },
+            body: { note, amount_paise: Math.round(Number(amount) * 100), occurred_at: `${offenceDate}T${offenceTime}:00+05:30` },
             done: 'Fine recorded.',
             then: () => { setNote(''); setAmount('') },
           })
@@ -55,7 +57,8 @@ function Fines({ id, run, busy }) {
       >
         <label className="field"><span>Offence</span><input required value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <label className="field"><span>Amount (INR)</span><input required type="number" min="1" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-        <label className="field"><span>Date and time of offence (IST)</span><input required type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
+        <CalendarField label="Date of offence" required value={offenceDate} onChange={setOffenceDate} />
+        <label className="field"><span>Time of offence (IST)</span><input required type="time" value={offenceTime} onChange={(e) => setOffenceTime(e.target.value)} /></label>
         <Button type="submit" variant="primary" disabled={busy}>Trace fine</Button>
       </form>
       {(fines.data?.items ?? []).map((f) => {
@@ -111,8 +114,8 @@ function Manage({ car, office, owner, run, busy }) {
               run({ path: `/vehicles/${car.id}`, method: 'PATCH', body: { insurance_due: insurance || null, service_due: service || null }, done: 'Dates saved.' })
             }}
           >
-            <label className="field"><span>Insurance valid until</span><input type="date" value={insurance} onChange={(e) => setInsurance(e.target.value)} /></label>
-            <label className="field"><span>Next service due</span><input type="date" value={service} onChange={(e) => setService(e.target.value)} /></label>
+            <CalendarField label="Insurance valid until" value={insurance} onChange={setInsurance} />
+            <CalendarField label="Next service due" value={service} onChange={setService} />
             <Button type="submit" disabled={busy}>Save dates</Button>
           </form>
         </Panel>

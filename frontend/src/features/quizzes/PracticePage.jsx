@@ -1,3 +1,4 @@
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -53,7 +54,7 @@ export default function PracticePage() {
               action.run({ path: '/me/reviews', body: { rating: Number(rating), comment }, done: 'Thank you for the review.', then: () => setComment('') })
             }}
           >
-            <label className="field"><span>Rating</span><select value={rating} onChange={(e) => setRating(e.target.value)}>{[5, 4, 3, 2, 1].map((n) => <option key={n}>{n}</option>)}</select></label>
+            <SearchSelect label="Rating" value={rating} onChange={setRating}>{[5, 4, 3, 2, 1].map((n) => <option key={n}>{n}</option>)}</SearchSelect>
             <label className="field"><span>Comment</span><textarea rows={2} maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
             <Button type="submit" variant="primary" disabled={action.busy}>Send review</Button>
             <p>Next courses: {(courses.data?.items ?? []).map((c) => c.name).join(', ')}. Ask reception to enrol you.</p>

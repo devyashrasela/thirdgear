@@ -1,3 +1,4 @@
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
@@ -59,12 +60,9 @@ export default function LearnerLessonsPage() {
           ) : (
             <>
               <div className="stack-form">
-                <label className="field">
-                  <span>Course</span>
-                  <select value={current.id} onChange={(e) => setChosen(e.target.value)}>
-                    {courses.map((c) => <option key={c.id} value={c.id}>{c.course} ({c.remaining} left)</option>)}
-                  </select>
-                </label>
+                <SearchSelect label="Course" value={current.id} onChange={setChosen}>
+                  {courses.map((c) => <option key={c.id} value={c.id}>{c.course} ({c.remaining} left)</option>)}
+                </SearchSelect>
                 <label className="checkbox-field">
                   <input type="checkbox" checked={pickup} onChange={(e) => setPickup(e.target.checked)} />
                   <span>Pick me up</span>

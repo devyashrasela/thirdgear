@@ -1,3 +1,4 @@
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useParams } from 'react-router-dom'
@@ -121,10 +122,7 @@ export default function EnquiryDetailPage() {
               followMutation.mutate()
             }}
           >
-            <label className="field">
-              <span>Due date</span>
-              <input type="date" required value={followDue} onChange={(e) => setFollowDue(e.target.value)} />
-            </label>
+            <CalendarField label="Due date" required value={followDue} onChange={setFollowDue} />
             <label className="field">
               <span>Notes</span>
               <textarea required rows={3} value={followNotes} onChange={(e) => setFollowNotes(e.target.value)} placeholder="Called learner, prefers 07:00 IST" />

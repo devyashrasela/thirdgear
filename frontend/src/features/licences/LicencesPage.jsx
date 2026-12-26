@@ -1,3 +1,5 @@
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
+import { SearchSelect } from '../../components/fields/SearchSelect.jsx'
 import { useState } from 'react'
 import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
@@ -88,14 +90,11 @@ export default function LicencesPage() {
                 action.run({ path: '/licences', body: { learner_id: learnerId, issued_on: issued }, done: 'Licence dates saved.' })
               }}
             >
-              <label className="field">
-                <span>Learner</span>
-                <select required value={learnerId} onChange={(e) => setLearnerId(e.target.value)}>
-                  <option value="">Choose…</option>
-                  {(learners.data?.items ?? []).map((l) => <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>)}
-                </select>
-              </label>
-              <label className="field"><span>Issued on</span><input type="date" required max={istDate()} value={issued} onChange={(e) => setIssued(e.target.value)} /></label>
+              <SearchSelect label="Learner" required value={learnerId} onChange={setLearnerId}>
+                <option value="">Choose…</option>
+                {(learners.data?.items ?? []).map((l) => <option key={l.id} value={l.id}>{l.name} ({l.phone})</option>)}
+              </SearchSelect>
+              <CalendarField label="Issued on" required max={istDate()} value={issued} onChange={setIssued} />
               <Button type="submit" variant="primary" disabled={action.busy}>Save</Button>
             </form>
           </Panel>

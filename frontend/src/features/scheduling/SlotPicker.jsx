@@ -1,3 +1,4 @@
+import { CalendarField } from '../../components/fields/CalendarField.jsx'
 import { useState } from 'react'
 import { useApi } from '../../components/useAction.jsx'
 import { formatIstTime, istDate } from '../../utils/format.js'
@@ -10,10 +11,7 @@ export function SlotPicker({ path, onPick, busy = false, action = 'Book' }) {
 
   return (
     <div className="stack-form">
-      <label className="field">
-        <span>Date</span>
-        <input type="date" min={istDate()} value={day} onChange={(e) => setDay(e.target.value)} />
-      </label>
+      <CalendarField label="Date" min={istDate()} value={day} onChange={setDay} />
       {slots.data?.practice_vehicle && <p>Practice car: {slots.data.practice_vehicle}</p>}
       {slots.isFetching && <p role="status">Looking for free times…</p>}
       {slots.isError && <p className="form-error" role="alert">{slots.error.message}</p>}
