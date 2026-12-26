@@ -189,7 +189,7 @@ export default function SchedulePage() {
         {office && (
           <div className="dashboard-actions cal-actions">
             <Button onClick={() => setOpen({ absence: true })}>Record absence</Button>
-            <Button onClick={() => { setBooked(''); setPlanning(true) }} aria-haspopup="dialog">Auto-schedule</Button>
+            <Button onClick={() => setPlanning(!planning)} aria-expanded={planning}>Auto-schedule</Button>
             <Button variant="primary" onClick={() => setOpen({ book: { day, instructorId, learnerId } })}><CalendarPlus size={15} aria-hidden="true" /> Book a lesson</Button>
           </div>
         )}
