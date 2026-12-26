@@ -1,5 +1,7 @@
-"""Telegram Bot API adapter and deterministic command handlers."""
+"""Telegram Bot API adapter, per-conversation serialization, and deterministic commands."""
 
+import asyncio
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
@@ -14,17 +16,25 @@ from shared.client.schemas import (
     AgentUnlinkRequest,
 )
 from shared.tools.catalogue import format_courses_menu, format_inr, list_courses
-from shared.tools.learner import get_balance
+from shared.tools.learner import get_balance, licence_status, progress
+from shared.tools.lessons import my_lessons
+from shared.workflows.confirmation import ConfirmationError
+from shared.workflows.graph import ConversationWorkflow
 
 SendCallable = Callable[[str, str, list[tuple[str, str]]], Awaitable[bool]]
 
 
 class TelegramAdapter:
-    """Normalize private Telegram updates, deduplicate update IDs, and deliver replies."""
+    """Normalize private Telegram updates, deduplicate update IDs, and serialize turns."""
 
     def __init__(self, *, send_fn: SendCallable | None = None) -> None:
         self._send_fn = send_fn
         self._seen_update_ids: set[int] = set()
+        self._locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def conversation_lock(self, conversation_id: str) -> asyncio.Lock:
+        """Return per-conversation lock to serialize turns."""
+        return self._locks[conversation_id]
 
     def normalize(self, update: dict[str, Any]) -> IncomingEvent | None:
         """Convert a raw Telegram Update dict into IncomingEvent, ignoring groups/duplicates."""
@@ -84,13 +94,45 @@ class TelegramAdapter:
         return None
 
 
+async def _verified_context(
+    event: IncomingEvent, client: ThirdGearClient
+) -> RequestContext | None:
+    try:
+        session = await client.exchange_agent_session(
+            AgentSessionRequest(
+                channel="telegram",
+                external_user_id=event.external_user_id,
+            )
+        )
+    except ApiClientError:
+        return None
+    return RequestContext(
+        channel="telegram",
+        conversation_id=event.conversation_id,
+        intent_id=f"tg-{event.event_id}",
+        bearer_token=session.access_token,
+        actor_id=session.actor_id,
+    )
+
+
 async def handle_telegram_event(
     event: IncomingEvent,
     client: ThirdGearClient,
     *,
+    workflow: ConversationWorkflow | None = None,
     default_enrollment_id: UUID | None = None,
 ) -> Reply:
-    """Handle deterministic Telegram commands using shared backend tools."""
+    """Handle deterministic Telegram commands and callback confirmations."""
+    if event.action_token and workflow is not None:
+        ctx = await _verified_context(event, client)
+        if ctx is None:
+            return Reply(text="Please link your account with /link <code> first.")
+        try:
+            res = await workflow.confirm_and_execute(client, ctx, token=event.action_token)
+            return Reply(text=res.text)
+        except ConfirmationError as exc:
+            return Reply(text=str(exc))
+
     parts = event.text.split()
     command = parts[0].lower() if parts else ""
 
@@ -101,9 +143,12 @@ async def handle_telegram_event(
                 "Commands:\n"
                 "/courses - View available courses and fees\n"
                 "/link <code> - Link your learner account\n"
+                "/lessons - View your scheduled lessons\n"
                 "/balance - Check your fee balance\n"
-                "/unlink - Unlink your Telegram account\n"
-                "/help - Show available commands"
+                "/progress - Check lesson progress\n"
+                "/licence - Check LLR/DL status\n"
+                "/human - Request office assistance\n"
+                "/unlink - Unlink your Telegram account"
             )
         )
 
@@ -126,37 +171,55 @@ async def handle_telegram_event(
         await client.unlink_telegram(
             AgentUnlinkRequest(external_user_id=event.external_user_id)
         )
+        if workflow is not None:
+            workflow.reset_conversation(event.conversation_id)
         return Reply(text="Your Telegram account has been unlinked.")
 
-    if command == "/balance":
-        try:
-            session = await client.exchange_agent_session(
-                AgentSessionRequest(
-                    channel="telegram",
-                    external_user_id=event.external_user_id,
-                )
-            )
-        except ApiClientError:
+    if command == "/human":
+        return Reply(
+            text="Please share your phone number and consent so our office team can call you back."
+        )
+
+    if command in ("/balance", "/lessons", "/progress", "/licence"):
+        ctx = await _verified_context(event, client)
+        if ctx is None:
             return Reply(
                 text="Your account is not linked. Please link it first with /link <code>."
             )
 
-        enrollment_id = default_enrollment_id or UUID("20dc240a-ab59-47b7-87ef-c1a61507a811")
-        ctx = RequestContext(
-            channel="telegram",
-            conversation_id=event.conversation_id,
-            intent_id=f"tg-{event.event_id}",
-            bearer_token=session.access_token,
-            actor_id=session.actor_id,
-        )
-        summary = await get_balance(client, ctx, enrollment_id=enrollment_id)
-        return Reply(
-            text=(
-                f"Fee summary: Total {format_inr(summary.total_paise)}, "
-                f"Paid {format_inr(summary.paid_paise)}, "
-                f"Due {format_inr(summary.due_paise)}."
+        if command == "/balance":
+            enrollment_id = default_enrollment_id or UUID(
+                "20dc240a-ab59-47b7-87ef-c1a61507a811"
             )
-        )
+            summary = await get_balance(client, ctx, enrollment_id=enrollment_id)
+            return Reply(
+                text=(
+                    f"Fee summary: Total {format_inr(summary.total_paise)}, "
+                    f"Paid {format_inr(summary.paid_paise)}, "
+                    f"Due {format_inr(summary.due_paise)}."
+                )
+            )
+
+        if command == "/lessons":
+            bookings = await my_lessons(client, ctx)
+            if not bookings.items:
+                return Reply(text="You have no upcoming lessons.")
+            lines = [
+                f"- {b.status} (v{b.version}): {b.starts_at.isoformat()} to {b.ends_at.isoformat()}"
+                for b in bookings.items
+            ]
+            return Reply(text="Your lessons:\n" + "\n".join(lines))
+
+        if command == "/progress":
+            prog = await progress(client, ctx)
+            note = f" Note: {prog.latest_note}" if prog.latest_note else ""
+            return Reply(
+                text=f"Progress: {prog.completed_lessons}/{prog.total_lessons} lessons.{note}"
+            )
+
+        if command == "/licence":
+            lic = await licence_status(client, ctx)
+            return Reply(text=f"Licence stage: {lic.stage} (LLR: {lic.llr_number or 'pending'}).")
 
     return Reply(
         text="Sorry, I did not recognize that command. Send /courses to see our courses or /help."

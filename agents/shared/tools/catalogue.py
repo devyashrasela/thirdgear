@@ -3,7 +3,12 @@
 from uuid import UUID
 
 from shared.client.api import ThirdGearClient
-from shared.client.schemas import CourseListResponse, CourseSummary
+from shared.client.schemas import CourseListResponse, CourseSummary, SchoolInfo
+
+
+async def school_info(client: ThirdGearClient) -> SchoolInfo:
+    """Fetch public school summary from GET /school."""
+    return await client.get_school()
 
 
 def format_inr(paise: int) -> str:

@@ -8,6 +8,7 @@ import httpx
 from shared.client.errors import parse_api_error
 from shared.client.mock import FixtureMockTransport
 from shared.client.schemas import (
+    AckNotificationRequest,
     AgentLinkRequest,
     AgentLinkResponse,
     AgentSessionRequest,
@@ -17,13 +18,23 @@ from shared.client.schemas import (
     AssistanceResponse,
     AvailabilityResponse,
     BillingSummary,
+    BookingListResponse,
     BookingResponse,
+    CancelBookingRequest,
+    ClaimNotificationsResponse,
     CourseListResponse,
     CourseSummary,
     CreateBookingRequest,
     CreateEnquiryRequest,
+    DocumentChecklist,
     EnquiryResponse,
+    EnrollmentListResponse,
     HealthResponse,
+    LearnerProfile,
+    LicenceStatus,
+    ProgressSummary,
+    RescheduleBookingRequest,
+    SchoolInfo,
 )
 from shared.settings import AgentSettings
 
@@ -83,6 +94,13 @@ class ThirdGearClient:
         if not response.is_success:
             raise parse_api_error(response)
         return HealthResponse.model_validate(response.json())
+
+    async def get_school(self) -> SchoolInfo:
+        """Call GET /school."""
+        response = await self._client.get("/school", headers=self._base_headers())
+        if not response.is_success:
+            raise parse_api_error(response)
+        return SchoolInfo.model_validate(response.json())
 
     async def list_courses(self, *, page: int = 1, page_size: int = 20) -> CourseListResponse:
         """Call GET /courses."""
@@ -232,3 +250,137 @@ class ThirdGearClient:
         if not response.is_success:
             raise parse_api_error(response)
         return BillingSummary.model_validate(response.json())
+
+    async def list_bookings(self, *, bearer_token: str) -> BookingListResponse:
+        """Call GET /bookings for the verified learner."""
+        response = await self._client.get(
+            "/bookings",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return BookingListResponse.model_validate(response.json())
+
+    async def get_booking(self, booking_id: UUID, *, bearer_token: str) -> BookingResponse:
+        """Call GET /bookings/{id}."""
+        response = await self._client.get(
+            f"/bookings/{booking_id}",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return BookingResponse.model_validate(response.json())
+
+    async def reschedule_booking(
+        self,
+        booking_id: UUID,
+        payload: RescheduleBookingRequest,
+        *,
+        bearer_token: str,
+        idempotency_key: str,
+    ) -> BookingResponse:
+        """Call POST /bookings/{id}/reschedule."""
+        response = await self._client.post(
+            f"/bookings/{booking_id}/reschedule",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(
+                bearer_token=bearer_token,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return BookingResponse.model_validate(response.json())
+
+    async def cancel_booking(
+        self,
+        booking_id: UUID,
+        payload: CancelBookingRequest,
+        *,
+        bearer_token: str,
+        idempotency_key: str,
+    ) -> BookingResponse:
+        """Call POST /bookings/{id}/cancel."""
+        response = await self._client.post(
+            f"/bookings/{booking_id}/cancel",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(
+                bearer_token=bearer_token,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return BookingResponse.model_validate(response.json())
+
+    async def get_profile(self, *, bearer_token: str) -> LearnerProfile:
+        """Call GET /me/profile."""
+        response = await self._client.get(
+            "/me/profile",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return LearnerProfile.model_validate(response.json())
+
+    async def get_enrollments(self, *, bearer_token: str) -> EnrollmentListResponse:
+        """Call GET /me/enrollments."""
+        response = await self._client.get(
+            "/me/enrollments",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return EnrollmentListResponse.model_validate(response.json())
+
+    async def get_progress(self, *, bearer_token: str) -> ProgressSummary:
+        """Call GET /me/progress."""
+        response = await self._client.get(
+            "/me/progress",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return ProgressSummary.model_validate(response.json())
+
+    async def get_licence(self, *, bearer_token: str) -> LicenceStatus:
+        """Call GET /me/licence."""
+        response = await self._client.get(
+            "/me/licence",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return LicenceStatus.model_validate(response.json())
+
+    async def get_documents(self, *, bearer_token: str) -> DocumentChecklist:
+        """Call GET /me/documents."""
+        response = await self._client.get(
+            "/me/documents",
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return DocumentChecklist.model_validate(response.json())
+
+    async def claim_notifications(self) -> ClaimNotificationsResponse:
+        """Call POST /agent/notifications/claim using the worker service key."""
+        response = await self._client.post(
+            "/agent/notifications/claim",
+            headers=self._base_headers(),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return ClaimNotificationsResponse.model_validate(response.json())
+
+    async def ack_notification(
+        self, notification_id: UUID, payload: AckNotificationRequest
+    ) -> None:
+        """Call POST /agent/notifications/{id}/ack."""
+        response = await self._client.post(
+            f"/agent/notifications/{notification_id}/ack",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
