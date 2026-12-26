@@ -1,8 +1,8 @@
 import { lazy } from 'react'
 import {
   BookOpen,
-  ClipboardList,
   LayoutDashboard,
+  Receipt,
   ShieldCheck,
   UserPlus,
   Users,
@@ -17,6 +17,8 @@ const LearnersPage = lazy(() => import('../features/learners/LearnersPage.jsx'))
 const LearnerDetailPage = lazy(() => import('../features/learners/LearnerDetailPage.jsx'))
 const CoursesPage = lazy(() => import('../features/courses/CoursesPage.jsx'))
 const UsersPage = lazy(() => import('../features/users/UsersPage.jsx'))
+const BillingPage = lazy(() => import('../features/billing/BillingPage.jsx'))
+const InvoiceDetailPage = lazy(() => import('../features/billing/InvoiceDetailPage.jsx'))
 
 function OwnerOnly({ children }) {
   const { user } = useAuth()
@@ -78,6 +80,22 @@ export const managementRoutes = [
     handle: {
       title: 'Courses',
       navigation: { label: 'Courses', icon: BookOpen },
+    },
+  },
+  {
+    path: 'billing',
+    element: <BillingPage />,
+    handle: {
+      title: 'Billing',
+      roles: ['owner', 'receptionist'],
+      navigation: { label: 'Billing', icon: Receipt },
+    },
+  },
+  {
+    path: 'invoices/:invoiceId',
+    element: <InvoiceDetailPage />,
+    handle: {
+      title: 'Invoice',
     },
   },
   {
