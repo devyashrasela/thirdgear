@@ -137,7 +137,6 @@ export default function LearnerAccountPage() {
           <h1>{profile.name}</h1>
           <p>{profile.phone} · Pickup: {profile.pickup || 'Not set'}</p>
         </div>
-        <Button variant="secondary" to="/me/billing">View billing</Button>
       </div>
 
       {errorMessage && <p className="form-error" role="alert">{errorMessage}</p>}
