@@ -6,6 +6,7 @@ import { StatusBadge } from '../../components/StatusBadge.jsx'
 import { useAction, useApi } from '../../components/useAction.jsx'
 import { formatInr, formatIstDate, formatIstDateTime } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
+import { VehicleEditor } from './VehicleEditor.jsx'
 
 function Money({ id, run, busy }) {
   const costs = useApi(['costs', id], `/vehicles/${id}/costs`)
@@ -68,7 +69,7 @@ function Fines({ id, run, busy }) {
             ) : match ? (
               <>
                 <p>Likely driver: {match.learner_name} with {match.instructor_name}</p>
-                <Button onClick={() => run({ path: `/fines/${f.id}`, method: 'PATCH', body: { confirmed_learner_id: match.learner_id }, done: 'Driver confirmed.' })} disabled={busy}>Confirm driver</Button>
+                <Button onClick={() => run({ path: `/fines/${f.id}`, method: 'PATCH', body: { status: 'confirmed', confirmed_learner_id: match.learner_id, confirmed_booking_id: match.id }, done: 'Driver confirmed.' })} disabled={busy}>Confirm driver</Button>
               </>
             ) : (
               <p>No lesson was booked in this car at that time.</p>
@@ -148,6 +149,7 @@ export default function FleetPage() {
         </div>
       </div>
       {action.notices}
+      {office && <VehicleEditor car={car} />}
 
       {open.length > 0 && (
         <Panel title="Open breakdowns" description="Who is affected">
@@ -156,7 +158,7 @@ export default function FleetPage() {
               <strong>{cars.find((c) => c.id === incident.vehicle_id)?.label}: {incident.data.reason}</strong>
               {(incident.data.changes ?? []).map((c) => (
                 <p key={c.booking_id}>
-                  {formatIstDateTime(c.starts_at)} · {c.learner_name} ({c.learner_phone}) with {c.instructor_name} — {c.to_vehicle ? `moved to ${c.to_vehicle}` : 'no free car, reassign from the schedule'}
+                  {formatIstDateTime(c.starts_at)} · {c.learner_name}{c.learner_phone && ` (${c.learner_phone})`} with {c.instructor_name} — {c.to_vehicle ? `moved to ${c.to_vehicle}` : 'no free car, reassign from the schedule'}
                 </p>
               ))}
               {!incident.data.changes?.length && <p>No upcoming lessons were affected.</p>}
