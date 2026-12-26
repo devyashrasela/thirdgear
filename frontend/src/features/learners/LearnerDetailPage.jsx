@@ -23,7 +23,7 @@ export default function LearnerDetailPage() {
   const { user } = useAuth()
   return user?.role === 'instructor'
     ? <InstructorLearnerProfile learnerId={learnerId} />
-    : <OfficeLearnerProfile />
+    : <OfficeLearnerProfile key={learnerId} />
 }
 
 function OfficeLearnerProfile() {

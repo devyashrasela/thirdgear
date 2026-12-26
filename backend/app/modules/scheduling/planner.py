@@ -539,18 +539,23 @@ class Planner:
 
     # The whole run
 
-    def _options(self, request: Request) -> int:
+    def _options(self, request: Request, counts: dict[tuple, int]) -> int:
         """How many start times could work: few means hard to place."""
-        teachers = self._teachers(request)
+        days = tuple(self._open_days(request))
+        starts = self._starts(request)
         length = request.lesson_minutes
-        return sum(
-            1
-            for day in self._open_days(request)
-            for start in self._starts(request)
-            for t in teachers
-            if self._on_shift(t, day, start, length)
-            and not self.fixed.on(t.id, day) & bits(start, start + length)
-        )
+        key = (days, starts, length, request.vehicle_class, request.woman_only)
+        if key not in counts:
+            teachers = self._teachers(request)
+            counts[key] = sum(
+                1
+                for day in days
+                for start in starts
+                for t in teachers
+                if self._on_shift(t, day, start, length)
+                and not self.fixed.on(t.id, day) & bits(start, start + length)
+            )
+        return counts[key]
 
     def _wanted(self, request: Request) -> int:
         """How many lessons this run should add for the learner."""
@@ -612,11 +617,13 @@ class Planner:
         self.classes = {r.vehicle_class for r in requests if wanted[id(r)]}
         self.women_wanted = any(r.woman_only for r in requests if wanted[id(r)])
         self._measure_demand(requests, wanted)
+        # Fixed availability is shared by requests with the same constraints.
+        option_counts: dict[tuple, int] = {}
         order = {
             id(r): (
                 not (r.test_on and self.today <= r.test_on <= self.today + URGENT_TEST),
                 -min((self.today - r.waiting_since).days // 7, 4) if r.waiting_since else 0,
-                self._options(r),
+                self._options(r, option_counts),
                 position,
             )
             for position, r in enumerate(requests)

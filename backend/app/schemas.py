@@ -1,8 +1,15 @@
 import re
-from datetime import date, datetime
+from datetime import date
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 from app.modules.scheduling.preferences import LessonPreferences
 
@@ -68,6 +75,13 @@ class CourseUpdate(BaseModel):
     # Null goes back to the standard fee.
     extra_lesson_paise: int | None = Field(default=None, gt=0, le=100_000_000)
 
+    @field_validator("name", "fee_paise", "lesson_minutes", "lessons", "vehicle_class", "description")
+    @classmethod
+    def reject_null(cls, value):
+        if value is None:
+            raise ValueError("Omit this field to leave it unchanged.")
+        return value
+
 
 class LearnerCreate(BaseModel):
     name: Text
@@ -81,6 +95,13 @@ class LearnerUpdate(BaseModel):
     phone: Phone | None = None
     pickup: str | None = Field(default=None, max_length=250)
     licence_holder: bool | None = None
+
+    @field_validator("name", "phone", "pickup", "licence_holder")
+    @classmethod
+    def reject_null(cls, value):
+        if value is None:
+            raise ValueError("Omit this field to leave it unchanged.")
+        return value
 
 
 class ParentGrant(BaseModel):
