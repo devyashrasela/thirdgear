@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "id": "22222222-2222-4222-8222-222222222201",
+      "name": "Rohan Deshmukh",
+      "user_id": null,
+      "qualification": "both",
+      "gender": "male",
+      "shifts": [
+        ["06:00", "12:00"],
+        ["15:00", "20:00"]
+      ],
+      "created_at": "2026-12-26T08:00:00Z"
+    }
+  ]
+}
