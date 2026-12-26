@@ -60,6 +60,12 @@ class LearnerUpdate(BaseModel):
     licence_holder: bool | None = None
 
 
+class ParentGrant(BaseModel):
+    email: Text
+    name: Text
+    password: str = Field(min_length=10, max_length=200)
+
+
 class Lead(BaseModel):
     name: Text
     phone: Phone

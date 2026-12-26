@@ -1,0 +1,242 @@
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from app.core.settings import Settings
+from app.db.session import get_session
+from app.main import create_app
+from app.models import (
+    Booking,
+    Course,
+    Enquiry,
+    Entry,
+    Instructor,
+    Learner,
+    Revoked,
+    User,
+    Vehicle,
+)
+from app.security import passwords
+
+
+class ListResult(list):
+    def all(self) -> list[object]:
+        return list(self)
+
+
+class InMemorySession:
+    """Minimal session double for D07 reports and linked parent tests."""
+
+    def __init__(self) -> None:
+        self.tables: dict[type, dict[str, object]] = {
+            User: {},
+            Learner: {},
+            Course: {},
+            Enquiry: {},
+            Instructor: {},
+            Vehicle: {},
+            Booking: {},
+            Entry: {},
+            Revoked: {},
+        }
+        self.pending: list[object] = []
+
+    def add(self, obj: object) -> None:
+        if getattr(obj, "id", None) is None:
+            setattr(obj, "id", str(uuid4()))
+        if getattr(obj, "created_at", None) is None:
+            setattr(obj, "created_at", datetime.now(timezone.utc))
+        if isinstance(obj, User) and obj.active is None:
+            obj.active = True
+        self.pending.append(obj)
+
+    def flush(self) -> None:
+        for obj in self.pending:
+            self.tables.setdefault(type(obj), {})[getattr(obj, "id")] = obj
+        self.pending.clear()
+
+    def commit(self) -> None:
+        self.flush()
+
+    def get(self, model: type, identifier: str, **_kwargs: object) -> object | None:
+        self.flush()
+        return self.tables.get(model, {}).get(identifier)
+
+    def _matches(self, row: object, criteria: tuple[object, ...]) -> bool:
+        for criterion in criteria:
+            if not hasattr(criterion, "left") or not hasattr(criterion, "right"):
+                continue
+            col_name = criterion.left.name
+            val = criterion.right.value
+            if getattr(row, col_name) != val:
+                return False
+        return True
+
+    def _match(self, stmt: object) -> list[object]:
+        self.flush()
+        model = stmt.column_descriptions[0]["entity"]
+        rows = list(self.tables.get(model, {}).values())
+        criteria = getattr(stmt, "_where_criteria", ())
+        return [r for r in rows if self._matches(r, criteria)]
+
+    def scalar(self, stmt: object) -> object | None:
+        rows = self._match(stmt)
+        return rows[0] if rows else None
+
+    def scalars(self, stmt: object) -> ListResult:
+        return ListResult(self._match(stmt))
+
+
+def make_client(db: InMemorySession) -> TestClient:
+    settings = Settings(
+        database_url=None,
+        jwt_secret="test-jwt-secret-that-is-at-least-32-chars",
+    )
+    app = create_app(settings)
+    app.dependency_overrides[get_session] = lambda: db
+    return TestClient(app)
+
+
+def login_headers(client: TestClient, email: str, password: str) -> dict[str, str]:
+    res = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 200
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
+def test_owner_reports_summary_and_csv_export():
+    db = InMemorySession()
+    owner = User(
+        id=str(uuid4()),
+        email="owner@firstgear.test",
+        name="Owner",
+        password_hash=passwords.hash("owner-pass-1234"),
+        role="owner",
+        active=True,
+    )
+    desk = User(
+        id=str(uuid4()),
+        email="desk@firstgear.test",
+        name="Desk",
+        password_hash=passwords.hash("desk-pass-1234"),
+        role="receptionist",
+        active=True,
+    )
+    course = Course(
+        id=str(uuid4()),
+        name="Car Learner",
+        fee_paise=750000,
+        lesson_minutes=45,
+        lessons=20,
+        vehicle_class="car",
+        description="Car Learner",
+    )
+    learner = Learner(id=str(uuid4()), name="Aarav", phone="+919820011223")
+    enq = Enquiry(
+        id=str(uuid4()),
+        learner_id=learner.id,
+        course_id=course.id,
+        source="phone",
+        stage="converted",
+    )
+    charge = Entry(
+        id=str(uuid4()),
+        kind="charge",
+        learner_id=learner.id,
+        author=owner.id,
+        data={"amount_paise": 750000, "government_paise": 0},
+    )
+    payment = Entry(
+        id=str(uuid4()),
+        kind="payment",
+        learner_id=learner.id,
+        author=owner.id,
+        data={
+            "amount_paise": 350000,
+            "government_paise": 50000,
+            "allocations": [
+                {
+                    "course_id": course.id,
+                    "amount_paise": 350000,
+                    "government_paise": 50000,
+                }
+            ],
+        },
+    )
+    for row in (owner, desk, course, learner, enq, charge, payment):
+        db.add(row)
+    db.commit()
+
+    with make_client(db) as client:
+        owner_headers = login_headers(client, "owner@firstgear.test", "owner-pass-1234")
+        desk_headers = login_headers(client, "desk@firstgear.test", "desk-pass-1234")
+
+        assert client.get("/api/v1/reports/summary", headers=desk_headers).status_code == 403
+
+        summary = client.get("/api/v1/reports/summary", headers=owner_headers)
+        assert summary.status_code == 200
+        body = summary.json()
+        assert body["school_receipts_paise"] == 300000
+        assert body["government_paise"] == 50000
+        assert body["outstanding_paise"] == 400000
+        assert body["income_by_course"]["Car Learner"] == 300000
+        assert body["enquiries"] == 1
+        assert body["converted"] == 1
+
+        csv_res = client.get("/api/v1/reports/export", headers=owner_headers)
+        assert csv_res.status_code == 200
+        assert "text/csv" in csv_res.headers["content-type"]
+        assert "school_receipts_paise,,300000" in csv_res.text
+
+
+def test_parent_grant_allows_only_linked_learner_progress():
+    db = InMemorySession()
+    desk = User(
+        id=str(uuid4()),
+        email="desk@firstgear.test",
+        name="Desk",
+        password_hash=passwords.hash("desk-pass-1234"),
+        role="receptionist",
+        active=True,
+    )
+    child = Learner(id=str(uuid4()), name="Kabir", phone="+919820011224")
+    other = Learner(id=str(uuid4()), name="Other", phone="+919820011225")
+    quiz = Entry(
+        id=str(uuid4()),
+        kind="quiz",
+        learner_id=child.id,
+        author=child.id,
+        data={"score": 4, "total": 4, "ready": True},
+    )
+    for row in (desk, child, other, quiz):
+        db.add(row)
+    db.commit()
+
+    with make_client(db) as client:
+        desk_headers = login_headers(client, "desk@firstgear.test", "desk-pass-1234")
+        grant = client.post(
+            f"/api/v1/learners/{child.id}/parents",
+            json={
+                "email": "parent@firstgear.test",
+                "name": "Meera Parent",
+                "password": "parent-pass-1234",
+            },
+            headers=desk_headers,
+        )
+        assert grant.status_code == 201
+        assert grant.json()["role"] == "parent"
+
+        parent_headers = login_headers(
+            client, "parent@firstgear.test", "parent-pass-1234"
+        )
+        own_progress = client.get(
+            f"/api/v1/learners/{child.id}/progress", headers=parent_headers
+        )
+        assert own_progress.status_code == 200
+        assert len(own_progress.json()["practice"]) == 1
+
+        other_progress = client.get(
+            f"/api/v1/learners/{other.id}/progress", headers=parent_headers
+        )
+        assert other_progress.status_code == 403
+        assert client.get("/api/v1/learners", headers=parent_headers).status_code == 403

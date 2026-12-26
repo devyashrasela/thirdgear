@@ -1,5 +1,6 @@
 import { lazy } from 'react'
 import {
+  BarChart3,
   BookOpen,
   LayoutDashboard,
   Receipt,
@@ -19,6 +20,7 @@ const CoursesPage = lazy(() => import('../features/courses/CoursesPage.jsx'))
 const UsersPage = lazy(() => import('../features/users/UsersPage.jsx'))
 const BillingPage = lazy(() => import('../features/billing/BillingPage.jsx'))
 const InvoiceDetailPage = lazy(() => import('../features/billing/InvoiceDetailPage.jsx'))
+const ReportsPage = lazy(() => import('../features/reports/ReportsPage.jsx'))
 
 function OwnerOnly({ children }) {
   const { user } = useAuth()
@@ -96,6 +98,15 @@ export const managementRoutes = [
     element: <InvoiceDetailPage />,
     handle: {
       title: 'Invoice',
+    },
+  },
+  {
+    path: 'reports',
+    element: <OwnerOnly><ReportsPage /></OwnerOnly>,
+    handle: {
+      title: 'Reports',
+      roles: ['owner'],
+      navigation: { label: 'Reports', icon: BarChart3 },
     },
   },
   {

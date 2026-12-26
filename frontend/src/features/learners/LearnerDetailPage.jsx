@@ -16,6 +16,9 @@ export default function LearnerDetailPage() {
   const { token } = useAuth()
   const queryClient = useQueryClient()
   const [pickup, setPickup] = useState(null)
+  const [parentName, setParentName] = useState('')
+  const [parentEmail, setParentEmail] = useState('')
+  const [parentPassword, setParentPassword] = useState('')
   const [statusMessage, setStatusMessage] = useState('')
   const [errorMessage, setErrorMessage] = useState('')
 
@@ -51,6 +54,19 @@ export default function LearnerDetailPage() {
       queryClient.invalidateQueries({ queryKey: ['learners'] })
     },
     onError: (err) => setErrorMessage(err.message || 'Document update failed.'),
+  })
+
+  const parentMutation = useMutation({
+    mutationFn: (payload) =>
+      apiRequest(`/learners/${learnerId}/parents`, { method: 'POST', token, body: payload }),
+    onSuccess: () => {
+      setParentName('')
+      setParentEmail('')
+      setParentPassword('')
+      setErrorMessage('')
+      setStatusMessage('Parent progress access granted.')
+    },
+    onError: (err) => setErrorMessage(err.message || 'Could not grant parent access.'),
   })
 
   if (learnerQuery.isPending) return <PageLoading />
@@ -174,6 +190,36 @@ export default function LearnerDetailPage() {
               </tbody>
             </table>
           )}
+        </Panel>
+
+        <Panel title="Parent progress access" description="Grant read-only progress access to a parent">
+          <form
+            className="stack-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              parentMutation.mutate({
+                name: parentName.trim(),
+                email: parentEmail.trim(),
+                password: parentPassword,
+              })
+            }}
+          >
+            <label className="field">
+              <span>Parent name</span>
+              <input required value={parentName} onChange={(e) => setParentName(e.target.value)} placeholder="Meera Kulkarni" />
+            </label>
+            <label className="field">
+              <span>Parent email</span>
+              <input required type="email" value={parentEmail} onChange={(e) => setParentEmail(e.target.value)} placeholder="parent@firstgear.in" />
+            </label>
+            <label className="field">
+              <span>Temporary password</span>
+              <input required type="password" minLength={10} value={parentPassword} onChange={(e) => setParentPassword(e.target.value)} />
+            </label>
+            <Button type="submit" variant="secondary" disabled={parentMutation.isPending}>
+              {parentMutation.isPending ? 'Granting…' : 'Grant parent access'}
+            </Button>
+          </form>
         </Panel>
       </div>
     </>

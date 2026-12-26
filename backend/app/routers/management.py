@@ -33,6 +33,7 @@ from app.schemas import (
     LearnerUpdate,
     LinkRequest,
     Login,
+    ParentGrant,
     TrialReserve,
     UserUpdate,
 )
@@ -432,6 +433,40 @@ def update_learner(
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(row, field, value)
     return save(db, row)
+
+
+@router.post("/learners/{learner_id}/parents", status_code=201)
+def grant_parent(
+    learner_id: str,
+    body: ParentGrant,
+    db: DbSession,
+    user: Current,
+):
+    office(user)
+    get(db, Learner, learner_id)
+    email = body.email.lower()
+    existing = db.scalar(select(User).where(User.email == email))
+    if existing is not None:
+        require(
+            existing.role == "parent",
+            409,
+            "EMAIL_EXISTS",
+            "This email already belongs to a non-parent account.",
+        )
+        existing.learner_id = learner_id
+        existing.name = body.name
+        existing.active = True
+        return save(db, existing)
+    return save(
+        db,
+        User(
+            email=email,
+            name=body.name,
+            role="parent",
+            learner_id=learner_id,
+            password_hash=passwords.hash(body.password),
+        ),
+    )
 
 
 @router.get("/me/profile")
