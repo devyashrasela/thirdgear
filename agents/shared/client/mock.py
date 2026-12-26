@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -69,9 +70,12 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         self._availability_success = _load_json(contracts_dir / "getAvailability" / "success.json")
         self._booking_success = _load_json(contracts_dir / "createBooking" / "success.json")
         self._booking_conflict = _load_json(contracts_dir / "createBooking" / "conflict.json")
+        upcoming = datetime.now(UTC).replace(microsecond=0) + timedelta(days=2)
         self._bookings: dict[str, dict[str, Any]] = {
             self._booking_success["id"]: {
                 **self._booking_success,
+                "starts_at": upcoming.isoformat(),
+                "ends_at": (upcoming + timedelta(minutes=45)).isoformat(),
                 "cancellation_credit_cost": 0,
             }
         }
@@ -265,13 +269,12 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
             return _error_response(422, "INVALID_INPUT", "Idempotency-Key header is required.")
 
         body = self._parse_json_body(request)
-        if body is None or not body.get("consent_given"):
+        if body is None or body.get("consent") is not True:
             return _error_response(422, "INVALID_INPUT", "Callback consent is required.")
 
         response_data = {
             "id": "33333333-3333-5333-8333-333333333333",
-            "reference": "AST-0001",
-            "status": "open",
+            "status": "queued",
         }
         return httpx.Response(201, json=response_data)
 
@@ -318,14 +321,12 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         token = auth.removeprefix("Bearer ").strip()
         if token not in self._issued_tokens:
             return _error_response(401, "TOKEN_EXPIRED", "Invalid or expired session token.")
-        enrollment_id = request.url.params.get(
-            "enrollment_id", "20dc240a-ab59-47b7-87ef-c1a61507a811"
-        )
         return httpx.Response(
             200,
             json={
-                "enrollment_id": enrollment_id,
-                "total_paise": 750000,
+                "charges": [],
+                "payments": [],
+                "charged_paise": 750000,
                 "paid_paise": 500000,
                 "due_paise": 250000,
             },
@@ -434,9 +435,13 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
                 "items": [
                     {
                         "id": "20dc240a-ab59-47b7-87ef-c1a61507a811",
-                        "course_name": "Car Learner",
-                        "status": "active",
-                        "remaining_unreserved": 7,
+                        "course": "Car Learner",
+                        "credit_summary": {
+                            "total": 20,
+                            "reserved": 5,
+                            "consumed": 8,
+                            "remaining_unreserved": 7,
+                        },
                     }
                 ]
             },
@@ -446,39 +451,29 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         auth = self._require_bearer(request)
         if isinstance(auth, httpx.Response):
             return auth
-        return httpx.Response(
-            200,
-            json={
-                "completed_lessons": 8,
-                "total_lessons": 20,
-                "latest_note": "Good clutch control on slopes.",
-            },
-        )
+        done = [
+            {
+                "starts_at": f"2026-01-{day:02d}T07:00:00+05:30",
+                "feedback": {"notes": "Good clutch control on slopes."},
+            }
+            for day in range(8, 0, -1)
+        ]
+        return httpx.Response(200, json={"items": done, "practice": []})
 
     def _handle_me_licence(self, request: httpx.Request) -> httpx.Response:
         auth = self._require_bearer(request)
         if isinstance(auth, httpx.Response):
             return auth
-        return httpx.Response(
-            200,
-            json={
-                "stage": "llr_active",
-                "llr_number": "KA03-LLR-2026-001",
-                "llr_expires_at": "2027-06-01",
-                "dl_test_date": None,
-            },
-        )
+        case = {
+            "stage": "learner_licence",
+            "issued_on": "2026-12-01",
+            "eligible_on": "2026-12-31",
+            "expires_on": "2027-06-01",
+        }
+        return httpx.Response(200, json={"items": [{"data": case}]})
 
     def _handle_me_documents(self, request: httpx.Request) -> httpx.Response:
         auth = self._require_bearer(request)
         if isinstance(auth, httpx.Response):
             return auth
-        return httpx.Response(
-            200,
-            json={
-                "items": [
-                    {"kind": "aadhaar", "status": "verified"},
-                    {"kind": "address_proof", "status": "pending"},
-                ]
-            },
-        )
+        return httpx.Response(200, json={"identity": "2026-12-01T10:00:00+05:30"})

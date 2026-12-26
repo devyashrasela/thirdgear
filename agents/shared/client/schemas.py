@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 
 class HealthResponse(BaseModel):
@@ -28,9 +28,10 @@ class CourseSummary(BaseModel):
     id: UUID
     name: str
     fee_paise: int = Field(ge=0)
-    pricing_unit: Literal["course", "lesson"]
+    pricing_unit: Literal["course", "lesson"] | None = None
     lesson_minutes: int = Field(gt=0)
     included_road_lessons: int | None = Field(default=None, ge=0)
+    lessons: int | None = Field(default=None, ge=0)
 
 
 class CourseListResponse(BaseModel):
@@ -88,17 +89,18 @@ class BookingResponse(BaseModel):
     version: int = Field(ge=1)
     starts_at: datetime
     ends_at: datetime
-    remaining_unreserved: int = Field(ge=0)
-    cancellation_credit_cost: int = Field(default=0, ge=0)
+    remaining_unreserved: int | None = None
+    cancellation_credit_cost: int = Field(
+        default=0,
+        ge=0,
+        validation_alias=AliasChoices("credit_cost", "cancellation_credit_cost"),
+    )
 
 
 class BookingListResponse(BaseModel):
     """Paginated response for GET /bookings."""
 
     items: list[BookingResponse]
-    total: int = Field(ge=0)
-    page: int = Field(ge=1)
-    page_size: int = Field(ge=1)
 
 
 class CreateEnquiryRequest(BaseModel):
@@ -126,15 +128,14 @@ class AssistanceRequest(BaseModel):
 
     contact: str = Field(min_length=4)
     reason: str = Field(min_length=2)
-    consent_given: bool
+    consent: Literal[True] = True
 
 
 class AssistanceResponse(BaseModel):
     """Reference-only response for POST /assistance (201)."""
 
     id: UUID
-    reference: str
-    status: str = "open"
+    status: str = "queued"
 
 
 class UnlinkResponse(BaseModel):
@@ -165,13 +166,21 @@ class LearnerProfile(BaseModel):
     phone: str
 
 
+class CreditSummary(BaseModel):
+    """Lesson credit counts for one enrollment."""
+
+    total: int
+    reserved: int
+    consumed: int
+    remaining_unreserved: int
+
+
 class EnrollmentSummary(BaseModel):
     """Item in GET /me/enrollments."""
 
     id: UUID
-    course_name: str
-    status: str
-    remaining_unreserved: int = Field(ge=0)
+    course: str
+    credit_summary: CreditSummary
 
 
 class EnrollmentListResponse(BaseModel):
@@ -181,51 +190,69 @@ class EnrollmentListResponse(BaseModel):
 
 
 class BillingSummary(BaseModel):
-    """Learner balance summary returned by GET /me/billing."""
+    """Learner balance across all courses, returned by GET /me/billing."""
 
-    enrollment_id: UUID
-    total_paise: int = Field(ge=0)
-    paid_paise: int = Field(ge=0)
-    due_paise: int = Field(ge=0)
+    charged_paise: int
+    paid_paise: int
+    due_paise: int
+
+
+class LessonFeedback(BaseModel):
+    """Instructor feedback stored on a completed lesson."""
+
+    notes: str | None = None
+
+
+class CompletedLesson(BaseModel):
+    """Item in GET /me/progress."""
+
+    starts_at: datetime
+    feedback: LessonFeedback = Field(default_factory=LessonFeedback)
+
+
+class ProgressResponse(BaseModel):
+    """Response for GET /me/progress (completed lessons, newest first)."""
+
+    items: list[CompletedLesson]
 
 
 class ProgressSummary(BaseModel):
-    """Response for GET /me/progress."""
+    """Progress figures shown to the learner, derived from two API calls."""
 
     completed_lessons: int = Field(ge=0)
     total_lessons: int = Field(ge=0)
     latest_note: str | None = None
 
 
-class LicenceStatus(BaseModel):
-    """Response for GET /me/licence."""
+class LicenceData(BaseModel):
+    """Dates and stage held on one licence case."""
 
     stage: str
-    llr_number: str | None = None
-    llr_expires_at: str | None = None
-    dl_test_date: str | None = None
+    issued_on: str | None = None
+    eligible_on: str | None = None
+    expires_on: str | None = None
 
 
-class DocumentItem(BaseModel):
-    """Single item in GET /me/documents."""
+class LicenceRecord(BaseModel):
+    """Item in GET /me/licence."""
 
-    kind: str
-    status: str
+    data: LicenceData
 
 
-class DocumentChecklist(BaseModel):
-    """Response for GET /me/documents."""
+class LicenceStatus(BaseModel):
+    """Response for GET /me/licence (newest case first)."""
 
-    items: list[DocumentItem]
+    items: list[LicenceRecord]
 
 
 class ClaimedNotification(BaseModel):
-    """Leased Telegram notification returned by POST /agent/notifications/claim."""
+    """Leased notification returned by POST /agent/notifications/claim."""
 
     id: UUID
-    external: str
+    # The deployed claim route does not return the chat ID yet.
+    external: str | None = None
     message: str
-    dedupe_key: str | None = None
+    dedupe: str | None = None
 
 
 class ClaimNotificationsResponse(BaseModel):
@@ -237,4 +264,4 @@ class ClaimNotificationsResponse(BaseModel):
 class AckNotificationResponse(BaseModel):
     """Response for POST /agent/notifications/{id}/ack."""
 
-    status: str = "sent"
+    status: str = "delivered"
