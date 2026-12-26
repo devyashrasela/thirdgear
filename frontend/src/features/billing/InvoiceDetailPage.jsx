@@ -44,7 +44,7 @@ export default function InvoiceDetailPage() {
     <>
       <div className="page-heading">
         <div>
-          <h1>Invoice #{invoice.id.slice(0, 8).toUpperCase()}</h1>
+          <h1>Invoice #{data.number ?? invoice.id.slice(0, 8).toUpperCase()}</h1>
           <p>{[schoolQuery.data?.name, schoolQuery.data?.city].filter(Boolean).join(' · ')} · Issued {formatIstDateTime(invoice.created_at)}</p>
         </div>
         <div className="dashboard-actions">

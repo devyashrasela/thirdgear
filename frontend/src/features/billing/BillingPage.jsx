@@ -293,7 +293,7 @@ export default function BillingPage() {
               invoicesQuery.data.items.map((invoice) => (
                 <div className="attention-row" key={invoice.id}>
                   <div>
-                    <strong>Invoice #{invoice.id.slice(0, 8).toUpperCase()}</strong>
+                    <strong>Invoice #{invoice.number ?? invoice.id.slice(0, 8).toUpperCase()}</strong>
                     <p>{formatIstDateTime(invoice.created_at)} · {formatInr(invoice.charged_paise)}</p>
                   </div>
                   <Button variant="secondary" to={`/app/invoices/${invoice.id}`}>View</Button>
