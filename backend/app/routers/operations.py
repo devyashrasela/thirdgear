@@ -365,6 +365,7 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
     for row in list(rows):
         old = get(db, Vehicle, row.vehicle_id)
         new = replacement_vehicle(db, row)
+        what = "driving test" if row.kind == "test" else "lesson"
         when = f"{row.starts_at.astimezone(IST):%d %b at %H:%M} IST"
         row.version += 1
         if new:
@@ -374,7 +375,7 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
             notify(
                 db,
                 row,
-                f"{old.label} is unavailable. Your {when} lesson is now in {new.label}, "
+                f"{old.label} is unavailable. Your {when} {what} is now in {new.label}, "
                 "same time and instructor.",
             )
         else:
@@ -382,7 +383,7 @@ def move_to_another_car(db, rows) -> list[dict[str, object]]:
             notify(
                 db,
                 row,
-                f"{old.label} is unavailable for your {when} lesson. Reception is arranging a replacement.",
+                f"{old.label} is unavailable for your {when} {what}. Reception is arranging a replacement.",
             )
         learner = db.get(Learner, row.learner_id)
         teacher = db.get(Instructor, row.instructor_id)
@@ -809,7 +810,7 @@ def replacement_slots(
     if row.kind == "test":
         case, car_id = driving_test_rules(db, row)
         require_test_date(case, date)
-    return {
+    found = {
         "slots": search_availability(
             db,
             learner_id=row.learner_id,
@@ -817,9 +818,12 @@ def replacement_slots(
             day=date,
             ignore_booking_id=row.id,
             gender_preference=preference,
-            vehicle_id=car_id,
+            practice_car_id=car_id,
         )
     }
+    if car_id:
+        found["practice_vehicle"] = get(db, Vehicle, car_id).label
+    return found
 
 
 @router.get("/enquiries/{enquiry_id}/slots", operation_id="listTrialSlots")

@@ -147,7 +147,9 @@ def licences(db:DbSession,user:Current):
     attempts=entries(db,"attempt")
     items=[]
     for case in entries(db,"licence"):
-        learner=db.get(Learner,case.learner_id);car=practice_vehicle_id(db,case.learner_id)
+        learner=db.get(Learner,case.learner_id)
+        latest=db.scalar(select(Enrollment).where(Enrollment.learner_id==case.learner_id).order_by(Enrollment.created_at.desc(),Enrollment.id.desc()).limit(1))
+        car=practice_vehicle_id(db,case.learner_id,get(db,Course,latest.course_id).vehicle_class) if latest else None
         mine=[a for a in attempts if a.data.get("licence_id")==case.id]
         pending=next((a for a in mine if a.data["result"]=="pending"),None)
         booked=db.get(Booking,pending.data["booking_id"]) if pending else None
@@ -179,10 +181,11 @@ def test_slots(identifier:str,enrollment_id:str,date:date,db:DbSession,user:Curr
     office(user);case=get(db,Entry,identifier);en=get(db,Enrollment,enrollment_id)
     require(case.kind=="licence" and en.learner_id==case.learner_id)
     require_test_date(case.data,date)
-    car=practice_vehicle_id(db,en.learner_id)
+    course=get(db,Course,en.course_id)
+    car=practice_vehicle_id(db,en.learner_id,course.vehicle_class)
     label=get(db,Vehicle,car).label if car else None
-    # Offer only the car the learner practised on, when there is one.
-    found=search_availability(db,learner_id=en.learner_id,course=get(db,Course,en.course_id),day=date,vehicle_id=car,gender_preference=preference)
+    # Only the car the learner practised in, unless it is off road or blocked at that time.
+    found=search_availability(db,learner_id=en.learner_id,course=course,day=date,practice_car_id=car,gender_preference=preference)
     return {"slots":found,"practice_vehicle":label}
 
 class Attempt(BaseModel):
@@ -195,7 +198,8 @@ def book_test(identifier:str,body:Attempt,db:DbSession,user:Current,key:str=Head
         case=get(db,Entry,identifier,True);en=get(db,Enrollment,body.enrollment_id,True)
         require(case.kind=="licence" and en.learner_id==case.learner_id)
         require(case.data["stage"] not in ("booked","passed"),409,"TEST_STATUS","This learner already has a booked or passed test.")
-        row=reserve_test(db,enrollment=en,course=get(db,Course,en.course_id),slot_id=body.slot_id,practice_vehicle_id=practice_vehicle_id(db,en.learner_id))
+        course=get(db,Course,en.course_id)
+        row=reserve_test(db,enrollment=en,course=course,slot_id=body.slot_id,practice_car_id=practice_vehicle_id(db,en.learner_id,course.vehicle_class))
         require_test_date(case.data,row.starts_at)
         case.data={**case.data,"stage":"booked"}
         return public(record(db,user,"attempt",{"licence_id":case.id,"booking_id":row.id,"result":"pending"},en.learner_id))
