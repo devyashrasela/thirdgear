@@ -57,6 +57,7 @@ export const managementRoutes = [
   },
   {
     path: 'enquiries/:enquiryId',
+    roles: ['owner', 'receptionist'],
     element: <EnquiryDetailPage />,
     handle: {
       title: 'Enquiry details',

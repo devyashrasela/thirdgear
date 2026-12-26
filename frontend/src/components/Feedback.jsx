@@ -1,6 +1,6 @@
 import { Button } from './Button.jsx'
 
-export function Feedback({ title, children, action, to, onAction, busy = false }) {
+export function Feedback({ title, description, children = description, action, to, onAction, busy = false }) {
   return (
     <section className="feedback" aria-busy={busy}>
       <div role={busy ? 'status' : undefined}>
