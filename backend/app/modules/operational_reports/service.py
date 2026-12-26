@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Booking, Course, Entry, Instructor, Learner
+from app.modules.finance.ledger import settle
 from app.modules.fleet.papers import entry_day
 from app.modules.scheduling.rules import IST
 from app.security import get, require
@@ -157,7 +158,9 @@ def learner_balances(db: Session, *, as_of: date) -> tuple[list[dict], list[dict
             "learner_id": learner_id,
             "name": learner.name,
             "phone": learner.phone,
-            "last_payment_at": max((e.created_at for e in payments), default=None),
+            "last_payment_at": max(
+                (e.created_at for e in payments if e.data["amount_paise"] > 0), default=None
+            ),
         }
         if due < 0:
             credits.append({**row, "credit_paise": -due})
@@ -182,22 +185,7 @@ def _unpaid_charges(
     db: Session, charges: list[Entry], payments: list[Entry]
 ) -> tuple[datetime, list[dict]]:
     """The oldest unpaid charge date and the unpaid amount for each enrolment."""
-    # A cancelled charge and its reversal drop out together, freeing anything paid on it.
-    reversed_ids = {c.data.get("reverses") for c in charges} - {None}
-    live = [c for c in charges if c.id not in reversed_ids and not c.data.get("reverses")]
-    owing = {c.id: c.data["amount_paise"] for c in live}
-    spare = sum(e.data["amount_paise"] for e in payments)
-    for payment in payments:
-        for part in payment.data.get("allocations", []):
-            charge_id = part.get("charge_id")
-            take = min(owing.get(charge_id, 0), part["amount_paise"])
-            if take > 0:
-                owing[charge_id] -= take
-                spare -= take
-    for charge in live:
-        take = max(0, min(owing[charge.id], spare))
-        owing[charge.id] -= take
-        spare -= take
+    live, owing, _ = settle(charges, payments)
 
     groups: dict[tuple, int] = {}
     unpaid = [c for c in live if owing[c.id] > 0]

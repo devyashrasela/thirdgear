@@ -53,6 +53,7 @@ class CourseCreate(BaseModel):
     lessons: int = Field(ge=1, le=100)
     vehicle_class: Literal["car", "scooter"]
     description: str = Field(default="", max_length=1000)
+    extra_lesson_paise: int | None = Field(default=None, gt=0, le=100_000_000)
 
 
 class CourseUpdate(BaseModel):
@@ -62,6 +63,8 @@ class CourseUpdate(BaseModel):
     lessons: int | None = Field(default=None, ge=1, le=100)
     vehicle_class: Literal["car", "scooter"] | None = None
     description: str | None = Field(default=None, max_length=1000)
+    # Null goes back to the standard fee.
+    extra_lesson_paise: int | None = Field(default=None, gt=0, le=100_000_000)
 
 
 class LearnerCreate(BaseModel):
@@ -174,6 +177,14 @@ class Charge(BaseModel):
 
 
 class Payment(BaseModel):
+    learner_id: str
+    amount_paise: int = Field(gt=0, le=100_000_000)
+    description: Text
+    method: Literal["cash", "card", "upi"] = "cash"
+    reference: str | None = Field(default=None, max_length=100)
+
+
+class Refund(BaseModel):
     learner_id: str
     amount_paise: int = Field(gt=0, le=100_000_000)
     description: Text
