@@ -14,7 +14,7 @@ from app.models import Booking, Entry, Notice, Vehicle, now
 from app.modules.fleet.papers import all_papers, due_dates
 from app.modules.licences.rules import expiry_alert_level, licence_reminder
 from app.modules.notifications.email import send_due_emails
-from app.modules.notifications.staff import alert, office_ids
+from app.modules.notifications.staff import alert, office_ids, sent_alerts
 from app.modules.scheduling.rules import IST
 
 
@@ -106,7 +106,7 @@ def enqueue_vehicle_alerts(db: Session, *, clock_now: datetime | None = None) ->
     """Alert the office 30, 7 and 1 days before a vehicle date, and once after it."""
     today = (clock_now or now()).astimezone(IST).date()
     papers = all_papers(db)
-    office = None
+    office = sent = None
     created = 0
     for car in db.scalars(select(Vehicle)):
         for what, due in due_dates(car, papers.get(car.id, {})):
@@ -114,6 +114,7 @@ def enqueue_vehicle_alerts(db: Session, *, clock_now: datetime | None = None) ->
             if level is None:
                 continue
             office = office_ids(db) if office is None else office
+            sent = sent_alerts(db) if sent is None else sent
             state = (
                 "is overdue since" if level == "expired"
                 else "is due today, on" if due == today
@@ -127,6 +128,7 @@ def enqueue_vehicle_alerts(db: Session, *, clock_now: datetime | None = None) ->
                 message=f"{car.label}: {what} {state} {due:%d %b %Y}."
                 + (blocked if level == "expired" else ""),
                 vehicle_id=car.id,
+                sent=sent,
             )
     db.flush()
     return created

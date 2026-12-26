@@ -7,9 +7,11 @@ import { Button } from '../../components/Button.jsx'
 import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { formatInr, formatIstDate, istDate } from '../../utils/format.js'
-import { MoreReports } from './MoreReports.jsx'
+import { DuesReports, EnquiryReports, MoneyByMethod, VehicleReports } from './MoreReports.jsx'
 import { useAuth } from '../auth/authContext.jsx'
+import './reports.css'
 
+const TABS = [['earnings', 'Earnings'], ['dues', 'Dues'], ['instructors', 'Instructor pay'], ['vehicles', 'Vehicles'], ['enquiries', 'Enquiries']]
 
 function formatRatio(numerator, denominator) {
   if (!denominator) return 'Unavailable'
@@ -38,26 +40,24 @@ function InstructorRateForm({ row, label, token }) {
   const paise = toRatePaise(draft ?? saved)
 
   return (
-    <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
+    <form className="rate-form" onSubmit={(event) => {
       event.preventDefault()
       if (paise !== null) mutation.mutate(paise)
     }}>
-      <label className="field flex-1">
-        <span>{label} (INR per hour)</span>
-        <input type="number" min="1" max="5000" step="0.01" required
-          value={draft ?? saved} disabled={mutation.isPending}
-          onChange={(event) => { mutation.reset(); setDraft(event.target.value) }} />
-      </label>
-      <Button type="submit" disabled={mutation.isPending || paise === null}
-        aria-label={`Save rate for ${label}`}>Save</Button>
-      {saved && (
-        <Button type="button" disabled={mutation.isPending} onClick={() => {
-          if (window.confirm(`Use the default hourly rate for ${label} going forward?`)) mutation.mutate(null)
-        }}>Use default</Button>
+      <input type="number" min="1" max="5000" step="0.01" required aria-label={`${label} rate in INR per hour`}
+        placeholder="Default" value={draft ?? saved} disabled={mutation.isPending}
+        onChange={(event) => { mutation.reset(); setDraft(event.target.value) }} />
+      {draft !== null && draft !== saved && (
+        <Button type="submit" disabled={mutation.isPending || paise === null}
+          aria-label={`Save rate for ${label}`}>{mutation.isPending ? 'Saving…' : 'Save'}</Button>
       )}
-      {mutation.isPending && <p role="status">Saving rate for {label}…</p>}
-      {mutation.isSuccess && <p role="status">Rate updated for {label}.</p>}
-      {mutation.isError && <p className="form-error" role="alert">{label}: {mutation.error.message}</p>}
+      {saved && (draft === null || draft === saved) && (
+        <button type="button" className="link-button" disabled={mutation.isPending} onClick={() => {
+          if (window.confirm(`Use the default hourly rate for ${label} going forward?`)) mutation.mutate(null)
+        }}>Use default</button>
+      )}
+      {mutation.isSuccess && <small role="status">Saved</small>}
+      {mutation.isError && <small className="form-error" role="alert">{mutation.error.message}</small>}
     </form>
   )
 }
@@ -73,6 +73,7 @@ export default function ReportsPage() {
   const [end, setEnd] = useState(today)
   const [exportError, setExportError] = useState('')
   const [exporting, setExporting] = useState(false)
+  const [tab, setTab] = useState('earnings')
   const period = `start=${start}&end=${end}&hourly_rate_paise=${ratePaise}`
 
   const reportQuery = useQuery({
@@ -84,32 +85,43 @@ export default function ReportsPage() {
   })
 
   function payBody() {
-    if (payRows.length === 0) return <Feedback title="No completed bookings in period" />
+    const worked = new Map(payRows.map((row) => [row.instructor_id, row]))
+    const rows = [...payRows, ...savedRates.filter((row) => !worked.has(row.instructor_id))]
+    if (rows.length === 0) return <Feedback title="No instructors yet" />
+    const rateById = new Map(savedRates.map((row) => [row.instructor_id, row]))
     return (
-      <div style={{ overflowX: 'auto' }}>
-        <table className="lesson-table">
+      <div className="table-scroll">
+        <table className="lesson-table report-table">
           <thead>
             <tr>
               <th scope="col">Instructor</th>
-              <th scope="col">Bookings</th>
-              <th scope="col">Time</th>
-              <th scope="col">Rate</th>
-              <th scope="col">Earnings</th>
+              <th scope="col" className="num">Bookings</th>
+              <th scope="col" className="num">Time</th>
+              <th scope="col" className="num">Earnings</th>
+              <th scope="col">Rate (INR per hour)</th>
             </tr>
           </thead>
           <tbody>
-            {payRows.map((row) => (
-              <tr key={row.instructor_id}>
-                <td><strong>{instructorLabel(row)}</strong></td>
-                <td>{row.lessons_completed}</td>
-                <td>
-                  {row.taught_minutes} min
-                  <small>{Object.entries(row.minutes_by_kind ?? {}).filter(([, mins]) => mins).map(([kind, mins]) => `${kind} ${mins}`).join(' · ')}</small>
-                </td>
-                <td>{row.hourly_rates_paise.map((paise) => formatInr(paise)).join(", ")}/hr</td>
-                <td><strong>{formatInr(row.earnings_paise)}</strong></td>
-              </tr>
-            ))}
+            {rows.map((row) => {
+              const work = worked.get(row.instructor_id)
+              const saved = rateById.get(row.instructor_id)
+              const paid = work?.hourly_rates_paise ?? []
+              return (
+                <tr key={row.instructor_id}>
+                  <td><strong>{instructorLabel(row)}</strong></td>
+                  <td className="num">{work?.lessons_completed ?? 0}</td>
+                  <td className="num">
+                    {work?.taught_minutes ?? 0} min
+                    <small>{Object.entries(work?.minutes_by_kind ?? {}).filter(([, mins]) => mins).map(([kind, mins]) => `${kind} ${mins}`).join(' · ')}</small>
+                  </td>
+                  <td className="num">
+                    <strong>{formatInr(work?.earnings_paise ?? 0)}</strong>
+                    {paid.length > 0 && <small>at {paid.map((paise) => formatInr(paise)).join(', ')}/hr</small>}
+                  </td>
+                  <td>{saved ? <InstructorRateForm row={saved} label={instructorLabel(saved)} token={token} /> : '—'}</td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -138,22 +150,26 @@ export default function ReportsPage() {
 
   // The date controls stay on screen whatever happens below, so a bad period can be fixed.
   const heading = (
-    <div className="page-heading">
-      <div>
-        <h1>Reports & reconciliation</h1>
-        <p>Cash basis: money counts on the day it is received, including advances for lessons not yet taught.</p>
-      </div>
-      <div className="dashboard-actions">
-        {ranges.map(([label, from]) => (
-          <Button key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</Button>
-        ))}
-        <CalendarField label="Start date" required value={start} max={end} onChange={setStart} />
-        <CalendarField label="End date" required value={end} min={start} onChange={setEnd} />
+    <>
+      <div className="page-heading">
+        <div>
+          <h1>Reports</h1>
+          <p>Money counts on the day it is received, including advances for lessons not yet taught.</p>
+        </div>
         <Button variant="primary" onClick={handleExport} disabled={exporting || reportQuery.isPlaceholderData}>
           <Download size={16} aria-hidden="true" /> {exporting ? 'Exporting…' : 'Export CSV'}
         </Button>
       </div>
-    </div>
+      <div className="report-toolbar">
+        <div className="segmented" role="group" aria-label="Quick periods">
+          {ranges.map(([label, from]) => (
+            <button type="button" key={label} onClick={() => { setStart(from); setEnd(today) }} aria-pressed={start === from && end === today}>{label}</button>
+          ))}
+        </div>
+        <CalendarField label="Start date" required value={start} max={end} onChange={setStart} />
+        <CalendarField label="End date" required value={end} min={start} onChange={setEnd} />
+      </div>
+    </>
   )
 
   if (reportQuery.isError) {
@@ -168,109 +184,87 @@ export default function ReportsPage() {
     ? `${row.instructor_name} (${row.instructor_id.slice(0, 8)})`
     : row.instructor_name
 
+  const statement = [
+    ['Gross collections', data.gross_collections_paise, 'total'],
+    ['Government fees, passed on', -data.government_paise],
+    ['School receipts', data.school_receipts_paise, 'total'],
+    ['GST included in receipts', -data.gst_paise],
+    ['Vehicle costs', -data.vehicle_costs_total_paise],
+    ['Instructor pay (estimate)', -data.instructor_pay_paise],
+    ['Net earnings', data.net_earnings_paise, 'result'],
+  ]
+  const income = Object.entries(data.income_by_course ?? {}).sort((a, b) => b[1] - a[1])
+
   return (
     <>
       {heading}
 
       {exportError && <p className="form-error" role="alert">{exportError}</p>}
-
       {reportQuery.isPlaceholderData && <p role="status">Updating figures…</p>}
 
-      <section className="stats" aria-label="Financial summary">
+      <section className="stats report-stats" aria-label="Summary">
         <div className="stat"><h2>Gross collections</h2><strong>{formatInr(data.gross_collections_paise)}</strong><p>All money received</p></div>
-        <div className="stat"><h2>Government fees</h2><strong>{formatInr(data.government_paise)}</strong><p>Passed on, not earnings</p></div>
-        <div className="stat"><h2>School receipts</h2><strong>{formatInr(data.school_receipts_paise)}</strong><p>Includes GST, no government fees</p></div>
-        <div className="stat"><h2>Net earnings</h2><strong>{formatInr(data.net_earnings_paise)}</strong><p>After GST, vehicle costs and pay</p></div>
-      </section>
-      <section className="stats" aria-label="Tax, balances and ratios">
-        <div className="stat"><h2>GST in receipts</h2><strong>{formatInr(data.gst_paise)}</strong><p>Taxable value {formatInr(data.taxable_paise)}</p></div>
-        <div className="stat"><h2>Outstanding dues</h2><strong>{formatInr(data.outstanding_paise)}</strong><p>As of {data.period_end}</p></div>
-        <div className="stat"><h2>Learner credit</h2><strong>{formatInr(data.credit_paise)}</strong><p>Owed back to learners as of {end}</p></div>
-        <div className="stat"><h2>Lead conversion</h2><strong>{formatRatio(data.converted, data.enquiries)}</strong><p>First-time pass: {formatRatio(data.first_passes, data.first_attempts)}</p></div>
+        <div className="stat"><h2>Net earnings</h2><strong>{formatInr(data.net_earnings_paise)}</strong><p>After fees, GST, costs and pay</p></div>
+        <div className="stat"><h2>Outstanding dues</h2><strong>{formatInr(data.outstanding_paise)}</strong><p>As of {formatIstDate(data.period_end)}</p></div>
+        <div className="stat"><h2>Lead conversion</h2><strong>{formatRatio(data.converted, data.enquiries)}</strong><p>First-time test pass: {formatRatio(data.first_passes, data.first_attempts)}</p></div>
       </section>
 
-      <Panel title="How net earnings is worked out" description={`${formatIstDate(data.period_start)} to ${formatIstDate(data.period_end)}, both days included`}>
-        <table className="lesson-table">
-          <tbody>
-            <tr><th scope="row">Gross collections</th><td>{formatInr(data.gross_collections_paise)}</td></tr>
-            <tr><th scope="row">Less government fees</th><td>{formatInr(-data.government_paise)}</td></tr>
-            <tr><th scope="row">Less GST included in school receipts</th><td>{formatInr(-data.gst_paise)}</td></tr>
-            <tr><th scope="row">Less vehicle costs</th><td>{formatInr(-data.vehicle_costs_total_paise)}</td></tr>
-            <tr><th scope="row">Less instructor pay (estimate at each instructor’s rate)</th><td>{formatInr(-data.instructor_pay_paise)}</td></tr>
-            <tr><th scope="row">Net earnings</th><td><strong>{formatInr(data.net_earnings_paise)}</strong></td></tr>
-          </tbody>
-        </table>
-        <div className="detail-list">
-          <p>Instructor pay is completed booked time at the rate in effect when each booking started, or {formatInr(data.hourly_rate_paise)}/hr if none is saved. It is not a record of money paid out.</p>
-          <p>Traffic fines are not deducted, because who pays them is not recorded.</p>
-          <p>Learner credit is not deducted. It is a balance to date, held as advances or reversed charges.</p>
-        </div>
-      </Panel>
+      <div className="report-tabs" role="tablist" aria-label="Report sections">
+        {TABS.map(([key, label]) => (
+          <button type="button" role="tab" key={key} id={`tab-${key}`} aria-selected={tab === key} aria-controls="report-section" onClick={() => setTab(key)}>{label}</button>
+        ))}
+      </div>
 
-      <div className="management-grid">
-        <Panel title="Income by course" description="School receipts in INR, GST included">
-          {Object.keys(data.income_by_course ?? {}).length === 0 ? (
-            <Feedback title="No course receipts in range" />
-          ) : (
-            <table className="lesson-table">
-              <thead><tr><th scope="col">Course</th><th scope="col">Receipts</th></tr></thead>
-              <tbody>
-                {Object.entries(data.income_by_course).map(([course, paise]) => (
-                  <tr key={course}><td>{course}</td><td><strong>{formatInr(paise)}</strong></td></tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Panel>
-
-        <Panel title="Vehicle costs & instructor hours" description="Operational breakdown for period">
-          <table className="lesson-table">
-            <thead><tr><th scope="col">Category</th><th scope="col">Item</th><th scope="col">Total</th></tr></thead>
-            <tbody>
-              {Object.entries(data.vehicle_costs ?? {}).map(([vehicle, paise]) => (
-                <tr key={`cost-${vehicle}`}><td>Vehicle cost</td><td>{vehicle}</td><td>{formatInr(paise)}</td></tr>
-              ))}
-              {Object.entries(data.fines?.by_vehicle ?? {}).map(([vehicle, paise]) => (
-                <tr key={`fine-${vehicle}`}><td>Traffic fines</td><td>{vehicle}</td><td>{formatInr(paise)}</td></tr>
-              ))}
-              {payRows.map((row) => (
-                <tr key={`hrs-${row.instructor_id}`}><td>Taught time</td><td>{instructorLabel(row)}</td><td>{row.taught_minutes} min</td></tr>
-              ))}
-              {Object.keys(data.vehicle_costs ?? {}).length === 0 && payRows.length === 0 && !data.fines?.count && (
-                <tr><td colSpan={3}>No vehicle costs, fines or completed lessons in this period.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </Panel>
-
-        <MoreReports data={data} />
-
-        <Panel
-          title="Instructor pay"
-          description={`Default rate ${formatInr(data.hourly_rate_paise)}/hr`}
-          actions={<span className="chart-total"><strong>{formatInr(data.instructor_pay_paise)}</strong> total</span>}
-        >
-          <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
-            event.preventDefault()
-            const nextRate = toRatePaise(rate)
-            if (nextRate !== null) setRatePaise(nextRate)
-          }}>
-            <label className="field"><span>Default hourly rate (INR)</span>
-              <input type="number" min="1" max="5000" step="0.01" required value={rate} onChange={(e) => setRate(e.target.value)} />
-            </label>
-            <Button type="submit" disabled={toRatePaise(rate) === null}>Apply rate</Button>
-          </form>
-          {payBody()}
-          {savedRates.length > 0 && (
-            <div className="stack-form">
-              <h3>Saved rates</h3>
-              <p>Changes apply to bookings that start after the rate is saved.</p>
-              {savedRates.map((row) => (
-                <InstructorRateForm key={row.instructor_id} row={row} label={instructorLabel(row)} token={token} />
-              ))}
+      <div id="report-section" role="tabpanel" aria-labelledby={`tab-${tab}`} className="report-section">
+        {tab === 'earnings' && (
+          <div className="report-columns">
+            <Panel title="How net earnings is worked out" description={`${formatIstDate(data.period_start)} to ${formatIstDate(data.period_end)}, both days included`}>
+              <table className="lesson-table report-table statement">
+                <tbody>
+                  {statement.map(([label, paise, kind]) => (
+                    <tr key={label} className={kind}><th scope="row">{label}</th><td className="num">{formatInr(paise)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              <ul className="report-notes">
+                <li>Instructor pay is completed booked time at each instructor’s rate, or {formatInr(data.hourly_rate_paise)}/hr if none is saved. It is not money paid out.</li>
+                <li>Traffic fines and learner credit are not deducted.</li>
+              </ul>
+            </Panel>
+            <div className="report-stack">
+              <Panel title="Income by course" description="School receipts, GST included">
+                {income.length === 0 ? <Feedback title="No course receipts in range" /> : (
+                  <table className="lesson-table report-table">
+                    <thead><tr><th scope="col">Course</th><th scope="col" className="num">Receipts</th></tr></thead>
+                    <tbody>{income.map(([course, paise]) => <tr key={course}><td>{course}</td><td className="num"><strong>{formatInr(paise)}</strong></td></tr>)}</tbody>
+                  </table>
+                )}
+              </Panel>
+              <MoneyByMethod data={data} />
             </div>
-          )}
-        </Panel>
+          </div>
+        )}
+        {tab === 'dues' && <DuesReports data={data} />}
+        {tab === 'instructors' && (
+          <Panel
+            title="Instructor pay"
+            description="A changed rate applies to bookings that start after it is saved"
+            actions={<span className="chart-total"><strong>{formatInr(data.instructor_pay_paise)}</strong> total</span>}
+          >
+            <form className="default-rate" onSubmit={(event) => {
+              event.preventDefault()
+              const nextRate = toRatePaise(rate)
+              if (nextRate !== null) setRatePaise(nextRate)
+            }}>
+              <label htmlFor="default-rate">Default rate (INR per hour)</label>
+              <input id="default-rate" type="number" min="1" max="5000" step="0.01" required value={rate} onChange={(e) => setRate(e.target.value)} />
+              <Button type="submit" disabled={toRatePaise(rate) === null}>Apply</Button>
+            </form>
+            {payBody()}
+          </Panel>
+        )}
+        {tab === 'vehicles' && <VehicleReports data={data} />}
+        {tab === 'enquiries' && <EnquiryReports data={data} />}
       </div>
     </>
   )

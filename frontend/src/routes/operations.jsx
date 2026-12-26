@@ -1,11 +1,11 @@
-import { lazy } from 'react'
 import { CalendarDays, CarFront, IdCard, UserRound } from 'lucide-react'
+import { lazyPage } from '../utils/lazyPage.js'
 
-const InstructorsPage = lazy(() => import('../features/instructors/InstructorsPage.jsx'))
+const InstructorsPage = lazyPage(() => import('../features/instructors/InstructorsPage.jsx'))
 
-const SchedulePage = lazy(() => import('../features/scheduling/SchedulePage.jsx'))
-const FleetPage = lazy(() => import('../features/fleet/FleetPage.jsx'))
-const LicencesPage = lazy(() => import('../features/licences/LicencesPage.jsx'))
+const SchedulePage = lazyPage(() => import('../features/scheduling/SchedulePage.jsx'))
+const FleetPage = lazyPage(() => import('../features/fleet/FleetPage.jsx'))
+const LicencesPage = lazyPage(() => import('../features/licences/LicencesPage.jsx'))
 
 export const operationsRoutes = [
   {

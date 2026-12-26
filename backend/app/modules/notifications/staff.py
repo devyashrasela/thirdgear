@@ -15,6 +15,10 @@ def office_ids(db: Session) -> list[str]:
     return [u.id for u in db.scalars(select(User)) if u.active and u.role in ("owner", "receptionist")]
 
 
+def sent_alerts(db: Session) -> list[Entry]:
+    return list(db.scalars(select(Entry).where(Entry.kind == KIND)))
+
+
 def alert(
     db: Session,
     *,
@@ -23,11 +27,15 @@ def alert(
     message: str,
     vehicle_id: str | None = None,
     author: str = "system",
+    sent: list[Entry] | None = None,
 ) -> int:
-    """Tell each user once per dedupe key. The caller commits."""
+    """Tell each user once per dedupe key. The caller commits.
+
+    Pass `sent` (from `sent_alerts`) when raising several, to read them once.
+    """
     told = {
         e.data["to"]
-        for e in db.scalars(select(Entry).where(Entry.kind == KIND))
+        for e in (sent_alerts(db) if sent is None else sent)
         if e.data["dedupe"] == dedupe
     }
     added = 0

@@ -1,4 +1,3 @@
-import { lazy } from 'react'
 import { CalendarDays, GraduationCap, LayoutDashboard, Link2, Receipt } from 'lucide-react'
 import { Navigate, Outlet, useNavigate, useRoutes } from 'react-router-dom'
 import { Feedback } from '../components/Feedback.jsx'
@@ -7,14 +6,15 @@ import LoginPage from '../features/auth/LoginPage.jsx'
 import { AppLayout } from '../layout/AppLayout.jsx'
 import { managementRoutes } from './management.jsx'
 import { operationsRoutes } from './operations.jsx'
+import { lazyPage } from '../utils/lazyPage.js'
 
-const LearnerDashboard = lazy(() => import('../features/dashboard/LearnerDashboard.jsx'))
-const LearnerAccountPage = lazy(() => import('../features/account/LearnerAccountPage.jsx'))
-const LearnerBillingPage = lazy(() => import('../features/billing/LearnerBillingPage.jsx'))
-const LearnerLessonsPage = lazy(() => import('../features/scheduling/LearnerLessonsPage.jsx'))
-const InvoiceDetailPage = lazy(() => import('../features/billing/InvoiceDetailPage.jsx'))
-const PracticePage = lazy(() => import('../features/quizzes/PracticePage.jsx'))
-const FamilyProgressPage = lazy(() => import('../features/family/FamilyProgressPage.jsx'))
+const LearnerDashboard = lazyPage(() => import('../features/dashboard/LearnerDashboard.jsx'))
+const LearnerAccountPage = lazyPage(() => import('../features/account/LearnerAccountPage.jsx'))
+const LearnerBillingPage = lazyPage(() => import('../features/billing/LearnerBillingPage.jsx'))
+const LearnerLessonsPage = lazyPage(() => import('../features/scheduling/LearnerLessonsPage.jsx'))
+const InvoiceDetailPage = lazyPage(() => import('../features/billing/InvoiceDetailPage.jsx'))
+const PracticePage = lazyPage(() => import('../features/quizzes/PracticePage.jsx'))
+const FamilyProgressPage = lazyPage(() => import('../features/family/FamilyProgressPage.jsx'))
 
 const workspaceRoutes = [...managementRoutes, ...operationsRoutes]
 const learnerRoutes = [

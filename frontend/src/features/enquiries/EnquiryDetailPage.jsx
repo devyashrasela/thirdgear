@@ -11,6 +11,7 @@ import { useIntentKey } from '../../components/useIntentKey.js'
 import { formatIstDate, formatIstDateTime, istDate } from '../../utils/format.js'
 import { SlotPicker } from '../scheduling/SlotPicker.jsx'
 import { useAuth } from '../auth/authContext.jsx'
+import { Toast } from '../../components/Toast.jsx'
 
 export default function EnquiryDetailPage() {
   const { enquiryId } = useParams()
@@ -121,7 +122,7 @@ export default function EnquiryDetailPage() {
       </div>
 
       {actionError && <p className="form-error" role="alert">{actionError}</p>}
-      {actionSuccess && <p className="form-success" role="status">{actionSuccess}</p>}
+      <Toast message={actionSuccess} onClose={() => setActionSuccess('')} />
 
       <div className="management-grid">
         <Panel title="Summary" description="Current intake status">

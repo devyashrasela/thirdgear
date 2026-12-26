@@ -6,6 +6,7 @@ import { ThemeToggle } from '../components/ThemeToggle.jsx'
 import { Button } from '../components/Button.jsx'
 import { ErrorBoundary } from '../components/ErrorBoundary.jsx'
 import { PageLoading } from '../components/Feedback.jsx'
+import { preloadPages } from '../utils/preloadPages.js'
 
 function WorkspaceNav({ items, onNavigate }) {
   const { pathname, hash } = useLocation()
@@ -59,6 +60,8 @@ export function AppLayout({ onSignOut, routes, user, basePath = '/app' }) {
   const currentRoute = matchRoutes([{ path: basePath, children: routes }], pathname)?.at(-1)?.route
   const title = currentRoute?.handle?.title
   const navigation = makeNavigation(routes, user?.role, basePath)
+
+  useEffect(() => preloadPages(routes, user?.role), [routes, user?.role])
 
   async function handleSignOut() {
     setSigningOut(true)

@@ -58,7 +58,11 @@ def claim_notifications(
 
     waiting = [
         row
-        for row in db.scalars(select(Notice).order_by(Notice.created_at))
+        for row in db.scalars(
+            select(Notice)
+            .where(Notice.status.in_(("pending", "leased")))
+            .order_by(Notice.created_at)
+        )
         if (recipients is None or row.learner_id in recipients)
         and (
             row.status == "pending"
