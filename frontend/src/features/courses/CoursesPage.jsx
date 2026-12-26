@@ -7,6 +7,7 @@ import { Feedback, PageLoading } from '../../components/Feedback.jsx'
 import { Panel } from '../../components/Panel.jsx'
 import { SidePanel } from '../../components/SidePanel.jsx'
 import { StatusBadge } from '../../components/StatusBadge.jsx'
+import { Toast } from '../../components/Toast.jsx'
 import { formatInr } from '../../utils/format.js'
 import { useAuth } from '../auth/authContext.jsx'
 
@@ -22,6 +23,8 @@ export default function CoursesPage() {
   const [description, setDescription] = useState('')
   const [extraRupees, setExtraRupees] = useState('')
   const [formError, setFormError] = useState('')
+  const [feeError, setFeeError] = useState('')
+  const [message, setMessage] = useState('')
   const minimumFee = name.trim() === 'Car + Licence' ? 1000 : 100
   const [addCourseOpen, setAddCourseOpen] = useState(false)
 
@@ -33,11 +36,16 @@ export default function CoursesPage() {
 
   const createMutation = useMutation({
     mutationFn: (payload) => apiRequest('/courses', { method: 'POST', token, body: payload }),
-    onSuccess: () => {
+    onMutate: () => {
+      setFormError('')
+      setMessage('')
+    },
+    onSuccess: (saved) => {
+      setAddCourseOpen(false)
+      setMessage(`${saved.name} added.`)
       setName('')
       setDescription('')
       setExtraRupees('')
-      setFormError('')
       queryClient.invalidateQueries({ queryKey: ['courses'] })
     },
     onError: (err) => setFormError(err.message || 'Could not create course.'),
@@ -46,12 +54,16 @@ export default function CoursesPage() {
   const feeMutation = useMutation({
     mutationFn: ({ id, paise }) =>
       apiRequest(`/courses/${id}`, { method: 'PATCH', token, body: { extra_lesson_paise: paise } }),
-    onSuccess: () => {
-      setFormError('')
+    onMutate: () => {
+      setFeeError('')
+      setMessage('')
+    },
+    onSuccess: (saved) => {
+      setMessage(`${saved.name}: an extra lesson is now ${formatInr(saved.extra_lesson_paise)}.`)
       queryClient.invalidateQueries({ queryKey: ['courses'] })
       queryClient.invalidateQueries({ queryKey: ['enrollments'] })
     },
-    onError: (err) => setFormError(err.message || 'Could not save the fee.'),
+    onError: (err) => setFeeError(err.message || 'Could not save the fee.'),
   })
 
   if (coursesQuery.isPending) return <PageLoading />
@@ -70,6 +82,8 @@ export default function CoursesPage() {
         </div>
         {isOwner && <Button variant="primary" onClick={() => setAddCourseOpen(true)}>Add course</Button>}
       </div>
+
+      <Toast message={message} onClose={() => setMessage('')} />
 
       {isOwner && (
         <SidePanel
@@ -114,7 +128,7 @@ export default function CoursesPage() {
             </label>
             <label className="field">
               <span>Extra lesson fee (INR, blank for the standard fee)</span>
-              <input type="number" min="1" step="0.01" value={extraRupees} onChange={(e) => setExtraRupees(e.target.value)} />
+              <input type="number" min="1" max="1000000" step="1" value={extraRupees} onChange={(e) => setExtraRupees(e.target.value)} />
             </label>
             <SearchSelect label="Vehicle class" value={vehicleClass} onChange={setVehicleClass}>
               <option value="car">Car</option>
@@ -132,7 +146,7 @@ export default function CoursesPage() {
       )}
 
       <Panel title="Course catalogue" description={`${courses.length} active packages`}>
-        {isOwner && formError && <p className="form-error" role="alert">{formError}</p>}
+        {isOwner && feeError && <p className="form-error" role="alert">{feeError}</p>}
         {courses.length === 0 ? (
           <Feedback title="No courses configured" />
         ) : (
@@ -162,8 +176,13 @@ export default function CoursesPage() {
                         className="flex flex-wrap items-end gap-2"
                         onSubmit={(e) => {
                           e.preventDefault()
-                          const rupees = new FormData(e.currentTarget).get('fee')
-                          feeMutation.mutate({ id: course.id, paise: Math.round(Number(rupees) * 100) })
+                          const paise = Number(new FormData(e.currentTarget).get('fee')) * 100
+                          if (paise === course.extra_lesson_paise) {
+                            setFeeError('')
+                            setMessage(`${course.name}: an extra lesson is already ${formatInr(paise)}.`)
+                            return
+                          }
+                          feeMutation.mutate({ id: course.id, paise })
                         }}
                       >
                         <input
@@ -173,11 +192,14 @@ export default function CoursesPage() {
                           required
                           type="number"
                           min="1"
-                          step="0.01"
+                          max="1000000"
+                          step="1"
                           className="w-28"
                           defaultValue={course.extra_lesson_paise / 100}
                         />
-                        <Button type="submit" disabled={feeMutation.isPending}>Save</Button>
+                        <Button type="submit" disabled={feeMutation.isPending}>
+                          {feeMutation.isPending && feeMutation.variables.id === course.id ? 'Saving…' : 'Save'}
+                        </Button>
                       </form>
                     ) : (
                       formatInr(course.extra_lesson_paise)
