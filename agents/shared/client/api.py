@@ -8,11 +8,21 @@ import httpx
 from shared.client.errors import parse_api_error
 from shared.client.mock import FixtureMockTransport
 from shared.client.schemas import (
+    AgentLinkRequest,
+    AgentLinkResponse,
+    AgentSessionRequest,
+    AgentSessionResponse,
+    AgentUnlinkRequest,
+    AssistanceRequest,
+    AssistanceResponse,
     AvailabilityResponse,
+    BillingSummary,
     BookingResponse,
     CourseListResponse,
     CourseSummary,
     CreateBookingRequest,
+    CreateEnquiryRequest,
+    EnquiryResponse,
     HealthResponse,
 )
 from shared.settings import AgentSettings
@@ -138,3 +148,87 @@ class ThirdGearClient:
         if not response.is_success:
             raise parse_api_error(response)
         return BookingResponse.model_validate(response.json())
+
+    async def create_enquiry(
+        self,
+        payload: CreateEnquiryRequest,
+        *,
+        idempotency_key: str,
+    ) -> EnquiryResponse:
+        """Call POST /enquiries."""
+        response = await self._client.post(
+            "/enquiries",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(idempotency_key=idempotency_key),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return EnquiryResponse.model_validate(response.json())
+
+    async def request_assistance(
+        self,
+        payload: AssistanceRequest,
+        *,
+        idempotency_key: str,
+    ) -> AssistanceResponse:
+        """Call POST /assistance."""
+        response = await self._client.post(
+            "/assistance",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(idempotency_key=idempotency_key),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return AssistanceResponse.model_validate(response.json())
+
+    async def link_telegram(self, payload: AgentLinkRequest) -> AgentLinkResponse:
+        """Call POST /agent/link using the channel service credential."""
+        response = await self._client.post(
+            "/agent/link",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return AgentLinkResponse.model_validate(response.json())
+
+    async def unlink_telegram(self, payload: AgentUnlinkRequest) -> AgentLinkResponse:
+        """Call DELETE /agent/link using the channel service credential."""
+        response = await self._client.request(
+            "DELETE",
+            "/agent/link",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return AgentLinkResponse.model_validate(response.json())
+
+    async def exchange_agent_session(
+        self, payload: AgentSessionRequest
+    ) -> AgentSessionResponse:
+        """Call POST /agent/session to obtain a scoped bearer token."""
+        response = await self._client.post(
+            "/agent/session",
+            json=payload.model_dump(mode="json"),
+            headers=self._base_headers(),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return AgentSessionResponse.model_validate(response.json())
+
+    async def get_balance(
+        self,
+        *,
+        enrollment_id: UUID,
+        bearer_token: str,
+    ) -> BillingSummary:
+        """Call GET /me/billing for a verified learner."""
+        response = await self._client.get(
+            "/me/billing",
+            params={"enrollment_id": str(enrollment_id)},
+            headers=self._base_headers(bearer_token=bearer_token),
+        )
+        if not response.is_success:
+            raise parse_api_error(response)
+        return BillingSummary.model_validate(response.json())

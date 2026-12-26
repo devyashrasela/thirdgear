@@ -46,6 +46,15 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
         self._track_booked_slots = track_booked_slots
         self._booked_slot_ids: set[str] = set()
         self._idempotency_store: dict[str, tuple[str, dict[str, Any]]] = {}
+        self._telegram_links: dict[str, str] = {}
+        self._valid_link_codes: dict[str, str] = {
+            "123456": "11111111-1111-5111-8111-111111111111",
+        }
+        self._valid_voice_codes: dict[tuple[str, str], str] = {
+            ("+919876543210", "654321"): "11111111-1111-5111-8111-111111111111",
+        }
+        self._issued_tokens: dict[str, str] = {}
+        self._enquiry_counter = 0
 
         self._health_success = _load_json(contracts_dir / "getHealth" / "success.json")
         self._courses_success = _load_json(contracts_dir / "listCourses" / "success.json")
@@ -88,6 +97,24 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
 
         if request.method == "POST" and path == "/bookings":
             return self._handle_create_booking(request)
+
+        if request.method == "POST" and path == "/enquiries":
+            return self._handle_create_enquiry(request)
+
+        if request.method == "POST" and path == "/assistance":
+            return self._handle_assistance(request)
+
+        if request.method == "POST" and path == "/agent/link":
+            return self._handle_agent_link(request)
+
+        if request.method == "DELETE" and path == "/agent/link":
+            return self._handle_agent_unlink(request)
+
+        if request.method == "POST" and path == "/agent/session":
+            return self._handle_agent_session(request)
+
+        if request.method == "GET" and path == "/me/billing":
+            return self._handle_me_billing(request)
 
         return _error_response(404, "NOT_FOUND", f"No mock route for {request.method} {path}")
 
@@ -133,3 +160,132 @@ class FixtureMockTransport(httpx.AsyncBaseTransport):
             self._booked_slot_ids.add(slot_id)
         self._idempotency_store[idempotency_key] = (payload_hash, self._booking_success)
         return httpx.Response(201, json=self._booking_success)
+
+    def _parse_json_body(self, request: httpx.Request) -> dict[str, Any] | None:
+        raw_body = request.content.decode("utf-8") if request.content else "{}"
+        try:
+            data = json.loads(raw_body)
+            return data if isinstance(data, dict) else None
+        except ValueError:
+            return None
+
+    def _handle_create_enquiry(self, request: httpx.Request) -> httpx.Response:
+        idempotency_key = request.headers.get("idempotency-key")
+        if not idempotency_key:
+            return _error_response(422, "INVALID_INPUT", "Idempotency-Key header is required.")
+
+        body = self._parse_json_body(request)
+        if body is None or not body.get("consent_given"):
+            return _error_response(422, "INVALID_INPUT", "Explicit consent is required.")
+
+        payload_hash = hashlib.sha256(
+            json.dumps(body, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+        scoped_key = f"enquiries:{idempotency_key}"
+        if scoped_key in self._idempotency_store:
+            saved_hash, saved_response = self._idempotency_store[scoped_key]
+            if saved_hash != payload_hash:
+                return _error_response(409, "KEY_REUSED", "Idempotency-Key reused.")
+            return httpx.Response(201, json=saved_response)
+
+        self._enquiry_counter += 1
+        response_data = {
+            "id": f"22222222-2222-5222-8222-{self._enquiry_counter:012d}",
+            "reference": f"ENQ-{self._enquiry_counter:04d}",
+            "status": "new",
+        }
+        self._idempotency_store[scoped_key] = (payload_hash, response_data)
+        return httpx.Response(201, json=response_data)
+
+    def _handle_assistance(self, request: httpx.Request) -> httpx.Response:
+        idempotency_key = request.headers.get("idempotency-key")
+        if not idempotency_key:
+            return _error_response(422, "INVALID_INPUT", "Idempotency-Key header is required.")
+
+        body = self._parse_json_body(request)
+        if body is None or not body.get("consent_given"):
+            return _error_response(422, "INVALID_INPUT", "Callback consent is required.")
+
+        response_data = {
+            "id": "33333333-3333-5333-8333-333333333333",
+            "reference": "AST-0001",
+            "status": "open",
+        }
+        return httpx.Response(201, json=response_data)
+
+    def _handle_agent_link(self, request: httpx.Request) -> httpx.Response:
+        if not request.headers.get("x-agent-key"):
+            return _error_response(403, "FORBIDDEN", "Missing X-Agent-Key.")
+        body = self._parse_json_body(request)
+        if body is None:
+            return _error_response(422, "INVALID_INPUT", "Invalid JSON body.")
+        code = str(body.get("code") or "")
+        ext_id = str(body.get("external_user_id") or "")
+        actor_id = self._valid_link_codes.get(code)
+        if not actor_id or not ext_id:
+            return _error_response(401, "INVALID_LINK_CODE", "Link code is invalid or expired.")
+        self._telegram_links[ext_id] = actor_id
+        return httpx.Response(200, json={"linked": True, "channel": "telegram"})
+
+    def _handle_agent_unlink(self, request: httpx.Request) -> httpx.Response:
+        if not request.headers.get("x-agent-key"):
+            return _error_response(403, "FORBIDDEN", "Missing X-Agent-Key.")
+        body = self._parse_json_body(request)
+        if body is None:
+            return _error_response(422, "INVALID_INPUT", "Invalid JSON body.")
+        ext_id = str(body.get("external_user_id") or "")
+        self._telegram_links.pop(ext_id, None)
+        return httpx.Response(200, json={"linked": False, "channel": "telegram"})
+
+    def _handle_agent_session(self, request: httpx.Request) -> httpx.Response:
+        if not request.headers.get("x-agent-key"):
+            return _error_response(403, "FORBIDDEN", "Missing X-Agent-Key.")
+        body = self._parse_json_body(request)
+        if body is None:
+            return _error_response(422, "INVALID_INPUT", "Invalid JSON body.")
+
+        channel = body.get("channel")
+        if channel == "telegram":
+            ext_id = str(body.get("external_user_id") or "")
+            actor_id = self._telegram_links.get(ext_id)
+            if not actor_id:
+                return _error_response(401, "UNLINKED_ACCOUNT", "Telegram account is not linked.")
+        elif channel == "voice":
+            phone = str(body.get("phone") or "")
+            code = str(body.get("code") or "")
+            actor_id = self._valid_voice_codes.get((phone, code))
+            if not actor_id:
+                return _error_response(401, "INVALID_VERIFICATION", "Phone or code is invalid.")
+        else:
+            return _error_response(422, "INVALID_INPUT", "Unsupported channel.")
+
+        token = f"scoped-tok-{channel}-{actor_id[:8]}"
+        self._issued_tokens[token] = actor_id
+        return httpx.Response(
+            200,
+            json={
+                "access_token": token,
+                "actor_id": actor_id,
+                "expires_in_seconds": 900,
+            },
+        )
+
+    def _handle_me_billing(self, request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("authorization") or ""
+        if not auth.startswith("Bearer "):
+            return _error_response(401, "TOKEN_EXPIRED", "Authentication required.")
+        token = auth.removeprefix("Bearer ").strip()
+        if token not in self._issued_tokens:
+            return _error_response(401, "TOKEN_EXPIRED", "Invalid or expired session token.")
+        enrollment_id = request.url.params.get(
+            "enrollment_id", "20dc240a-ab59-47b7-87ef-c1a61507a811"
+        )
+        return httpx.Response(
+            200,
+            json={
+                "enrollment_id": enrollment_id,
+                "total_paise": 750000,
+                "paid_paise": 500000,
+                "due_paise": 250000,
+            },
+        )
