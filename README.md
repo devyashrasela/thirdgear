@@ -1,4 +1,10 @@
-# ThirdGear
+<p align="center">
+  <img src="docs/brand/logo.webp" alt="ThirdGear" width="360">
+</p>
+
+<p align="center">
+  <img src="docs/brand/banner.webp" alt="ThirdGear: from first enquiry to driving test. Manage lessons, instructors, vehicles and learner progress in one place." width="100%">
+</p>
 
 A management system for one driving school. A new learner can phone the school and talk to an AI receptionist, use the web app, or message a Telegram bot. All three work on the same data.
 
