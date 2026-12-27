@@ -14,7 +14,7 @@ export function SearchSelect({ label, hideLabel, value, onChange, required, plac
     value: String(props.value ?? optionText(props.children)),
     label: optionText(props.children),
   }))
-  const selected = options.find((option) => option.value === String(value) && option.value !== '')
+  const selected = options.find((option) => option.value === String(value))
   const search = query.trim().toLowerCase()
   const filtered = options.filter((option) => (!required || option.value !== '') && option.label.toLowerCase().includes(search))
 
@@ -25,7 +25,7 @@ export function SearchSelect({ label, hideLabel, value, onChange, required, plac
       valueLabel={selected?.label ?? placeholder}
       icon={ChevronDown}
       required={required}
-      invalidMessage={!selected ? 'Select an option.' : ''}
+      invalidMessage={!selected?.value ? 'Select an option.' : ''}
       onOpen={() => { setQuery(''); setActiveIndex(-1) }}
       initialFocus={searchInput}
     >
