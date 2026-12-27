@@ -219,6 +219,7 @@ small { color: var(--muted); }
 .detail-list dt { color: var(--muted); font-size: 13px; }
 .detail-list dd { margin: 0; font-size: 13px; text-align: right; }
 .panel-footer { padding: 0 16px 16px; }
+.panel-note { margin: 0; padding: 0 16px 12px; color: var(--muted); font-size: 13px; }
 .checklist .attention-row { justify-content: space-between; }
 
 @media (max-width: 900px) {
@@ -243,6 +244,11 @@ small { color: var(--muted); }
 .question { border: 0; padding: 0; margin: 0; display: grid; gap: 7px; }
 .question legend { font-size: 13px; font-weight: 550; margin-bottom: 6px; }
 @media print { .sidebar, .topbar, .dashboard-actions { display: none !important; } .shell { display: block; } }
+
+/* Black on paper even when the screen theme is dark. */
+@media print {
+  .page-heading:has(+ .invoice-panel), .page-heading:has(+ .invoice-panel) p, .invoice-panel, .invoice-panel * { background: #fff !important; color: #000 !important; }
+}
 
 .notes-lines { white-space: pre-line; }
 
