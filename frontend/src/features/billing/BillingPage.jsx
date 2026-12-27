@@ -231,6 +231,7 @@ function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
               className="stack-form"
               onSubmit={(e) => {
                 e.preventDefault()
+                if (!(Number(amountRupees) > 0)) return setFormError('Enter an amount above zero.')
                 paymentMutation.mutate({
                   learner_id: selectedLearnerId,
                   amount_paise: Math.round(Number(amountRupees) * 100),
@@ -242,7 +243,7 @@ function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
             >
               <label className="field">
                 <span>Amount (INR)</span>
-                <input required type="number" min="0.01" step="0.01" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
+                <input required type="number" min="0" step="any" value={amountRupees} onChange={(e) => setAmountRupees(e.target.value)} placeholder="3500" />
               </label>
               <SearchSelect label="Method" value={method} onChange={setMethod}>
                 <option value="upi">UPI</option>
@@ -268,6 +269,7 @@ function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
                 onSubmit={(e) => {
                   e.preventDefault()
                   const paise = Math.round(Number(refundRupees) * 100)
+                  if (!(paise > 0)) return setFormError('Enter an amount above zero.')
                   if (!window.confirm(`Record that ${formatInr(paise)} was handed back to the learner?`)) return
                   refundMutation.mutate({
                     learner_id: selectedLearnerId,
@@ -282,7 +284,7 @@ function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
                 <p>Up to {formatInr(-billing.due_paise)}. Hand the money back first; this only records it.</p>
                 <label className="field">
                   <span>Refund amount (INR)</span>
-                  <input required type="number" min="0.01" max={-billing.due_paise / 100} step="0.01" value={refundRupees} onChange={(e) => setRefundRupees(e.target.value)} />
+                  <input required type="number" min="0" max={-billing.due_paise / 100} step="any" value={refundRupees} onChange={(e) => setRefundRupees(e.target.value)} />
                 </label>
                 <SearchSelect label="Refunded by" value={refundMethod} onChange={setRefundMethod}>
                   <option value="cash">Cash</option>
@@ -323,11 +325,11 @@ function BillingAccount({ selectedLearnerId, learners, chooseLearner }) {
               >
                 <label className="field">
                   <span>Charge total (INR)</span>
-                  <input required type="number" min="0.01" step="0.01" value={chargeRupees} onChange={(e) => setChargeRupees(e.target.value)} placeholder="450" />
+                  <input required type="number" min="1" step="1" value={chargeRupees} onChange={(e) => setChargeRupees(e.target.value)} placeholder="450" />
                 </label>
                 <label className="field">
                   <span>Government fee included (INR)</span>
-                  <input type="number" min="0" step="0.01" value={govRupees} onChange={(e) => setGovRupees(e.target.value)} />
+                  <input type="number" min="0" step="1" value={govRupees} onChange={(e) => setGovRupees(e.target.value)} />
                 </label>
                 <label className="field">
                   <span>Description</span>
