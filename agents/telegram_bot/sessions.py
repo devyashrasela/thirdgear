@@ -29,6 +29,16 @@ class ChatSession:
     flow: dict[str, Any] | None = None
     # Phone -> (write key, expiry) of a callback request that has not been confirmed yet.
     callback_keys: dict[str, tuple[str, float]] = field(default_factory=dict)
+    # Recent natural-language turns kept briefly for follow-up context.
+    history: list[dict[str, str]] = field(default_factory=list)
+
+    def remember(self, role: str, content: str, *, limit: int = 6) -> None:
+        cleaned = content.strip()
+        if not cleaned or role not in ("user", "assistant"):
+            return
+        self.history.append({"role": role, "content": cleaned[:500]})
+        if len(self.history) > limit:
+            del self.history[:-limit]
 
 
 class BotSessions:

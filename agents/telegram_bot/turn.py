@@ -13,7 +13,7 @@ from telegram_bot.sessions import BotSessions, ChatSession
 
 GUEST_MENU_CHOICES: list[tuple[str, str]] = [
     ("View Courses", "menu:courses"),
-    ("Enquire / Trial Lesson", "menu:enquire"),
+    ("Enquire / Trial", "menu:enquire"),
     ("Request Callback", "menu:human"),
 ]
 
@@ -28,7 +28,7 @@ LEARNER_MENU_CHOICES: list[tuple[str, str]] = [
     ("Documents", "menu:documents"),
     ("View Courses", "menu:courses"),
     ("Request Callback", "menu:human"),
-    ("Unlink Account", "menu:unlink"),
+    ("Unlink", "menu:unlink"),
 ]
 
 NOT_LINKED_TEXT = "Your account is not linked yet. Choose 'Connect Telegram' in the web portal."

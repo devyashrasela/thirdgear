@@ -17,7 +17,8 @@ from shared.tools.catalogue import format_courses_menu, list_courses, school_inf
 from shared.tools.leads import InvalidPhoneError, normalize_phone
 from shared.workflows.confirmation import ConfirmationError
 from shared.workflows.graph import ConversationWorkflow, WorkflowError
-from shared.workflows.intent import IntentRouter, keyword_intent
+from shared.workflows.intent import IntentRouter
+from shared.workflows.telegram_graph import run_telegram_graph
 from telegram_bot import enquiry_flow, lessons_flow, records_flow
 from telegram_bot.sessions import TOKEN_PREFIX, BotSessions
 from telegram_bot.turn import (
@@ -319,17 +320,35 @@ async def _text(turn: Turn, text: str, router: IntentRouter | None) -> Reply:
         except InvalidPhoneError:
             pass
 
-    intent = "unknown"
-    if text:
-        intent = await router.select(text) if router else keyword_intent(text)
-    if intent == "unlink":
+    turn.chat.remember("user", text)
+    linked = await turn.context() is not None
+    result = await run_telegram_graph(
+        text=text,
+        client=turn.client,
+        router=router,
+        history=turn.chat.history,
+        linked=linked,
+    )
+    if result.get("route") == "unlink_guard":
         # Free text never disconnects an account by itself.
-        return Reply(
-            text="Do you want to disconnect this Telegram account?",
-            choices=[("Unlink Account", "menu:unlink"), turn.button("No", "abort")],
+        reply = Reply(
+            text=result.get("reply_text") or "Do you want to disconnect this Telegram account?",
+            choices=[("Unlink", "menu:unlink"), turn.button("No", "abort")],
         )
-    command = {"unknown": "", "enquiry": "/enquire"}.get(intent, f"/{intent}")
-    return await _command(turn, command, [])
+        turn.chat.remember("assistant", reply.text)
+        return reply
+    command = result.get("command")
+    if command:
+        reply = await _command(turn, command, [])
+        turn.chat.remember("assistant", reply.text)
+        return reply
+    reply_text = result.get("reply_text") or "Choose an option below or send /help:"
+    reply = Reply(
+        text=reply_text,
+        choices=LEARNER_MENU_CHOICES if linked else GUEST_MENU_CHOICES,
+    )
+    turn.chat.remember("assistant", reply.text)
+    return reply
 
 
 async def handle_telegram_event(

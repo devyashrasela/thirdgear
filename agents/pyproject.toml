@@ -5,6 +5,7 @@ description = "ThirdGear voice and Telegram AI workers"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "httpx>=0.27,<1",
+    "langgraph>=0.4,<2",
     "livekit-agents[cartesia,deepgram,groq,silero]~=1.9",
     "pydantic>=2,<3",
     "pydantic-settings>=2,<3",

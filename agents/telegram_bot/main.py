@@ -30,6 +30,17 @@ _NOTIFY_EVERY_SECONDS = 30.0
 _FAILURE_TEXT = "Sorry, I couldn't get that just now. Please try again in a few minutes."
 
 
+def build_inline_keyboard(
+    choices: list[tuple[str, str]],
+    *,
+    columns: int = 2,
+) -> list[list[dict[str, str]]]:
+    """Arrange Telegram inline buttons into a compact multi-column grid."""
+    step = max(1, columns)
+    buttons = [{"text": label, "callback_data": data} for label, data in choices]
+    return [buttons[i : i + step] for i in range(0, len(buttons), step)]
+
+
 async def process_event(
     event: IncomingEvent,
     adapter: TelegramAdapter,
@@ -97,9 +108,7 @@ async def run_polling(settings: AgentSettings | None = None) -> None:
             payload: dict[str, object] = {"chat_id": chat_id, "text": text}
             if choices:
                 payload["reply_markup"] = {
-                    "inline_keyboard": [
-                        [{"text": label, "callback_data": data}] for label, data in choices
-                    ]
+                    "inline_keyboard": build_inline_keyboard(choices, columns=2)
                 }
             resp = await tg_http.post(f"{base_url}/sendMessage", json=payload)
             if resp.status_code == 403:
